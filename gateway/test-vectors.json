@@ -445,7 +445,8 @@
       "r01": 100000
     },
     "velocity": {
-      "max_actions": 10
+      "max_actions": 10,
+      "per_seconds": 3600
     },
     "validity": "a window covering the test time, set when the chain is signed",
     "currency": "USD"
