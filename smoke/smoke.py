@@ -314,9 +314,9 @@ def _():
 
 RESULTS.append({
     "id": "GW-1",
-    "proves": "a Yukti DENY is enforced at the gateway, acknowledged, and verified against the gateway's own log",
+    "proves": "a call is blocked at the gateway before it leaves, and a Yukti DENY is acknowledged and verified against the gateway's own log",
     "result": "PENDING",
-    "detail": "the gateway is being built in Anumati to docs/gateway-interface.md v0.1; not passed until it runs",
+    "detail": "no gateway yet: docs/gateway-interface.md v0.2 awaits owner approval; not passed until it runs",
 })
 
 if __name__ == "__main__":

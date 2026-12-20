@@ -15,7 +15,7 @@ One command brings up the stack, and a smoke test proves each component does its
 | MinIO | minio/minio | bucket created with Object Lock, compliance mode; an object written under retention; delete and overwrite from the agent's identity are refused |
 | OpenTelemetry collector | otel/opentelemetry-collector-contrib | an OTLP span sent to the collector reaches Yukti and gets a decision |
 | Yukti | built from the public v0.6.5 tag | authenticated ingest from the collector, decision recorded |
-| MCP gateway | from Anumati (see the open decision below) | a call is blocked before it leaves, and the gateway's own log shows it |
+| MCP gateway | built in this repo to docs/gateway-interface.md v0.2; calls Anumati's check for money-moving tools | a call is blocked before it leaves, and the gateway's own log shows it |
 | Load generator | reuses Yukti's committed benchmark workload, pointed at the collector | step 3 (Yukti Y4) runs it; step 1 only checks it can reach the collector |
 
 Venue adapters (Kalshi demo, Alpaca paper, x402, bank sandbox) are Tier C. The stack
@@ -33,24 +33,28 @@ does not place orders or move testnet funds on hosted sandboxes.
 - Secrets come only from environment variables; a committed `.env.example` holds
   placeholders. Nothing secret is committed.
 
-## The closed loop (the reason for step 1)
+## The closed loop (interface v0.2)
 
 1. An agent's tool call goes to the gateway with its Keycloak token.
-2. The gateway asks for a decision and either forwards the call or blocks it before it
-   leaves. It writes its own log of what it forwarded and blocked, under an identity the
-   agent cannot assume.
-3. The gateway sends an acknowledgement for every Yukti DENY it enforced.
-4. Yukti records decided, issued, acknowledged, and verified (the gateway log shows no
-   completed call). A DENY with no verified acknowledgement is recorded as
-   `enforcement_unconfirmed`, never as blocked. That part is Yukti milestone Y1.
+2. The gateway decides inline, first line only: token, the token's one capability
+   against the tool, any standing Yukti instruction, and Anumati's check for
+   money-moving tools. A blocked call never leaves. It writes its own log under an
+   identity the agent cannot assume.
+3. The gateway copies every call to Yukti. Yukti decides after the fact. On a DENY it
+   issues an instruction that the gateway applies to later calls and acknowledges.
+4. Yukti verifies against the gateway log: decided, issued, acknowledged, verified. If
+   the triggering call had already completed, that is recorded as
+   `completed_before_enforcement`. A missing acknowledgement or log line is recorded as
+   `enforcement_unconfirmed`. This is Yukti milestone Y1.
 
-## Open decision: who builds the gateway (reopened)
+## Gateway ownership (settled with the Anumati session, owner approval pending)
 
-The owner chose on 2026-12-20 to have Anumati build the gateway. The Anumati session then
-reported six conflicts between `docs/gateway-interface.md` v0.1 and Anumati's own
-contract (scope, the line between first and second line, build order, reason codes,
-evidence of record, latency). Those go back to the owner before the interface is revised.
-Until then the gateway check (GW-1) stays PENDING.
+- The gateway is wiring code in this repo. Anumati owns `check()`, its reason codes and
+  its receipt schema. Yukti stays second line and is never on the inline path.
+- The Anumati session checked this split against its contract and found no conflict.
+  Its four notes are in `docs/gateway-interface.md` v0.2.
+- Until Anumati's M1 is complete, every money-moving tool is blocked with
+  `check_unavailable`.
 
 ## Order inside step 1
 

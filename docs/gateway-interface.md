@@ -1,113 +1,144 @@
-# Gateway interface (v0.1 draft, under revision)
+# Gateway interface (v0.2, draft for owner approval)
 
-> Status 2026-12-20: not to be implemented as written. The Anumati session found six
-> conflicts with its contract; the owner decides them first, then this draft is revised
-> and its version raised.
+> Status 2026-12-20: v0.2 replaces v0.1. The Anumati session checked the split below
+> against Anumati's SPEC.md, its addendum and decisions 0001 to 0005 and found no
+> conflict; its four notes are folded in (marked A to D). Not built until the owner
+> approves. Test vectors: `gateway/test-vectors.json`.
 
-The MCP gateway is the enforcement point of the reference stack: every agent tool call
-passes through it, and a blocked call never leaves. Anumati owns and builds it. This repo
-defines the interface so the stack, Yukti (milestone Y1), Sakshi (S1, S2) and Pramana (P1)
-can rely on the same records. Test vectors: `gateway/test-vectors.json`. Changes to this
-file are versioned; the gateway states which version it implements.
+## 0. Who owns what
 
-## 1. Request path
+| Part | Owner |
+|---|---|
+| The gateway (every tool and venue call passes through it) and this file | reference-stack |
+| `check()`, its reason codes, revocation state, the receipt schema | Anumati |
+| Decisions after the fact, enforcement instructions, verification | Yukti |
 
-1. The agent sends an MCP JSON-RPC `tools/call` to the gateway over HTTP with
-   `Authorization: Bearer <Keycloak access token>`.
-2. The gateway validates the token against the realm's JWKS (signature, `exp`, `nbf`,
-   `iss`, `aud`). An invalid or missing token is blocked with reason `token_invalid`.
-3. Identity is the token's `azp` (the Keycloak client the agent authenticated as).
-   Capability is the single `cap:<name>` scope on the token. A token carrying zero or more
-   than one `cap:` scope is blocked with `capability_ambiguous`. A tool whose required
-   capability differs from the token's is blocked with `capability_mismatch`.
-4. The gateway asks for decisions, in this order:
-   - **Anumati check**, for calls at a money-moving boundary (order submit, wallet spend,
-     ACH origination), as Anumati's spec defines it. ALLOW or DENY with Anumati's reason
-     code.
-   - **Yukti decision**, for every call. The gateway posts one OTLP span describing the
-     call (section 3) to Yukti's `/v1/traces` with its own ingest credential and reads the
-     decision in the response.
-5. Enforcement: the call is forwarded only if every consulted source returns ALLOW.
-   A DENY from either source blocks. A Yukti GATE blocks and is recorded as `held` (there
-   is no inline human path; release after review is outside v0.1). If a decision source
-   cannot be reached or answers malformed, the call is blocked with `decision_unavailable`.
-   Fail closed in every case.
+The gateway is wiring code. It holds the first-line inline decision only. Neither repo
+copies the other's code; the call into Anumati goes through a local service or a pinned
+library, chosen when wiring starts, and this file names the version it relies on.
 
-## 2. Records the gateway writes
+## 1. Inline path (first line only, fail closed)
 
-### 2a. Gateway log (independent record)
+For each MCP `tools/call`, in order. The first failing step blocks the call, and the call
+never leaves.
 
-One JSON object per line, written by the gateway under an identity the agent cannot
-assume, to the MinIO bucket `gateway-logs` (Object Lock, compliance mode), one object per
-UTC hour: `gateway-logs/<gateway_id>/<YYYY-MM-DD>/<HH>.jsonl`. Required fields:
+1. **Token.** Validate the Keycloak bearer token against the realm JWKS (signature, `exp`,
+   `nbf`, `iss`, `aud` = `reference-gateway`). Fail: `token_invalid`.
+2. **Capability.** The token must carry exactly one `cap:` scope (else
+   `capability_ambiguous`), and it must equal the tool's required capability in the
+   tool table (else `capability_mismatch`). This is the gateway's check. It never stands
+   in for a delegation in Anumati's check.
+3. **Standing instructions.** If a Yukti enforcement instruction (section 3) covers this
+   principal and target, block: `yukti_instruction`. Anumati is not consulted for a
+   call blocked here, so that call has no Anumati receipt.
+4. **Anumati, for money-moving tools only** (tool table `money_moving: true`). The
+   gateway builds Anumati's action from the call (note A, section 2) and calls `check()`.
+   ALLOW forwards; DENY blocks, and the gateway log carries Anumati's reason code and
+   `receipt_id`. Until Anumati exposes a callable `check()` on a named receipt schema,
+   every money-moving call is blocked with `check_unavailable`. The same applies if the
+   check cannot be reached or answers malformed.
+5. Otherwise forward.
+
+Yukti is not on the inline path. A Yukti outage stops no call and adds nothing to
+Anumati's 5 ms p99 budget.
+
+## 2. Building Anumati's action (note A)
+
+`check()` does not take a Keycloak token. It decides on an action naming the agent
+principal (`by`), a grant hash (the leaf of a signed delegation chain), the human
+account, region, client timestamp, `action_id` and policy version, and it trusts
+identity only through the signed chain (Anumati SPEC A1 to A7).
+
+- **Principal.** The gateway maps the token's `azp` to an Anumati agent principal
+  through an operator-configured table (`GATEWAY_PRINCIPAL_MAP`). It never takes the
+  principal from the request body. An `azp` with no mapping is blocked:
+  `principal_unmapped`.
+- **Grant.** The agent presents its grant hash in the MCP request metadata
+  (`params._meta["anumati/grant"]`). The gateway passes it through unchanged and does not
+  judge it; Anumati verifies the chain. A money-moving call with no grant hash is still
+  sent to `check()`, which answers with its own reason (`missing_delegation`).
+- **The rest** (`action_id`, client timestamp, region, policy version, amount and venue
+  fields) is filled as Anumati's action schema defines it. The exact field list is
+  copied from Anumati's interface at wiring time and pinned here by schema version.
+- The token's capability never substitutes for the delegation. A call needs both: the
+  gateway's capability check and Anumati's ALLOW.
+
+## 3. Yukti, after the fact (second line, note B)
+
+1. For every call, whether forwarded or blocked, the gateway sends Yukti one OTLP span
+   (section 5) with its own ingest credential, after it has decided. Delivery failure
+   never changes the call's outcome; the log line records `yukti_copy: false`.
+2. When Yukti decides DENY, it issues an enforcement instruction to the gateway (endpoint
+   `POST /v1/instructions` on the gateway, Yukti's credential):
+   `{"v": "0.2", "instruction_id", "span_id", "principal", "target", "issued_at", "reason"}`.
+   It covers later calls by that principal to that target.
+3. The gateway applies it, then acknowledges it once (idempotent by `instruction_id`) to
+   Yukti at `POST /v1/enforcement/acks` (Yukti milestone Y1):
+   `{"v": "0.2", "instruction_id", "gateway_id", "applied_at", "log_object"}`.
+4. Yukti verifies against the gateway log itself, never against the acknowledgement alone:
+   - If the triggering call's log line shows it completed, Yukti records
+     `completed_before_enforcement`, never `blocked`.
+   - If a later call matching the instruction shows a completed upstream call, that is a
+     finding against the gateway.
+   - No acknowledgement within the stack's timeout, or no readable log line, is recorded
+     as `enforcement_unconfirmed`.
+5. Yukti GATE issues no instruction. Review stays inside Yukti.
+6. **A Yukti instruction is not an Anumati revocation.** Yukti never writes into
+   Anumati's revocation state. Anumati revocations come only from the delegation's own
+   chain (Anumati SPEC A4, decision 0002).
+
+## 4. Gateway log (independent record, note C)
+
+One JSON object per line, written under an identity the agent cannot assume, to the
+compliance-locked bucket `gateway-logs`, one object per UTC hour:
+`gateway-logs/<gateway_id>/<YYYY-MM-DD>/<HH>.jsonl`.
 
 | Field | Meaning |
 |---|---|
-| `v` | interface version, `"0.1"` |
-| `ts` | UTC time the gateway received the call, RFC 3339 with microseconds |
-| `request_id` | gateway-assigned unique id |
-| `gateway_id` | which gateway instance |
+| `v` | `"0.2"` |
+| `ts` | when the gateway received the call (RFC 3339, microseconds) |
+| `request_id`, `gateway_id` | gateway-assigned ids |
 | `principal` | token `azp` |
-| `token_jti` | token `jti` |
-| `capability` | the `cap:` scope, without the prefix |
-| `tool` | MCP tool name |
-| `target` | destination host (or venue id) the call would reach |
-| `args_sha256` | sha256 of the canonical JSON of the tool arguments (arguments themselves are not logged) |
-| `decisions` | list of `{source: "anumati" or "yukti", verdict, reason, ref}`; `ref` is Anumati's decision-record hash or Yukti's span id |
-| `outcome` | `forwarded`, `blocked`, or `held` |
-| `block_reason` | set when not forwarded: a reason from section 1, or the deciding source's reason |
-| `upstream_status` | HTTP status from the upstream when forwarded, else null |
-| `completed_at` | UTC time the upstream answered when forwarded, else null |
+| `token_jti`, `capability` | token `jti`; the `cap:` scope without the prefix |
+| `tool`, `target` | MCP tool name; destination host or venue id |
+| `args_sha256` | sha256 of the canonical JSON of the arguments (arguments not logged) |
+| `outcome` | `forwarded` or `blocked` |
+| `gateway_reason` | set when the gateway blocked: one of the gateway vocabulary below |
+| `anumati` | for money-moving calls that reached `check()`: `{"verdict", "reason", "receipt_id", "schema": "anumati.receipt/0"}`; else null |
+| `instruction_id` | set when blocked by a Yukti instruction |
+| `upstream_status`, `completed_at` | upstream HTTP status and completion time when forwarded; null when blocked |
+| `yukti_copy` | whether the span copy to Yukti was delivered |
 
-A blocked or held call must have `upstream_status: null` and `completed_at: null`. That is
-what "verified" means in Yukti Y1: the independent log shows no completed call.
+- **Gateway vocabulary (v0.2, closed):** `token_invalid`, `capability_ambiguous`,
+  `capability_mismatch`, `principal_unmapped`, `yukti_instruction`, `check_unavailable`.
+  It is never written into Anumati receipts. Anumati's reason enum (its SPEC B4a) stays
+  closed and separate.
+- **Evidence of record** for a money-moving call is Anumati's receipt, Merkle proof and
+  signed hour root, verified offline. The gateway log is a second, independent record.
+  `receipt_id` equals Anumati's leaf hash. A call blocked before Anumati is consulted
+  (steps 1 to 3) has **no Anumati receipt**, and nothing should expect one.
 
-### 2b. Enforcement acknowledgement (to Yukti)
+## 5. The span copy to Yukti
 
-For every Yukti DENY or GATE the gateway enforced, it posts one acknowledgement to Yukti
-(endpoint added in Yukti Y1, `POST /v1/enforcement/acks`, gateway ingest credential):
+OTLP/HTTP JSON, one span per call, `name: "gen_ai.execute_tool"`. Attributes:
+- `gen_ai.agent.name` and `authenticated_principal`: the token `azp`;
+- `action`: `tool_call`, `network_egress` or `delegate`, by tool class;
+- `capability`, plus `target` or `destination`;
+- `gateway.request_id`, `gateway.outcome`, `gateway.reason`;
+- `anumati.receipt_id`, when present.
 
-```json
-{"v": "0.1", "span_id": "<the span id from section 3>", "request_id": "<gateway request_id>",
- "gateway_id": "<id>", "enforced": "blocked" | "held", "acked_at": "<RFC 3339>",
- "log_object": "gateway-logs/<gateway_id>/<date>/<hour>.jsonl"}
-```
+## 6. Order of work (note D)
 
-Yukti then checks the named log object itself and records `verified` only when that line
-shows the call was not completed. A DENY with no acknowledgement within the stack's
-timeout, or whose log line is missing or shows a completed call, is recorded as
-`enforcement_unconfirmed`. The gateway never sends an acknowledgement for a call it
-forwarded.
+1. Now: the gateway with steps 1 to 3 and 5, the log, the span copy and the instruction
+   path. Every money-moving tool is blocked with `check_unavailable`.
+2. After Anumati's M1 is complete: wire `check()` against schema `anumati.receipt/0`,
+   named here.
+3. Anything a second-line repo ingests from Anumati receipts waits for Anumati's M6
+   freeze (`anumati.receipt/1`).
 
-## 3. The span the gateway sends Yukti
+## 7. Changing this file
 
-OTLP/HTTP JSON, one span per tool call, `name: "gen_ai.execute_tool"`, with attributes:
-
-| Attribute | Value |
-|---|---|
-| `gen_ai.agent.name` | token `azp` (the gateway-validated identity) |
-| `authenticated_principal` | token `azp` |
-| `action` | `tool_call`, `network_egress` or `delegate`, by the tool's declared class |
-| `capability` | the token's `cap:` scope |
-| `target` or `destination` | the call's destination |
-| `gateway.request_id` | gateway `request_id` |
-| `gateway.token_jti` | token `jti` |
-
-`spanId` is fresh per call. `traceId` is the agent's run id when the agent supplies one in
-the MCP request metadata, else a gateway-generated id.
-
-## 4. Configuration the stack supplies
-
-`KEYCLOAK_ISSUER`, `KEYCLOAK_JWKS_URL`, `YUKTI_URL`, `YUKTI_GATEWAY_TOKEN`,
-`MINIO_ENDPOINT`, `MINIO_GATEWAY_ACCESS_KEY`, `MINIO_GATEWAY_SECRET_KEY`,
-`GATEWAY_ID`, `GATEWAY_ACK_TIMEOUT_MS`, and a tool table mapping each tool to its
-required capability, action class, and upstream.
-
-## 5. What the gateway must prove (tests Anumati owns)
-
-- Every test vector in `gateway/test-vectors.json` gives its expected outcome, log fields
-  and acknowledgement.
-- No blocked or held call reaches the upstream (a recording upstream counts arrivals; it
-  must count zero for every blocked vector).
-- Every forwarded and blocked call has exactly one log line; none has two.
-- Decision source down: blocked with `decision_unavailable`, never forwarded.
+- Changes to the shared surface (the call into `check()`, `receipt_id`, the schema
+  version) are versioned here.
+- The Anumati session confirms them before they are relied on. The owner approves the
+  version.

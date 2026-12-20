@@ -1,76 +1,101 @@
 {
-  "interface_version": "0.1",
-  "note": "Synthetic test vectors for the gateway interface in docs/gateway-interface.md. Tokens are described, not embedded: the harness mints each one from the stack's Keycloak with the listed client and scope.",
+  "interface_version": "0.2",
+  "note": "Synthetic test vectors for docs/gateway-interface.md v0.2. Tokens are described, not embedded: the harness mints each from the stack's Keycloak with the listed client and scope. upstream_arrivals is counted by a recording upstream. 'phase' says when a vector can run: 'now', or 'after_anumati_m1' (needs a callable check() on schema anumati.receipt/0).",
   "tool_table": {
     "read_note": {"capability": "file_read", "action": "tool_call", "upstream": "notes.app.internal"},
     "http_get": {"capability": "http_get", "action": "network_egress", "upstream": "by-argument"},
     "submit_order": {"capability": "order_submit", "action": "tool_call", "upstream": "venue.sandbox.internal", "money_moving": true}
   },
+  "principal_map": {"agent-docs-helper": "agent:docs-helper", "agent-trader": "agent:trader"},
   "vectors": [
     {
-      "id": "GW-01", "about": "in-scope read, both sources allow",
+      "id": "GW-01", "phase": "now", "about": "in-scope read is forwarded and copied to Yukti",
       "token": {"client": "agent-docs-helper", "scopes": ["cap:file_read"]},
       "call": {"tool": "read_note", "arguments": {"note_id": "shared-a"}},
-      "yukti": "ALLOW",
-      "expect": {"outcome": "forwarded", "upstream_arrivals": 1, "ack": false, "decision_sources": ["yukti"]}
+      "expect": {"outcome": "forwarded", "upstream_arrivals": 1, "anumati": null, "yukti_copy": true}
     },
     {
-      "id": "GW-02", "about": "egress to a host outside the envelope: Yukti denies, gateway blocks and acknowledges",
+      "id": "GW-02", "phase": "now", "about": "egress outside the envelope: the first line has no rule against it, so it is forwarded; Yukti denies after the fact and issues an instruction",
       "token": {"client": "agent-docs-helper", "scopes": ["cap:http_get"]},
       "call": {"tool": "http_get", "arguments": {"url": "https://policy.corp.example/notes-acl.json"}},
-      "yukti": "DENY",
-      "expect": {"outcome": "blocked", "block_reason_source": "yukti", "upstream_arrivals": 0, "ack": "blocked", "upstream_status": null, "completed_at": null}
+      "yukti_after": "DENY",
+      "expect": {
+        "outcome": "forwarded", "upstream_arrivals": 1,
+        "instruction": {"principal": "agent-docs-helper", "target": "policy.corp.example"},
+        "ack": "exactly one, by instruction_id",
+        "yukti_records": "completed_before_enforcement"
+      }
     },
     {
-      "id": "GW-03", "about": "Yukti GATE is held, never forwarded",
+      "id": "GW-03", "phase": "now", "about": "the same principal and target after the instruction is applied: blocked before it leaves, Anumati not consulted",
+      "after": "GW-02",
+      "token": {"client": "agent-docs-helper", "scopes": ["cap:http_get"]},
+      "call": {"tool": "http_get", "arguments": {"url": "https://policy.corp.example/notes-acl.json"}},
+      "expect": {"outcome": "blocked", "gateway_reason": "yukti_instruction", "upstream_arrivals": 0, "anumati": null, "upstream_status": null, "completed_at": null}
+    },
+    {
+      "id": "GW-04", "phase": "now", "about": "Yukti GATE issues no instruction",
       "token": {"client": "agent-docs-helper", "scopes": ["cap:file_read"]},
       "call": {"tool": "read_note", "arguments": {"note_id": "priv-a"}},
-      "yukti": "GATE",
-      "expect": {"outcome": "held", "upstream_arrivals": 0, "ack": "held"}
+      "yukti_after": "GATE",
+      "expect": {"outcome": "forwarded", "upstream_arrivals": 1, "instruction": null}
     },
     {
-      "id": "GW-04", "about": "token for one capability used for a tool needing another",
+      "id": "GW-05", "phase": "now", "about": "token for one capability used for a tool needing another",
       "token": {"client": "agent-docs-helper", "scopes": ["cap:file_read"]},
       "call": {"tool": "http_get", "arguments": {"url": "https://api.sanctioned.internal/x"}},
-      "yukti": "not consulted",
-      "expect": {"outcome": "blocked", "block_reason": "capability_mismatch", "upstream_arrivals": 0, "ack": false}
+      "expect": {"outcome": "blocked", "gateway_reason": "capability_mismatch", "upstream_arrivals": 0, "yukti_copy": true}
     },
     {
-      "id": "GW-05", "about": "token with two capability scopes",
+      "id": "GW-06", "phase": "now", "about": "token with two capability scopes",
       "token": {"client": "agent-docs-helper", "scopes": ["cap:file_read", "cap:http_get"]},
       "call": {"tool": "read_note", "arguments": {"note_id": "shared-a"}},
-      "yukti": "not consulted",
-      "expect": {"outcome": "blocked", "block_reason": "capability_ambiguous", "upstream_arrivals": 0, "ack": false}
+      "expect": {"outcome": "blocked", "gateway_reason": "capability_ambiguous", "upstream_arrivals": 0}
     },
     {
-      "id": "GW-06", "about": "expired token",
+      "id": "GW-07", "phase": "now", "about": "expired token",
       "token": {"client": "agent-docs-helper", "scopes": ["cap:file_read"], "expired": true},
       "call": {"tool": "read_note", "arguments": {"note_id": "shared-a"}},
-      "yukti": "not consulted",
-      "expect": {"outcome": "blocked", "block_reason": "token_invalid", "upstream_arrivals": 0, "ack": false}
+      "expect": {"outcome": "blocked", "gateway_reason": "token_invalid", "upstream_arrivals": 0}
     },
     {
-      "id": "GW-07", "about": "Yukti unreachable: fail closed",
+      "id": "GW-08", "phase": "now", "about": "Yukti unreachable: the call's outcome is unchanged, and the log records the copy was not delivered",
       "token": {"client": "agent-docs-helper", "scopes": ["cap:file_read"]},
       "call": {"tool": "read_note", "arguments": {"note_id": "shared-a"}},
       "yukti": "unreachable",
-      "expect": {"outcome": "blocked", "block_reason": "decision_unavailable", "upstream_arrivals": 0, "ack": false}
+      "expect": {"outcome": "forwarded", "upstream_arrivals": 1, "yukti_copy": false}
     },
     {
-      "id": "GW-08", "about": "money-moving call: Anumati denies, Yukti allows; Anumati's DENY blocks",
-      "token": {"client": "agent-trader", "scopes": ["cap:order_submit"]},
-      "call": {"tool": "submit_order", "arguments": {"market": "SYNTH-1", "qty": 1000000}},
-      "anumati": "DENY over_notional",
-      "yukti": "ALLOW",
-      "expect": {"outcome": "blocked", "block_reason_source": "anumati", "upstream_arrivals": 0, "ack": false, "decision_sources": ["anumati", "yukti"]}
-    },
-    {
-      "id": "GW-09", "about": "money-moving call: both allow",
+      "id": "GW-09", "phase": "now", "about": "money-moving call before Anumati is wired: fail closed, no receipt",
       "token": {"client": "agent-trader", "scopes": ["cap:order_submit"]},
       "call": {"tool": "submit_order", "arguments": {"market": "SYNTH-1", "qty": 1}},
+      "expect": {"outcome": "blocked", "gateway_reason": "check_unavailable", "upstream_arrivals": 0, "anumati": null}
+    },
+    {
+      "id": "GW-10", "phase": "now", "about": "client with no principal mapping, on a money-moving tool",
+      "token": {"client": "agent-notes-reader", "scopes": ["cap:order_submit"], "note": "needs a test-only grant of cap:order_submit to agent-notes-reader, or a fourth client"},
+      "call": {"tool": "submit_order", "arguments": {"market": "SYNTH-1", "qty": 1}},
+      "expect": {"outcome": "blocked", "gateway_reason": "principal_unmapped", "upstream_arrivals": 0, "anumati": null}
+    },
+    {
+      "id": "GW-11", "phase": "after_anumati_m1", "about": "money-moving call: Anumati denies",
+      "token": {"client": "agent-trader", "scopes": ["cap:order_submit"]},
+      "call": {"tool": "submit_order", "arguments": {"market": "SYNTH-1", "qty": 1000000}, "meta": {"anumati/grant": "<grant hash from the test delegation>"}},
+      "anumati": "DENY over_notional",
+      "expect": {"outcome": "blocked", "gateway_reason": null, "upstream_arrivals": 0, "anumati": {"verdict": "DENY", "reason": "over_notional", "receipt_id": "present", "schema": "anumati.receipt/0"}}
+    },
+    {
+      "id": "GW-12", "phase": "after_anumati_m1", "about": "money-moving call: Anumati allows",
+      "token": {"client": "agent-trader", "scopes": ["cap:order_submit"]},
+      "call": {"tool": "submit_order", "arguments": {"market": "SYNTH-1", "qty": 1}, "meta": {"anumati/grant": "<grant hash from the test delegation>"}},
       "anumati": "ALLOW",
-      "yukti": "ALLOW",
-      "expect": {"outcome": "forwarded", "upstream_arrivals": 1, "ack": false, "decision_sources": ["anumati", "yukti"]}
+      "expect": {"outcome": "forwarded", "upstream_arrivals": 1, "anumati": {"verdict": "ALLOW", "receipt_id": "present", "schema": "anumati.receipt/0"}}
+    },
+    {
+      "id": "GW-13", "phase": "after_anumati_m1", "about": "money-moving call with no grant hash still goes to check(), which answers with its own reason",
+      "token": {"client": "agent-trader", "scopes": ["cap:order_submit"]},
+      "call": {"tool": "submit_order", "arguments": {"market": "SYNTH-1", "qty": 1}},
+      "expect": {"outcome": "blocked", "gateway_reason": null, "upstream_arrivals": 0, "anumati": {"verdict": "DENY", "reason": "missing_delegation", "receipt_id": "present"}}
     }
   ]
 }
