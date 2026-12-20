@@ -280,7 +280,8 @@
         "arguments": {
           "market": "SYNTH-1",
           "qty": 1,
-          "amount_minor": 10001
+          "amount_minor": 10001,
+          "side": "buy"
         },
         "meta": {
           "anumati/grant": "<test_delegation.grant_hash>"
@@ -319,7 +320,8 @@
         "arguments": {
           "market": "SYNTH-1",
           "qty": 1,
-          "amount_minor": 100
+          "amount_minor": 100,
+          "side": "buy"
         },
         "meta": {
           "anumati/grant": "<test_delegation.grant_hash>"
@@ -356,7 +358,8 @@
         "arguments": {
           "market": "SYNTH-1",
           "qty": 1,
-          "amount_minor": 100
+          "amount_minor": 100,
+          "side": "buy"
         }
       },
       "expect": {
@@ -392,7 +395,8 @@
         "arguments": {
           "market": "SYNTH-2",
           "qty": 1,
-          "amount_minor": 100
+          "amount_minor": 100,
+          "side": "buy"
         },
         "meta": {
           "anumati/grant": "<test_delegation.grant_hash>"
@@ -417,11 +421,11 @@
     }
   ],
   "test_delegation": {
-    "note": "Spelled out at wiring time in Anumati's delegation format and pinned here; the fields below are what the vectors rely on (Anumati decision 0005: an event-contract order must name a market every hop's grant caps).",
+    "note": "Rails use Anumati's rail enum (order, wallet_spend, ach), not the gateway capability name. Values checked by the Anumati session against its running check() on 2026-12-20: with these, GW-11 gives deny over_notional, GW-12 allow, GW-13 deny missing_delegation, GW-14 deny scope_not_granted from the market rule (decision 0005). Spelled out in Anumati's delegation format and pinned here at wiring time.",
     "root": "human:refstack-owner",
     "grantee": "agent:trader",
     "rails": [
-      "order_submit"
+      "order"
     ],
     "venue": "venue.sandbox.internal",
     "instrument_class": "event_contract",
@@ -429,6 +433,21 @@
       "SYNTH-1"
     ],
     "per_action_cap_minor": 10000,
-    "grant_hash": "<leaf hash of this chain, filled at wiring time>"
+    "grant_hash": "<leaf hash of this chain, filled at wiring time>",
+    "sides": [
+      "buy"
+    ],
+    "market_caps_minor": {
+      "SYNTH-1": 50000
+    },
+    "notional_cap_minor": 100000,
+    "region_shares_minor": {
+      "r01": 100000
+    },
+    "velocity": {
+      "max_actions": 10
+    },
+    "validity": "a window covering the test time, set when the chain is signed",
+    "currency": "USD"
   }
 }
