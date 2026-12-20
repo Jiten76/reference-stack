@@ -3,7 +3,8 @@
 > Status 2026-12-20: v0.2 replaces v0.1. The Anumati session checked the split below
 > against Anumati's SPEC.md, its addendum and decisions 0001 to 0005 and found no
 > conflict; its four notes are folded in (marked A to D). Not built until the owner
-> approves. Test vectors: `gateway/test-vectors.json`.
+> approves. Test vectors: `gateway/test-vectors.json`. Section 2 and the money-moving
+> vectors were then checked by the Anumati session against its running `check()`.
 
 ## 0. Who owns what
 
@@ -57,9 +58,26 @@ identity only through the signed chain (Anumati SPEC A1 to A7).
   (`params._meta["anumati/grant"]`). The gateway passes it through unchanged and does not
   judge it; Anumati verifies the chain. A money-moving call with no grant hash is still
   sent to `check()`, which answers with its own reason (`missing_delegation`).
-- **The rest** (`action_id`, client timestamp, region, policy version, amount and venue
-  fields) is filled as Anumati's action schema defines it. The exact field list is
-  copied from Anumati's interface at wiring time and pinned here by schema version.
+- **Grant absent.** When the agent presents no grant hash, the gateway sends
+  `grant: null` explicitly (never omits the field).
+- **Named fields** (values pinned at wiring time against Anumati's action schema):
+  - `principal_account`: the human's account. `check()` requires it to equal the
+    chain's root human; a wrong value is denied `wrong_principal`, not trusted.
+  - `region`: which of `r01` to `r12` this gateway instance is, from config
+    (`GATEWAY_REGION`).
+  - `action_id`: unique per region; the gateway `request_id`.
+  - `client_ts`: the gateway's receive time, checked by Anumati against its region clock
+    within a 500 ms skew tolerance.
+  - `policy_version`: currently `"p1"`.
+  - amount and venue fields, as Anumati's schema defines them. `check()` judges
+    `amount_minor`, never quantity.
+- **Prefixes.** Agent principals in `GATEWAY_PRINCIPAL_MAP` carry `agent:`. Human roots
+  carry `human:`, or `check()` denies `non_human_root`.
+- **Market scope.** An event-contract order must name a market that every hop's grant
+  caps, or `check()` denies `scope_not_granted` before the per-action cap (Anumati
+  decision 0005).
+- **Verdicts** are Anumati's lowercase values, `allow` and `deny`, written to the gateway
+  log unchanged.
 - The token's capability never substitutes for the delegation. A call needs both: the
   gateway's capability check and Anumati's ALLOW.
 
