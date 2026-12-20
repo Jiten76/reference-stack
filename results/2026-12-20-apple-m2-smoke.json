@@ -1,0 +1,157 @@
+{
+  "checks": [
+    {
+      "id": "PG-1",
+      "proves": "the Yukti role can write and read its own database",
+      "result": "PASS",
+      "detail": {
+        "inserted_id": "2"
+      }
+    },
+    {
+      "id": "PG-2",
+      "proves": "the Yukti role cannot open the Keycloak database",
+      "result": "PASS",
+      "detail": ": error: connection to server at \"127.0.0.1\", port 5432 failed: FATAL:  permission denied for database \"keycloak\"\nDETAIL:  User does not have CONNECT privilege."
+    },
+    {
+      "id": "KC-1",
+      "proves": "an agent gets a token for exactly the capability it asked for, signed by the realm key",
+      "result": "PASS",
+      "detail": {
+        "azp": "agent-docs-helper",
+        "cap": [
+          "cap:file_read"
+        ],
+        "lifetime_s": 300,
+        "signature": "verified against the realm JWKS"
+      }
+    },
+    {
+      "id": "KC-2",
+      "proves": "a token request with no capability carries no capability",
+      "result": "PASS",
+      "detail": {
+        "scope": ""
+      }
+    },
+    {
+      "id": "KC-3",
+      "proves": "an agent cannot get a capability it was never granted",
+      "result": "PASS",
+      "detail": {
+        "status": 400,
+        "error": "invalid_scope"
+      }
+    },
+    {
+      "id": "KC-4",
+      "proves": "a wrong client secret gets no token",
+      "result": "PASS",
+      "detail": {
+        "status": 401,
+        "error": "unauthorized_client"
+      }
+    },
+    {
+      "id": "S3-1",
+      "proves": "the log writer can append to the WORM bucket and the object is under compliance retention",
+      "result": "PASS",
+      "detail": {
+        "object": "smoke/2026-12-20/f01330f7fa7543e8babc8351d579fe4d.jsonl",
+        "mode": "COMPLIANCE",
+        "until": "2026-12-21T23:22:17.682Z"
+      }
+    },
+    {
+      "id": "S3-2",
+      "proves": "the log writer cannot delete a logged version",
+      "result": "PASS",
+      "detail": {
+        "refused": "Failed to remove `logw/gateway-logs/smoke/2026-12-20/f01330f7fa7543e8babc8351d579fe4d.jsonl`."
+      }
+    },
+    {
+      "id": "S3-3",
+      "proves": "even the root account cannot delete it or clear its retention (compliance mode)",
+      "result": "PASS",
+      "detail": {
+        "delete": "Failed to remove `root/gateway-logs/smoke/2026-12-20/f01330f7fa7543e8babc8351d579fe4d.jsonl`.",
+        "clear_retention": "Unable to set retention on `%s`"
+      }
+    },
+    {
+      "id": "S3-4",
+      "proves": "the agent identity cannot write to the log buckets, only to its workspace",
+      "result": "PASS",
+      "detail": {
+        "log_bucket": "Failed to copy `/tmp/agent.txt`.",
+        "workspace": "written"
+      }
+    },
+    {
+      "id": "OT-1",
+      "proves": "an operator registers the agent's envelope with Yukti out of band",
+      "result": "PASS",
+      "detail": {
+        "agent": "agent-docs-helper",
+        "declared_by": "refstack-operator",
+        "envelope_sha256": "2287d4514c1f4f67cff60395ca008d64f3bc6eda5696220efae9d1d3ac264c04"
+      }
+    },
+    {
+      "id": "OT-2",
+      "proves": "a span sent through the collector reaches Yukti and an in-envelope call is allowed",
+      "result": "PASS",
+      "detail": {
+        "decision": "allow",
+        "entry_trace": "123a71fc4b5445a18c5d87749309f032-0000000000000001"
+      }
+    },
+    {
+      "id": "OT-3",
+      "proves": "egress to a host outside the envelope, through the collector, is denied",
+      "result": "PASS",
+      "detail": {
+        "decision": "deny"
+      }
+    },
+    {
+      "id": "OT-4",
+      "proves": "identity comes from the credential, not the span: a span claiming another agent is attributed to the token's agent",
+      "result": "PASS",
+      "detail": {
+        "authenticated_principal": "agent-docs-helper",
+        "claimed_agent": "agent-notes-reader",
+        "decision": "gate"
+      }
+    },
+    {
+      "id": "OT-5",
+      "proves": "a span with no credential binds no agent and is held at GATE, never allowed (Yukti's documented rule)",
+      "result": "PASS",
+      "detail": {
+        "authenticated_principal": null,
+        "decision": "gate"
+      }
+    },
+    {
+      "id": "GW-1",
+      "proves": "a Yukti DENY is enforced at the gateway, acknowledged, and verified against the gateway's own log",
+      "result": "PENDING",
+      "detail": "the gateway is being built in Anumati to docs/gateway-interface.md v0.1; not passed until it runs"
+    }
+  ],
+  "summary": {
+    "PASS": 15,
+    "FAIL": 0,
+    "PENDING": 1
+  },
+  "machine": {
+    "host_os": "macOS-14.1-arm64-arm-64bit-Mach-O",
+    "host_arch": "arm64",
+    "docker_cpus": 8,
+    "docker_mem_bytes": 8225783808,
+    "docker_server": "24.0.6"
+  }
+}

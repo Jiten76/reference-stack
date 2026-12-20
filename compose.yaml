@@ -1,0 +1,122 @@
+# Reference stack: production-equivalent components, laboratory scale.
+# Images are pinned by digest; VERSIONS.md records the tag each digest came from.
+# Every host port binds to 127.0.0.1 only. Secrets come from .env (see .env.example).
+name: refstack
+
+x-python: &python_image python@sha256:608ead88b4be5e5f73e861b3fc7cc07076c9565a907051140a252e4d7be36534
+x-mc: &mc_image cgr.dev/chainguard/minio-client@sha256:42e12600bb3c827e81f6d65edd19d1f627f781963c614061b8b00d4453b02a86
+
+services:
+  postgres:
+    image: postgres@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set in .env}
+      KEYCLOAK_DB_PASSWORD: ${KEYCLOAK_DB_PASSWORD:?set in .env}
+      YUKTI_DB_PASSWORD: ${YUKTI_DB_PASSWORD:?set in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./postgres/init.sh:/docker-entrypoint-initdb.d/init.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d keycloak"]
+      interval: 2s
+      retries: 60
+    mem_limit: 512m
+
+  keycloak:
+    image: quay.io/keycloak/keycloak@sha256:9409c59bdfb65dbffa20b11e6f18b8abb9281d480c7ca402f51ed3d5977e6007
+    command: ["start-dev", "--import-realm"]
+    environment:
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://postgres:5432/keycloak
+      KC_DB_USERNAME: keycloak
+      KC_DB_PASSWORD: ${KEYCLOAK_DB_PASSWORD}
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?set in .env}
+      KC_HOSTNAME: http://keycloak:8080
+      KC_HEALTH_ENABLED: "true"
+      KC_SECRET_DOCS_HELPER: ${KC_SECRET_DOCS_HELPER:?set in .env}
+      KC_SECRET_NOTES_READER: ${KC_SECRET_NOTES_READER:?set in .env}
+      KC_SECRET_TRADER: ${KC_SECRET_TRADER:?set in .env}
+    volumes:
+      - ./keycloak/realm-reference.json:/opt/keycloak/data/import/realm-reference.json:ro
+    ports: ["127.0.0.1:18080:8080"]
+    depends_on:
+      postgres: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/9000 && printf 'GET /health/ready HTTP/1.0\\r\\n\\r\\n' >&3 && grep -q UP <&3"]
+      interval: 3s
+      retries: 80
+    mem_limit: 1g
+
+  minio:
+    image: cgr.dev/chainguard/minio@sha256:d55f7d1f66811a6c43e045dcbda56809e1d7517af3e873db801970799a4a30b1
+    command: ["server", "/data", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?set in .env}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?set in .env}
+    volumes:
+      - miniodata:/data
+    ports: ["127.0.0.1:9000:9000", "127.0.0.1:9001:9001"]
+    mem_limit: 512m
+
+  minio-init:
+    build: {context: ., dockerfile: tools.Dockerfile, args: {PYTHON_IMAGE: *python_image, MC_IMAGE: *mc_image}}
+    image: refstack-tools:local
+    entrypoint: ["sh", "/work/minio/init.sh"]
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+      MINIO_LOGWRITER_ACCESS_KEY: ${MINIO_LOGWRITER_ACCESS_KEY:?set in .env}
+      MINIO_LOGWRITER_SECRET_KEY: ${MINIO_LOGWRITER_SECRET_KEY:?set in .env}
+      MINIO_AGENT_ACCESS_KEY: ${MINIO_AGENT_ACCESS_KEY:?set in .env}
+      MINIO_AGENT_SECRET_KEY: ${MINIO_AGENT_SECRET_KEY:?set in .env}
+      LAB_RETENTION: ${LAB_RETENTION:-1d}
+    volumes: ["./minio:/work/minio:ro"]
+    depends_on: [minio]
+    restart: "no"
+
+  yukti:
+    build: {context: ./yukti, args: {PYTHON_IMAGE: *python_image}}
+    image: refstack-yukti:0.6.5
+    environment:
+      YUKTI_INGEST_TOKENS: ${YUKTI_INGEST_TOKENS:?set in .env}
+      YUKTI_OPERATOR_TOKENS: ${YUKTI_OPERATOR_TOKENS:?set in .env}
+      YUKTI_EVIDENCE_PATH: /data/ledger.jsonl
+      # dataflow mode judges every span against its registered task envelope; the
+      # default mode does not apply envelope policy (seen in the first smoke run).
+      YUKTI_MODE: dataflow
+    volumes: ["yuktidata:/data"]
+    ports: ["127.0.0.1:8000:8000"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/meta', timeout=2)"]
+      interval: 2s
+      retries: 60
+    mem_limit: 512m
+
+  collector:
+    image: otel/opentelemetry-collector-contrib@sha256:d2da12c4336a79758826700be9e21ecf4a9f7d945b7f8a58ba55ee3fa45427c8
+    command: ["--config=/etc/otelcol/config.yaml"]
+    volumes: ["./collector/config.yaml:/etc/otelcol/config.yaml:ro"]
+    ports: ["127.0.0.1:4318:4318"]
+    depends_on:
+      yukti: {condition: service_healthy}
+    mem_limit: 256m
+
+  smoke:
+    image: refstack-tools:local
+    profiles: ["smoke"]
+    entrypoint: ["python", "-I", "/work/smoke/smoke.py"]
+    env_file: [.env]
+    volumes:
+      - ./smoke:/work/smoke:ro
+      - yuktidata:/yukti-data:ro
+    depends_on:
+      keycloak: {condition: service_healthy}
+      yukti: {condition: service_healthy}
+      collector: {condition: service_started}
+      minio-init: {condition: service_completed_successfully}
+
+volumes:
+  pgdata:
+  miniodata:
+  yuktidata:

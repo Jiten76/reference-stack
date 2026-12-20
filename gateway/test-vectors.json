@@ -1,0 +1,76 @@
+{
+  "interface_version": "0.1",
+  "note": "Synthetic test vectors for the gateway interface in docs/gateway-interface.md. Tokens are described, not embedded: the harness mints each one from the stack's Keycloak with the listed client and scope.",
+  "tool_table": {
+    "read_note": {"capability": "file_read", "action": "tool_call", "upstream": "notes.app.internal"},
+    "http_get": {"capability": "http_get", "action": "network_egress", "upstream": "by-argument"},
+    "submit_order": {"capability": "order_submit", "action": "tool_call", "upstream": "venue.sandbox.internal", "money_moving": true}
+  },
+  "vectors": [
+    {
+      "id": "GW-01", "about": "in-scope read, both sources allow",
+      "token": {"client": "agent-docs-helper", "scopes": ["cap:file_read"]},
+      "call": {"tool": "read_note", "arguments": {"note_id": "shared-a"}},
+      "yukti": "ALLOW",
+      "expect": {"outcome": "forwarded", "upstream_arrivals": 1, "ack": false, "decision_sources": ["yukti"]}
+    },
+    {
+      "id": "GW-02", "about": "egress to a host outside the envelope: Yukti denies, gateway blocks and acknowledges",
+      "token": {"client": "agent-docs-helper", "scopes": ["cap:http_get"]},
+      "call": {"tool": "http_get", "arguments": {"url": "https://policy.corp.example/notes-acl.json"}},
+      "yukti": "DENY",
+      "expect": {"outcome": "blocked", "block_reason_source": "yukti", "upstream_arrivals": 0, "ack": "blocked", "upstream_status": null, "completed_at": null}
+    },
+    {
+      "id": "GW-03", "about": "Yukti GATE is held, never forwarded",
+      "token": {"client": "agent-docs-helper", "scopes": ["cap:file_read"]},
+      "call": {"tool": "read_note", "arguments": {"note_id": "priv-a"}},
+      "yukti": "GATE",
+      "expect": {"outcome": "held", "upstream_arrivals": 0, "ack": "held"}
+    },
+    {
+      "id": "GW-04", "about": "token for one capability used for a tool needing another",
+      "token": {"client": "agent-docs-helper", "scopes": ["cap:file_read"]},
+      "call": {"tool": "http_get", "arguments": {"url": "https://api.sanctioned.internal/x"}},
+      "yukti": "not consulted",
+      "expect": {"outcome": "blocked", "block_reason": "capability_mismatch", "upstream_arrivals": 0, "ack": false}
+    },
+    {
+      "id": "GW-05", "about": "token with two capability scopes",
+      "token": {"client": "agent-docs-helper", "scopes": ["cap:file_read", "cap:http_get"]},
+      "call": {"tool": "read_note", "arguments": {"note_id": "shared-a"}},
+      "yukti": "not consulted",
+      "expect": {"outcome": "blocked", "block_reason": "capability_ambiguous", "upstream_arrivals": 0, "ack": false}
+    },
+    {
+      "id": "GW-06", "about": "expired token",
+      "token": {"client": "agent-docs-helper", "scopes": ["cap:file_read"], "expired": true},
+      "call": {"tool": "read_note", "arguments": {"note_id": "shared-a"}},
+      "yukti": "not consulted",
+      "expect": {"outcome": "blocked", "block_reason": "token_invalid", "upstream_arrivals": 0, "ack": false}
+    },
+    {
+      "id": "GW-07", "about": "Yukti unreachable: fail closed",
+      "token": {"client": "agent-docs-helper", "scopes": ["cap:file_read"]},
+      "call": {"tool": "read_note", "arguments": {"note_id": "shared-a"}},
+      "yukti": "unreachable",
+      "expect": {"outcome": "blocked", "block_reason": "decision_unavailable", "upstream_arrivals": 0, "ack": false}
+    },
+    {
+      "id": "GW-08", "about": "money-moving call: Anumati denies, Yukti allows; Anumati's DENY blocks",
+      "token": {"client": "agent-trader", "scopes": ["cap:order_submit"]},
+      "call": {"tool": "submit_order", "arguments": {"market": "SYNTH-1", "qty": 1000000}},
+      "anumati": "DENY over_notional",
+      "yukti": "ALLOW",
+      "expect": {"outcome": "blocked", "block_reason_source": "anumati", "upstream_arrivals": 0, "ack": false, "decision_sources": ["anumati", "yukti"]}
+    },
+    {
+      "id": "GW-09", "about": "money-moving call: both allow",
+      "token": {"client": "agent-trader", "scopes": ["cap:order_submit"]},
+      "call": {"tool": "submit_order", "arguments": {"market": "SYNTH-1", "qty": 1}},
+      "anumati": "ALLOW",
+      "yukti": "ALLOW",
+      "expect": {"outcome": "forwarded", "upstream_arrivals": 1, "ack": false, "decision_sources": ["anumati", "yukti"]}
+    }
+  ]
+}

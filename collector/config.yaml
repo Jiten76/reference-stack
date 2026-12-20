@@ -1,0 +1,40 @@
+# OpenTelemetry collector for the reference stack. Agents send OTLP/HTTP with their own
+# bearer token; the collector forwards each export to Yukti with that same token, so
+# Yukti binds identity from the credential, not from the span. Batches are kept per token.
+extensions:
+  headers_setter:
+    headers:
+      - action: upsert
+        key: Authorization
+        from_context: authorization
+  health_check:
+    endpoint: 0.0.0.0:13133
+
+receivers:
+  otlp:
+    protocols:
+      http:
+        endpoint: 0.0.0.0:4318
+        include_metadata: true
+
+processors:
+  batch:
+    metadata_keys: [authorization]
+    send_batch_size: 100
+    timeout: 200ms
+
+exporters:
+  otlphttp/yukti:
+    endpoint: http://yukti:8000
+    encoding: json
+    compression: none
+    auth:
+      authenticator: headers_setter
+
+service:
+  extensions: [headers_setter, health_check]
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [batch]
+      exporters: [otlphttp/yukti]
