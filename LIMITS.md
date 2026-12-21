@@ -57,14 +57,18 @@ Reference stack, production-equivalent components, laboratory scale. Not product
   capacity claim; the spread between runs is wide, and a kind Kubernetes cluster
   running in the same Docker Desktop used 0.3 to 2 CPUs during them. The changelog's
   earlier 7,500 events/s did not reproduce and is not claimed.
-- **The limit is now Yukti, then MinIO, not the gateway.** Each call waits for its span
-  copy to Yukti, so the log line can say truthfully whether Yukti received it. Yukti
-  0.6.5 runs at about one full CPU under this load, which caps the pool at its rate.
-  With Yukti paused (copies skipped), four processes reached 536 forwarded calls per
-  second against 361 for one. The next shared limit is the single MinIO, writing one
-  locked object per call, at 1 to 2 CPUs. Raising the pool past Yukti's rate means
-  either more Yukti capacity or sending the copy off the call's path, which changes what
-  the log line's `yukti_copy` means: an owner decision, not a tuning change.
+- **Yukti's limit was its ledger size, not a cost per call (corrected 2026-12-21).** Each
+  call waits for its span copy to Yukti, so the log line can say truthfully whether Yukti
+  received it. The pool runs above (295 to 404 forwarded/s, Yukti at about one CPU) used
+  the stack's own Yukti ledger, which reached 455 MB that day. On a fresh ledger Yukti
+  0.6.5 kept up with a pool of 2 at 748 forwarded calls/s; on a copy of the 455 MB ledger
+  it needed 1.36 GiB to start (killed at its 512 MiB limit), answered no copies in the
+  first run after starting, then ran at about 520 calls/s. The Yukti fix on branch
+  `perf/ledger-append-bounded-index` (e767038, unreleased) starts on that ledger in 22 s
+  using 58 MiB and is not slowed by it (750 forwarded/s). Until a Yukti release carries
+  it, the stack's Yukti cannot restart on a large ledger without a higher memory limit.
+  Runs: `results/2026-12-21-apple-m2-yukti-ledger-size/`. The next shared limit is the
+  single MinIO, writing one locked object per call, at 1 to 2 CPUs.
 - **The pool shares state through files on one host.** Workers share the instruction
   file and a counter file; a pool across hosts needs stage 2 of
   `docs/gateway-scale-design.md`. The kernel spreads connections over workers unevenly

@@ -92,12 +92,13 @@ built to stay correct under load or abuse. Each fix has a test:
 
 ## Measured throughput and what limits it
 
-See LIMITS.md and `results/2026-12-21-apple-m2-gateway-pool/README.md`: about 295 to
-404 forwarded calls per second on this laptop. The gateway is no longer the limit: more
-worker processes do not raise throughput while every call waits for its span copy to
-Yukti, which runs at about one CPU. Beyond Yukti, the single MinIO is next. Going past
-either is an owner decision (more Yukti capacity, or the copy off the call's path), not
-a tuning change.
+See LIMITS.md, `results/2026-12-21-apple-m2-gateway-pool/README.md` and
+`results/2026-12-21-apple-m2-yukti-ledger-size/README.md`. With a fresh Yukti ledger a
+pool of 2 forwarded 687 to 781 calls per second on this laptop (single runs, wide
+spread). The earlier 295 to 404 was Yukti 0.6.5 slowed by a 455 MB ledger, fixed on the
+Yukti branch `perf/ledger-append-bounded-index` (unreleased). The owner chose more Yukti
+capacity over sending the copy off the call's path, so every call still waits for its
+copy. The single MinIO is the next shared limit.
 
 ## Order inside step 1
 

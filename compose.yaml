@@ -126,6 +126,12 @@ services:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8081/arrivals', timeout=2)"]
       interval: 2s
       retries: 30
+    environment:
+      # glibc gives each short-lived connection thread its own memory arena and keeps
+      # what they free; with up to 8 arenas per CPU the upstream grew about 38 KB per
+      # forwarded call and was killed at 128 MiB (2026-12-21). Two arenas: it levels
+      # off at 36 to 47 MiB over 6,000 calls.
+      MALLOC_ARENA_MAX: "2"
     mem_limit: 128m
 
   gateway:

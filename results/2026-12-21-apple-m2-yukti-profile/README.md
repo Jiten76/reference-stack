@@ -3,6 +3,12 @@
 Why: the gateway pool benchmark (`../2026-12-21-apple-m2-gateway-pool`) showed Yukti at
 about one CPU (mean 85 to 98%) while the pool forwarded 260 to 356 calls/s, each call
 waiting for its span copy. That is about 2.5 to 2.8 ms of Yukti CPU per span.
+Correction, later the same day: those runs used a 455 MB ledger. On a fresh ledger Yukti
+0.6.5 kept up at 748 forwarded calls/s under one CPU, so most of that per-span figure was
+the large ledger (`../2026-12-21-apple-m2-yukti-ledger-size/`). The running-server
+profile of 12,000 calls on a fresh ledger is summarized there in the Yukti changelog
+(0.6.6 unreleased): opening and closing the ledger file per record was the largest
+single cost under disk load.
 
 How: `prof.py` runs Yukti's real app (`create_app`, dataflow mode, durable chain file)
 in the refstack-yukti:0.6.5 image, posts 3,000 copies of the gateway's span through

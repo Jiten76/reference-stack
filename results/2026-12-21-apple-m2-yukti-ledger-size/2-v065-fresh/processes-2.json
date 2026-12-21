@@ -1,0 +1,290 @@
+{
+  "what": "reference-stack gateway load benchmark (lab figure, one machine, every component on it)",
+  "started_utc": "2026-12-21T21:43:24Z",
+  "gateway": {
+    "v": "0.2.2",
+    "pool_id": "gw-r01",
+    "processes": 2,
+    "workers": [
+      "gw-r01-a",
+      "gw-r01-b"
+    ],
+    "max_inflight": 128,
+    "max_connections": 512
+  },
+  "client": {
+    "python": "3.13.18",
+    "cpus_visible": 8
+  },
+  "results": [
+    {
+      "workload": "forwarded",
+      "calls": 6000,
+      "concurrency": 32,
+      "client_processes": 4,
+      "started_epoch": 1797888854.189,
+      "ended_epoch": 1797888862.208,
+      "wall_s": 8.02,
+      "calls_per_s": 748.3,
+      "latency_ms": {
+        "p50": 35.96,
+        "p95": 83.44,
+        "p99": 151.14,
+        "max": 293.17,
+        "mean": 41.55
+      },
+      "outcomes": {
+        "forwarded:None": 6000
+      },
+      "errors": {},
+      "calls_by_worker": {
+        "gw-r01-a": 2811,
+        "gw-r01-b": 3189
+      },
+      "client_cpu_per_process": [
+        0.06,
+        0.06,
+        0.06,
+        0.06
+      ],
+      "client_may_be_the_limit": false,
+      "gateway_connections": {
+        "opened": 53,
+        "reused": 8380,
+        "note": "counters of the one worker that answered /healthz, cumulative"
+      },
+      "yukti_copy": {
+        "sent": 6000,
+        "failed": 0,
+        "skipped": 0
+      },
+      "checks": {
+        "every call answered": {
+          "expected": 6000,
+          "observed": 6000,
+          "ok": true
+        },
+        "every answer had the expected outcome": {
+          "expected": {
+            "forwarded:None": 6000
+          },
+          "observed": {
+            "forwarded:None": 6000
+          },
+          "ok": true
+        },
+        "request ids unique": {
+          "expected": 6000,
+          "observed": 6000,
+          "ok": true
+        },
+        "upstream arrivals equal forwarded calls": {
+          "expected": 6000,
+          "observed": 6000,
+          "ok": true
+        },
+        "every answered call's log object is in the bucket": {
+          "expected": 0,
+          "observed": 0,
+          "ok": true
+        },
+        "one distinct log object per answered call": {
+          "expected": 6000,
+          "observed": 6000,
+          "ok": true
+        },
+        "the pool's call counters add up to the answered calls": {
+          "expected": 6000,
+          "observed": 6000,
+          "ok": true
+        },
+        "no refusals at capacity or for the log": {
+          "expected": 0,
+          "observed": 0,
+          "ok": true
+        },
+        "no worker restarted during the run": {
+          "expected": [
+            0,
+            0
+          ],
+          "observed": [
+            0,
+            0
+          ],
+          "ok": true
+        }
+      },
+      "containers": {}
+    },
+    {
+      "workload": "blocked",
+      "calls": 6000,
+      "concurrency": 32,
+      "client_processes": 4,
+      "started_epoch": 1797888997.503,
+      "ended_epoch": 1797889004.166,
+      "wall_s": 6.66,
+      "calls_per_s": 900.6,
+      "latency_ms": {
+        "p50": 28.81,
+        "p95": 65.02,
+        "p99": 132.15,
+        "max": 267.98,
+        "mean": 34.15
+      },
+      "outcomes": {
+        "blocked:capability_mismatch": 6000
+      },
+      "errors": {},
+      "calls_by_worker": {
+        "gw-r01-a": 2250,
+        "gw-r01-b": 3750
+      },
+      "client_cpu_per_process": [
+        0.06,
+        0.06,
+        0.06,
+        0.06
+      ],
+      "client_may_be_the_limit": false,
+      "gateway_connections": {
+        "opened": 121,
+        "reused": 16946,
+        "note": "counters of the one worker that answered /healthz, cumulative"
+      },
+      "yukti_copy": {
+        "sent": 6000,
+        "failed": 0,
+        "skipped": 0
+      },
+      "checks": {
+        "every call answered": {
+          "expected": 6000,
+          "observed": 6000,
+          "ok": true
+        },
+        "every answer had the expected outcome": {
+          "expected": {
+            "blocked:capability_mismatch": 6000
+          },
+          "observed": {
+            "blocked:capability_mismatch": 6000
+          },
+          "ok": true
+        },
+        "request ids unique": {
+          "expected": 6000,
+          "observed": 6000,
+          "ok": true
+        },
+        "upstream arrivals equal forwarded calls": {
+          "expected": 0,
+          "observed": 0,
+          "ok": true
+        },
+        "every answered call's log object is in the bucket": {
+          "expected": 0,
+          "observed": 0,
+          "ok": true
+        },
+        "one distinct log object per answered call": {
+          "expected": 6000,
+          "observed": 6000,
+          "ok": true
+        },
+        "the pool's call counters add up to the answered calls": {
+          "expected": 6000,
+          "observed": 6000,
+          "ok": true
+        },
+        "no refusals at capacity or for the log": {
+          "expected": 0,
+          "observed": 0,
+          "ok": true
+        },
+        "no worker restarted during the run": {
+          "expected": [
+            0,
+            0
+          ],
+          "observed": [
+            0,
+            0
+          ],
+          "ok": true
+        }
+      },
+      "containers": {
+        "desktop-control-plane": {
+          "cpu_pct_mean": 23.5,
+          "cpu_pct_max": 44.9,
+          "mem_mib_max": 854.4,
+          "samples": 13
+        },
+        "kind-cloud-provider": {
+          "cpu_pct_mean": 1.0,
+          "cpu_pct_max": 6.7,
+          "mem_mib_max": 24.3,
+          "samples": 13
+        },
+        "kind-registry-mirror": {
+          "cpu_pct_mean": 0.7,
+          "cpu_pct_max": 2.6,
+          "mem_mib_max": 15.7,
+          "samples": 13
+        },
+        "bench-run-54b3273bdc61": {
+          "cpu_pct_mean": 27.9,
+          "cpu_pct_max": 38.1,
+          "mem_mib_max": 112.7,
+          "samples": 13
+        },
+        "collector-1": {
+          "cpu_pct_mean": 2.3,
+          "cpu_pct_max": 14.2,
+          "mem_mib_max": 36.0,
+          "samples": 13
+        },
+        "gateway-1": {
+          "cpu_pct_mean": 98.9,
+          "cpu_pct_max": 136.2,
+          "mem_mib_max": 80.8,
+          "samples": 13
+        },
+        "keycloak-1": {
+          "cpu_pct_mean": 3.0,
+          "cpu_pct_max": 8.5,
+          "mem_mib_max": 543.3,
+          "samples": 13
+        },
+        "minio-1": {
+          "cpu_pct_mean": 96.1,
+          "cpu_pct_max": 143.6,
+          "mem_mib_max": 468.7,
+          "samples": 13
+        },
+        "postgres-1": {
+          "cpu_pct_mean": 2.1,
+          "cpu_pct_max": 4.7,
+          "mem_mib_max": 33.1,
+          "samples": 13
+        },
+        "upstream-1": {
+          "cpu_pct_mean": 13.7,
+          "cpu_pct_max": 27.0,
+          "mem_mib_max": 23.4,
+          "samples": 13
+        },
+        "yukti-1": {
+          "cpu_pct_mean": 78.6,
+          "cpu_pct_max": 102.6,
+          "mem_mib_max": 76.4,
+          "samples": 13
+        }
+      }
+    }
+  ],
+  "all_checks_ok": true,
+  "pool_size": 2
+}

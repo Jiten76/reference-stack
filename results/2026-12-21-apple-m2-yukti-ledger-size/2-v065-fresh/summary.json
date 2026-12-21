@@ -1,0 +1,45 @@
+{
+  "what": "gateway pool benchmark at several sizes (lab figure, one machine, every component on it)",
+  "stamp": "20261221T213452Z",
+  "calls": 6000,
+  "concurrency": 32,
+  "client_processes": 4,
+  "summary": [
+    {
+      "processes": 2,
+      "workload": "forwarded",
+      "calls_per_s": 748.3,
+      "p50_ms": 35.96,
+      "p99_ms": 151.14,
+      "gateway_cpu_pct_mean": null,
+      "gateway_mem_mib_max": null,
+      "busiest_other": null,
+      "calls_by_worker": {
+        "gw-r01-a": 2811,
+        "gw-r01-b": 3189
+      },
+      "client_may_be_the_limit": false,
+      "checks_ok": true
+    },
+    {
+      "processes": 2,
+      "workload": "blocked",
+      "calls_per_s": 900.6,
+      "p50_ms": 28.81,
+      "p99_ms": 132.15,
+      "gateway_cpu_pct_mean": 98.9,
+      "gateway_mem_mib_max": 80.8,
+      "busiest_other": [
+        "minio-1",
+        96.1
+      ],
+      "calls_by_worker": {
+        "gw-r01-a": 2250,
+        "gw-r01-b": 3750
+      },
+      "client_may_be_the_limit": false,
+      "checks_ok": true
+    }
+  ],
+  "all_checks_ok": true
+}
