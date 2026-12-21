@@ -154,6 +154,17 @@ Agreed between the two sessions (interface section 9), owner approval pending:
   `docs/benchmarks.md`; one disk flush alone is 2.9 ms idle). The gateway gets a `check()`
   timeout (`GATEWAY_CHECK_TIMEOUT_MS`), set from a measurement, not chosen here. On a
   timeout or a lost answer the call is blocked `check_unavailable`.
+- **Where the money-moving limit is (agreed with the Anumati session 2026-12-21,
+  arithmetic until `check()` is wired and measured end to end).** A worker waiting on
+  `check()` holds one of its 64 in-flight slots and uses no CPU, so one worker has room
+  for about 64 / answer time: about 1,700 money-moving calls/s at 37.5 ms, 440 at
+  146 ms. The binding limit is the region's single decider: one durable decider process
+  sustained 1,882 decisions/s (batches of 32, Anumati `docs/benchmarks.md`), shared by
+  every gateway worker routing to that region. Answer time rises with offered load,
+  and past the decider's capacity the queue grows without bound (p99 of seconds at
+  8,000/s offered), so offered money-moving load per region must stay below its
+  decider's durable capacity, and the timeout is sized from the curve at that load. The
+  end-to-end measurement after Anumati M1 settles both figures.
 - **No gateway retries.** The gateway never retries `check()` itself. An agent that
   retries sends the same key, so the same `action_id`. If the first attempt reached
   Anumati's log, the retry is denied `replayed`, and the gateway blocks it as outcome
