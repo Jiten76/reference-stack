@@ -259,7 +259,8 @@ awaits its own owner sign-off.
    owns that region's state and log; any number of gateway processes may call it, never
    two deciders for one region. One gateway pool per region, routing to its region's
    decider, fits Anumati's region shares (SPEC B4). How Yukti instructions reach every
-   gateway instance stays reference-stack's to design.
+   gateway instance stays reference-stack's to design. The proposed design is
+   `docs/gateway-scale-design.md` (not built, owner review pending).
 
 ## 10. Changing this file
 
