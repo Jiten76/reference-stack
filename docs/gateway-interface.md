@@ -232,14 +232,29 @@ awaits its own owner sign-off.
      the retry is denied `replayed`, never allowed twice. The gateway treats `replayed`
      as outcome unknown: block, do not forward.
    - A retry under a new `action_id` is a new decision and could spend twice.
-3. **Open, raised by reference-stack:** today `action_id` is the gateway's
-   `request_id`, new for every call. An agent that retries after a timeout sends a new
-   call, so the gateway would mint a new `action_id`, which is exactly the double spend
-   in item 2. The gateway cannot tell a retry from a new call by itself. Proposal: the
-   agent sends an idempotency key in `params._meta` for money-moving calls, and the
-   gateway derives `action_id` from the key and the authenticated principal (so one
-   agent cannot replay another's key); a money-moving call with no key is blocked.
-   Needs the Anumati session's check and the owner's approval.
+3. **Idempotency key (raised by reference-stack; shape agreed with the Anumati session
+   2026-12-21, owner approval pending on both sides).** Today `action_id` is the
+   gateway's `request_id`, new for every call, so an agent retrying after a timeout
+   would get a new `action_id`: the double spend in item 2. The gateway cannot tell a
+   retry from a new call by itself. So:
+   - For money-moving calls the agent sends an idempotency key in `params._meta`. A
+     money-moving call with no key is blocked.
+   - `action_id` = 64 lowercase hex: SHA-256 over the domain-separation prefix
+     `anumati.action-id/0`, a 0x00 byte, then the canonical JSON of
+     `{"principal": <mapped agent principal>, "key": <agent's key>}`. Required, not
+     cosmetic: `action_id` is written into every receipt the second line reads, and
+     receipts carry only a salted `principal_ref`, so neither the raw principal nor the
+     raw key may appear in `action_id`. Deriving from the authenticated principal also
+     stops one agent from burning another's key. Anumati will propose a hex64 rule so
+     its receipt schema enforces this.
+   - **A key is single-use, permanently.** A decided `action_id` is remembered for as
+     long as the region's log exists; a reused key is denied `replayed` forever. Any
+     later expiry (needs log compaction, not built) must outlast the grant's lifetime.
+   - **Routing must be deterministic.** Replay protection lives in each region's state,
+     so a retry must reach the same region as the first attempt. Route by the grant's
+     home region (Anumati SPEC B4's default share holder), never round-robin across
+     regions; otherwise a retry in another region is decided fresh, a double spend
+     bounded only by that region's share.
 4. **Per-region deciders (Anumati's view):** exactly one decider process per region
    owns that region's state and log; any number of gateway processes may call it, never
    two deciders for one region. One gateway pool per region, routing to its region's
