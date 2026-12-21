@@ -7,6 +7,9 @@
 > v0.2.1 changes only the gateway's own side (section 8). The shared surface with
 > Anumati (section 2, the call into `check()`, `receipt_id`, the schema) is unchanged.
 > Test vectors: `gateway/test-vectors.json`; runner: `gateway/vectors.py`.
+> 2026-12-21: the Anumati session confirmed v0.2.1 against its SPEC and decisions 0001
+> to 0005 with no conflict, including `egress_denied` before Anumati with no receipt.
+> Section 9 lists what it raised for v0.2.2, not yet agreed or approved.
 
 ## 0. Who owns what
 
@@ -213,7 +216,37 @@ an instruction's `span_id` names the call. Attributes:
 - Admission limits: concurrency, connections, idle timeout, refusals before any step.
 - Yukti copy backoff, and the response-path latency it bounds, stated (section 1).
 
-## 9. Changing this file
+## 9. Proposed for v0.2.2 (raised by the Anumati session 2026-12-21; not agreed, owner approval pending)
+
+Must be settled before `check()` is wired. Anumati's side is not yet committed and
+awaits its own owner sign-off.
+
+1. **`check()` is durable, so it takes milliseconds.** Anumati releases an answer only
+   after its receipt is flushed to the region's decision log (one flush shared by all
+   waiting decisions). Measured on the owner's laptop, idle: 2.9 ms median, 5.1 ms p99,
+   far more under load. The gateway needs a `check()` timeout; on timeout the call is
+   blocked (`check_unavailable`), never forwarded.
+2. **One `action_id` per money-moving call, for its whole life.**
+   - On a timeout or a lost answer, block; never forward.
+   - A retry must reuse the same `action_id`. If the first attempt reached Anumati's log,
+     the retry is denied `replayed`, never allowed twice. The gateway treats `replayed`
+     as outcome unknown: block, do not forward.
+   - A retry under a new `action_id` is a new decision and could spend twice.
+3. **Open, raised by reference-stack:** today `action_id` is the gateway's
+   `request_id`, new for every call. An agent that retries after a timeout sends a new
+   call, so the gateway would mint a new `action_id`, which is exactly the double spend
+   in item 2. The gateway cannot tell a retry from a new call by itself. Proposal: the
+   agent sends an idempotency key in `params._meta` for money-moving calls, and the
+   gateway derives `action_id` from the key and the authenticated principal (so one
+   agent cannot replay another's key); a money-moving call with no key is blocked.
+   Needs the Anumati session's check and the owner's approval.
+4. **Per-region deciders (Anumati's view):** exactly one decider process per region
+   owns that region's state and log; any number of gateway processes may call it, never
+   two deciders for one region. One gateway pool per region, routing to its region's
+   decider, fits Anumati's region shares (SPEC B4). How Yukti instructions reach every
+   gateway instance stays reference-stack's to design.
+
+## 10. Changing this file
 
 - Changes to the shared surface (the call into `check()`, `receipt_id`, the schema
   version) are versioned here.
