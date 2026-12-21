@@ -149,8 +149,9 @@ Agreed between the two sessions (interface section 9), owner approval pending:
   never lets a retry be decided fresh in a second region. How the gateway learns a
   grant's home region is open (section 9).
 - **The decider call.** Each process keeps one connection to its region's decider.
-  `check()` waits for its receipt to be flushed to disk: 2.9 ms median and 5.1 ms p99
-  on the owner's laptop when idle, more under load. The gateway gets a `check()`
+  `check()` answers only after its receipt is durable: answer p50 7.7 to 37.5 ms and
+  p99 23 to 146 ms at 200 to 2,000 decisions/s offered on the owner's laptop (Anumati
+  `docs/benchmarks.md`; one disk flush alone is 2.9 ms idle). The gateway gets a `check()`
   timeout (`GATEWAY_CHECK_TIMEOUT_MS`), set from a measurement, not chosen here. On a
   timeout or a lost answer the call is blocked `check_unavailable`.
 - **No gateway retries.** The gateway never retries `check()` itself. An agent that

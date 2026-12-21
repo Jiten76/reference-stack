@@ -261,13 +261,19 @@ awaits its own owner sign-off.
 
 1. **`check()` is durable, so it takes milliseconds.** Anumati releases an answer only
    after its receipt is flushed to the region's decision log (one flush shared by all
-   waiting decisions). Measured on the owner's laptop, idle: 2.9 ms median, 5.1 ms p99,
-   far more under load. The gateway needs a `check()` timeout; on timeout the call is
+   waiting decisions). One full disk flush alone costs 2.9 ms median on the owner's
+   laptop when idle; a durable answer takes longer (the curve below). The gateway needs a `check()` timeout; on timeout the call is
    blocked (`check_unavailable`), never forwarded. Anumati decision 0006 (owner,
    2026-12-21) splits its latency target: 5 ms p99 applies to the decision, not the
    durable answer. Its published durable commit curve on the owner's laptop: answer p50
    7.7 to 37.5 ms and p99 23 to 146 ms at 200 to 2,000 decisions/s offered (Anumati
    `docs/benchmarks.md`). The timeout is sized from that curve, not from 5 ms.
+   Effect on the gateway: each worker serves calls on separate threads, up to 64 in
+   flight, and a call waiting on `check()` uses no CPU, so the wait adds latency to the
+   money-moving call and holds one in-flight slot; it does not serialize other calls.
+   At 64 in flight, a 37.5 ms answer leaves room for about 1,700 money-moving calls per
+   second per worker, and a 146 ms answer about 440 (arithmetic, not measured; to be
+   measured when `check()` is wired).
 2. **One `action_id` per money-moving call, for its whole life.**
    - On a timeout or a lost answer, block; never forward.
    - A retry must reuse the same `action_id`. If the first attempt reached Anumati's log,
