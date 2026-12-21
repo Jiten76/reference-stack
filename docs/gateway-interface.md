@@ -291,7 +291,10 @@ awaits its own owner sign-off.
      `anumati.action-id/0`, a 0x00 byte, then the canonical JSON of
      `{"key": <agent's key>, "principal": <mapped agent principal>}`, where canonical
      means Anumati's encoding: keys sorted, no spaces, ASCII only (every non-ASCII
-     character as a `\u` escape). The ASCII rule matters: for the key `klé-一` the
+     character as a `\u` escape, lowercase hex; a character outside the Basic
+     Multilingual Plane as a UTF-16 surrogate pair, so U+1F600 is `\ud83d\ude00`,
+     never the raw character or `\U0001f600`; the same output as Python's
+     `json.dumps(..., sort_keys=True, separators=(",", ":"), ensure_ascii=True)`). The ASCII rule matters: for the key `klé-一` the
      unescaped form gives a different id, so two implementations would disagree on
      whether a retry is a retry. The contract's vectors include that key. Required, not
      cosmetic: `action_id` is written into every receipt the second line reads, and
