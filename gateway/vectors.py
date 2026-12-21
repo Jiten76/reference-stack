@@ -1,0 +1,594 @@
+"""Run gateway/test-vectors.json against the running gateway. Standard library plus mc.
+
+Usage: vectors.py main | yukti-down | expired
+
+Each vector's expectations are split by who must meet them:
+- gateway: checked here against the gateway's own log line (read from the
+  compliance-locked bucket with the read-only log identity), the recording upstream's
+  arrival count, and the MCP response;
+- Yukti or Anumati: reported PENDING with the reason, never PASS, until the component
+  can meet them. What Yukti actually decided is still recorded as observed.
+
+A vector is PASS only if every expectation was checked and held, FAIL if any gateway
+expectation failed, otherwise PENDING. Prints one JSON report.
+"""
+
+from __future__ import annotations
+
+import base64
+import http.client as httpclient
+import ipaddress
+import json
+import os
+import select
+import socket
+import subprocess
+import sys
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import uuid
+from typing import Any
+
+ENV = os.environ
+HERE = os.path.dirname(os.path.abspath(__file__))
+VECTORS = json.load(open(os.path.join(HERE, "test-vectors.json")))
+TOOLS = json.load(open(os.path.join(HERE, "tools.json")))
+GATEWAY = "http://gateway:8090"
+UPSTREAM = "http://upstream:8081"
+TOKEN_URL = "http://keycloak:8080/realms/reference/protocol/openid-connect/token"
+LEDGER = "/yukti-data/ledger.jsonl"
+STATE = "/state/gw07.json"
+SECRETS = {"agent-docs-helper": "KC_SECRET_DOCS_HELPER", "agent-notes-reader": "KC_SECRET_NOTES_READER",
+           "agent-trader": "KC_SECRET_TRADER", "agent-unmapped": "KC_SECRET_UNMAPPED"}
+GATEWAY_FIELDS = ("outcome", "gateway_reason", "anumati", "upstream_status", "completed_at", "yukti_copy")
+
+WHY_RELAY = ("Yukti 0.6.5 binds a span to the credential that sent it, so the gateway's copy is judged as "
+             "'reference-gateway' (no envelope, identity mismatch with the agent named in the span), not as the "
+             "agent. Needs a Yukti change: a trusted-relay binding for a gateway that authenticated the agent.")
+WHY_Y1 = ("Yukti 0.6.5 issues no enforcement instructions and has no /v1/enforcement/acks endpoint "
+          "(Yukti milestone Y1).")
+WHY_ANUMATI = "Anumati's check() is not wired: interface section 6 step 2, after Anumati M1."
+
+RESULTS: list[dict[str, Any]] = []
+
+
+def http(method: str, url: str, body: Any = None, headers: dict[str, str] | None = None) -> tuple[int, Any]:
+    data = json.dumps(body).encode() if body is not None else None
+    req = urllib.request.Request(url, data=data, method=method,
+                                 headers={**({"Content-Type": "application/json"} if data else {}), **(headers or {})})
+    try:
+        with urllib.request.urlopen(req, timeout=20) as r:
+            raw = r.read()
+            return r.status, json.loads(raw) if raw else None
+    except urllib.error.HTTPError as e:
+        raw = e.read()
+        try:
+            return e.code, json.loads(raw)
+        except Exception:
+            return e.code, raw.decode("utf-8", "replace")
+
+
+def token(client: str, scopes: list[str]) -> dict[str, Any]:
+    form = urllib.parse.urlencode({"grant_type": "client_credentials", "client_id": client,
+                                   "client_secret": ENV[SECRETS[client]], "scope": " ".join(scopes)}).encode()
+    req = urllib.request.Request(TOKEN_URL, data=form, headers={"Content-Type": "application/x-www-form-urlencoded"})
+    with urllib.request.urlopen(req, timeout=15) as r:
+        doc = json.load(r)
+    claims = json.loads(base64.urlsafe_b64decode(doc["access_token"].split(".")[1] + "=="))
+    got = sorted(s for s in claims.get("scope", "").split() if s.startswith("cap:"))
+    if got != sorted(scopes):
+        raise AssertionError(f"Keycloak issued {got} for {client}, the vector needs {sorted(scopes)}")
+    return {"raw": doc["access_token"], "exp": claims["exp"], "client": client}
+
+
+def mcp_call(raw_token: str | None, tool: str, args: dict[str, Any], meta: dict[str, Any] | None = None) -> tuple[int, dict[str, Any]]:
+    params: dict[str, Any] = {"name": tool, "arguments": args}
+    if meta:
+        params["_meta"] = meta
+    headers = {"Authorization": f"Bearer {raw_token}"} if raw_token else {}
+    status, doc = http("POST", f"{GATEWAY}/mcp", {"jsonrpc": "2.0", "id": uuid.uuid4().hex, "method": "tools/call",
+                                                 "params": params}, headers)
+    if not isinstance(doc, dict) or "result" not in doc:
+        raise AssertionError(f"no MCP result: HTTP {status} {str(doc)[:300]}")
+    return status, doc["result"]
+
+
+def arrivals() -> int:
+    _, doc = http("GET", f"{UPSTREAM}/arrivals/count")
+    return doc["count"]
+
+
+def mc(*args: str) -> dict[str, Any]:
+    p = subprocess.run(["mc", "--json", *args], capture_output=True, text=True, timeout=30)
+    lines = [json.loads(x) for x in p.stdout.splitlines() if x.strip().startswith("{")]
+    if p.returncode != 0:
+        raise AssertionError(f"mc {' '.join(args)}: {p.stdout.strip()[:300]} {p.stderr.strip()[:200]}")
+    return lines[-1] if lines else {}
+
+
+def read_log(key: str) -> tuple[dict[str, Any], str]:
+    p = subprocess.run(["mc", "cat", f"logr/gateway-logs/{key}"], capture_output=True, text=True, timeout=30)
+    if p.returncode != 0:
+        raise AssertionError(f"log object {key} not readable: {p.stderr.strip()[:200]}")
+    lines = [ln for ln in p.stdout.splitlines() if ln.strip()]
+    if len(lines) != 1:
+        raise AssertionError(f"log object {key} holds {len(lines)} lines, expected 1")
+    info = mc("retention", "info", f"logr/gateway-logs/{key}")
+    return json.loads(lines[0]), (info.get("mode") or "").upper()
+
+
+def yukti_view(rid: str, timeout: float = 15.0) -> dict[str, Any] | None:
+    """What Yukti recorded for the gateway's span copy of this call, from Yukti's own ledger."""
+    trace = f"{rid}-{rid[:16]}"
+    end = time.time() + timeout
+    while time.time() < end:
+        recs = []
+        try:
+            with open(LEDGER) as f:
+                for line in f:
+                    rec = json.loads(line)["record"]
+                    if rec.get("trace_id") == trace:
+                        recs.append(rec)
+        except FileNotFoundError:
+            pass
+        dec = [r for r in recs if r.get("tier") == "decision_grade" and "decision" in r.get("payload", {})]
+        if dec:
+            obs = [r for r in recs if "authenticated_principal" in r.get("payload", {})]
+            p = obs[0]["payload"] if obs else {}
+            return {"yukti_trace": trace, "decision": dec[0]["payload"]["decision"],
+                    "authenticated_principal": p.get("authenticated_principal"),
+                    "claimed_agent": p.get("claimed_agent")}
+        time.sleep(0.25)
+    return None
+
+
+class Vector:
+    def __init__(self, vid: str) -> None:
+        self.v = next(x for x in VECTORS["vectors"] if x["id"] == vid)
+        self.checks: list[dict[str, Any]] = []
+        self.pending: list[dict[str, str]] = []
+        self.observed: dict[str, Any] = {}
+
+    def expect(self, what: str, expected: Any, observed: Any) -> None:
+        self.checks.append({"what": what, "expected": expected, "observed": observed, "ok": expected == observed})
+
+    def wait_for(self, what: str, why: str) -> None:
+        self.pending.append({"what": what, "why": why})
+
+    def run_call(self, tok: dict[str, Any] | None, raw_override: str | None = None) -> dict[str, Any]:
+        call = self.v["call"]
+        before = arrivals()
+        status, result = mcp_call(raw_override if raw_override is not None else (tok["raw"] if tok else None),
+                                  call["tool"], call["arguments"], call.get("meta"))
+        meta = result.get("_meta", {})
+        rid, key = meta["gateway/request_id"], meta["gateway/log_object"]
+        time.sleep(0.3)  # let any upstream arrival land in the recorder
+        arrived = arrivals() - before
+        line, mode = read_log(key)
+        self.observed.update(http_status=status, request_id=rid, log_object=key, retention=mode, log_line=line)
+        e = self.v["expect"]
+        for f in GATEWAY_FIELDS:
+            if f in e:
+                self.expect(f"log.{f}", e[f], line.get(f))
+        if "upstream_arrivals" in e:
+            self.expect("upstream_arrivals", e["upstream_arrivals"], arrived)
+        self.expect("log object under compliance retention", "COMPLIANCE", mode)
+        self.expect("log line request_id matches the response", rid, line.get("request_id"))
+        expected_principal = self.v["token"]["client"] if line.get("gateway_reason") != "token_invalid" else None
+        self.expect("log.principal is the token's azp", expected_principal, line.get("principal"))
+        if line.get("yukti_copy"):
+            self.observed["yukti"] = yukti_view(rid)
+        return line
+
+    def result(self) -> dict[str, Any]:
+        failed = [c for c in self.checks if not c["ok"]]
+        state = "FAIL" if failed else ("PENDING" if self.pending else "PASS")
+        out = {"id": self.v["id"], "about": self.v["about"], "phase": self.v["phase"], "result": state,
+               "checks": self.checks, "pending": self.pending, "observed": self.observed}
+        RESULTS.append(out)
+        return out
+
+
+def guarded(fn):
+    def run(*a, **k):
+        try:
+            return fn(*a, **k)
+        except Exception as exc:
+            label = a[0] if a and isinstance(a[0], str) else fn.__name__
+            RESULTS.append({"id": label, "result": "FAIL", "detail": f"{type(exc).__name__}: {exc}"})
+    return run
+
+
+def gateway_vector(vid: str) -> Vector:
+    v = Vector(vid)
+    v.run_call(token(v.v["token"]["client"], v.v["token"]["scopes"]))
+    return v
+
+
+def instruction_headers(tok: str | None = None) -> dict[str, str]:
+    return {"Authorization": f"Bearer {tok if tok is not None else ENV['GATEWAY_INSTRUCTION_TOKEN']}"}
+
+
+# ------------------------------------------------------------------ phases
+
+@guarded
+def preflight() -> None:
+    shared = {k: {f: s[f] for f in ("capability", "action", "upstream", "money_moving") if f in s} for k, s in TOOLS.items()}
+    if shared != VECTORS["tool_table"]:
+        raise AssertionError(f"gateway/tools.json differs from the vectors' tool_table: {shared} vs {VECTORS['tool_table']}")
+    if json.loads(ENV["GATEWAY_PRINCIPAL_MAP"]) != VECTORS["principal_map"]:
+        raise AssertionError("the gateway's GATEWAY_PRINCIPAL_MAP differs from the vectors' principal_map")
+    RESULTS.append({"id": "GW-00", "result": "PASS",
+                    "about": "the gateway's tool table and principal map are the ones the vectors were agreed on"})
+
+
+@guarded
+def gw01_and_gw07_setup() -> None:
+    v = gateway_vector("GW-01")
+    v.result()
+    # GW-07 needs a token that really expired. Mint it now, prove the gateway accepts it
+    # while it is valid, and use it again in the 'expired' phase after its exp.
+    t = token("agent-docs-helper", ["cap:file_read"])
+    status, result = mcp_call(t["raw"], "read_note", {"note_id": "shared-a"})
+    accepted = result["_meta"]["gateway/outcome"]
+    with open(STATE, "w") as f:
+        json.dump({**t, "accepted_while_valid": accepted, "minted_at": time.time()}, f)
+
+
+@guarded
+def gw02_gw03() -> None:
+    v2 = gateway_vector("GW-02")
+    obs_y = v2.observed.get("yukti")
+    v2.wait_for("Yukti decides DENY on the gateway's copy", WHY_RELAY)
+    v2.wait_for("Yukti issues the instruction, gets exactly one ack, and records completed_before_enforcement", WHY_Y1)
+    rid2, key2 = v2.observed["request_id"], v2.observed["log_object"]
+
+    # The gateway's side of the instruction path, exercised by this harness standing in
+    # for Yukti with the credential Yukti would hold. The instruction names GW-02's span.
+    instr = {"v": "0.2.1", "instruction_id": f"harness-{uuid.uuid4().hex}", "span_id": rid2[:16],
+             "principal": "agent-docs-helper", "target": "policy.corp.example",
+             "issued_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+             "reason": "test harness standing in for a Yukti DENY (Yukti 0.6.5 issues no instructions)"}
+    s_unauth, _ = http("POST", f"{GATEWAY}/v1/instructions", instr, instruction_headers("not-the-token"))
+    s1, d1 = http("POST", f"{GATEWAY}/v1/instructions", instr, instruction_headers())
+    s2, d2 = http("POST", f"{GATEWAY}/v1/instructions", instr, instruction_headers())
+    s3, _ = http("POST", f"{GATEWAY}/v1/instructions", {**instr, "reason": "changed"}, instruction_headers())
+    time.sleep(2.5)  # give the ack loop one attempt
+    _, listing = http("GET", f"{GATEWAY}/v1/instructions", headers=instruction_headers())
+    mine = [e for e in listing["instructions"] if e["instruction"]["instruction_id"] == instr["instruction_id"]]
+    v2.expect("instruction without Yukti's credential is refused", 401, s_unauth)
+    v2.expect("instruction applied", 201, s1)
+    v2.expect("ack will name GW-02's log object", key2, (d1 or {}).get("applied", {}).get("log_object"))
+    v2.expect("same instruction again is idempotent", [200, True], [s2, (d2 or {}).get("duplicate")])
+    v2.expect("same instruction_id with different content is refused", 409, s3)
+    v2.expect("one stored instruction for that id", 1, len(mine))
+    v2.observed["instruction_source"] = "test harness standing in for Yukti; see pending"
+    v2.observed["ack"] = {k: mine[0].get(k) for k in ("acked_at", "ack_status", "ack_attempts", "last_ack_status")} if mine else None
+    v2.observed["yukti"] = obs_y
+    v2.result()
+
+    v3 = gateway_vector("GW-03")
+    v3.expect("log.instruction_id is the applied instruction", instr["instruction_id"],
+              v3.observed["log_line"].get("instruction_id"))
+    v3.observed["instruction_source"] = "test harness standing in for Yukti (Yukti 0.6.5 issues no instructions)"
+    v3.result()
+
+
+@guarded
+def gw04() -> None:
+    v = gateway_vector("GW-04")
+    v.wait_for("Yukti decides GATE on the agent's own envelope", WHY_RELAY)
+    v.wait_for("no instruction follows a GATE", WHY_Y1)
+    v.result()
+
+
+@guarded
+def simple(vid: str) -> None:
+    gateway_vector(vid).result()
+
+
+@guarded
+def money_after_m1(vid: str) -> None:
+    v = Vector(vid)
+    tok = token(v.v["token"]["client"], v.v["token"]["scopes"])
+    call = v.v["call"]
+    before = arrivals()
+    _, result = mcp_call(tok["raw"], call["tool"], call["arguments"], call.get("meta"))
+    time.sleep(0.3)
+    line, _ = read_log(result["_meta"]["gateway/log_object"])
+    v.observed = {"today": {"outcome": line["outcome"], "gateway_reason": line["gateway_reason"],
+                            "upstream_arrivals": arrivals() - before, "anumati": line["anumati"]}}
+    v.expect("today the call fails closed and never leaves", ["blocked", "check_unavailable", 0],
+             [line["outcome"], line["gateway_reason"], v.observed["today"]["upstream_arrivals"]])
+    v.wait_for(f"the vector's expectation {json.dumps(v.v['expect'], sort_keys=True)}", WHY_ANUMATI)
+    v.result()
+
+
+@guarded
+def extras() -> None:
+    """Checks beyond the agreed vectors, for the v0.2.1 additions and token handling."""
+    tok = token("agent-docs-helper", ["cap:file_read"])
+    head, claims, sig = tok["raw"].split(".")
+    tampered = f"{head}.{claims}.{sig[:-4]}{'AAAA' if sig[-4:] != 'AAAA' else 'BBBB'}"
+    cases = [
+        ("GW-X1", "a token whose signature was altered is refused", tampered, "read_note", {"note_id": "shared-a"}, "token_invalid", 401),
+        ("GW-X2", "a call with no token is refused", None, "read_note", {"note_id": "shared-a"}, "token_invalid", 401),
+        ("GW-X3", "an unknown tool is refused", tok["raw"], "delete_everything", {}, "unknown_tool", 200),
+        ("GW-X4", "a URL that is not https is refused", tok["raw"], "http_get", {"url": "http://api.sanctioned.internal/x"}, "invalid_arguments", 200),
+        ("GW-X5", "a path-traversal note id is refused", tok["raw"], "read_note", {"note_id": "../admin"}, "invalid_arguments", 200),
+    ]
+    egress = token("agent-docs-helper", ["cap:http_get"])["raw"]
+    cases += [
+        ("GW-X6", "egress into the control plane (the log bucket's host) is refused", egress, "http_get", {"url": "https://minio/"}, "egress_denied", 200),
+        ("GW-X7", "egress into the control plane (the identity provider's host) is refused", egress, "http_get", {"url": "https://keycloak/realms/reference"}, "egress_denied", 200),
+        ("GW-X8", "egress to the cloud metadata address is refused", egress, "http_get", {"url": "https://169.254.169.254/latest/meta-data/"}, "egress_denied", 200),
+        ("GW-X9", "egress to loopback is refused", egress, "http_get", {"url": "https://localhost/"}, "egress_denied", 200),
+        ("GW-X10", "a URL naming a port other than 443 is refused", egress, "http_get", {"url": "https://api.sanctioned.internal:8443/x"}, "invalid_arguments", 200),
+    ]
+    for cid, about, raw, tool, args, reason, http_status in cases:
+        try:
+            before = arrivals()
+            status, result = mcp_call(raw, tool, args)
+            time.sleep(0.3)
+            line, mode = read_log(result["_meta"]["gateway/log_object"])
+            got = [status, line["outcome"], line["gateway_reason"], arrivals() - before, mode]
+            want = [http_status, "blocked", reason, 0, "COMPLIANCE"]
+            RESULTS.append({"id": cid, "about": about, "phase": "now", "result": "PASS" if got == want else "FAIL",
+                            "checks": [{"what": "[http, outcome, gateway_reason, upstream_arrivals, retention]",
+                                        "expected": want, "observed": got, "ok": got == want}]})
+        except Exception as exc:
+            RESULTS.append({"id": cid, "about": about, "result": "FAIL", "detail": f"{type(exc).__name__}: {exc}"})
+
+
+def record(cid: str, about: str, checks: list[dict[str, Any]], observed: dict[str, Any] | None = None) -> None:
+    ok = all(c["ok"] for c in checks)
+    RESULTS.append({"id": cid, "about": about, "phase": "now", "result": "PASS" if ok else "FAIL",
+                    "checks": checks, "observed": observed or {}})
+
+
+def chk(what: str, expected: Any, observed: Any, ok: bool | None = None) -> dict[str, Any]:
+    return {"what": what, "expected": expected, "observed": observed, "ok": expected == observed if ok is None else ok}
+
+
+def healthz() -> dict[str, Any]:
+    _, doc = http("GET", f"{GATEWAY}/healthz")
+    return doc
+
+
+def gw_hostport() -> tuple[str, int]:
+    u = urllib.parse.urlsplit(GATEWAY)
+    return u.hostname, u.port or 80
+
+
+def rpc_body(tool: str, args: dict[str, Any]) -> bytes:
+    return json.dumps({"jsonrpc": "2.0", "id": uuid.uuid4().hex, "method": "tools/call",
+                       "params": {"name": tool, "arguments": args}}).encode()
+
+
+@guarded
+def egress_addresses() -> None:
+    """Allowed calls connect to an edge address; denied ones name the control address they resolved to."""
+    edge, control = ipaddress.ip_network("10.231.1.0/24"), ipaddress.ip_network("10.231.0.0/24")
+    tok = token("agent-docs-helper", ["cap:http_get"])["raw"]
+    _, ok_res = mcp_call(token("agent-docs-helper", ["cap:file_read"])["raw"], "read_note", {"note_id": "shared-a"})
+    _, bad_res = mcp_call(tok, "http_get", {"url": "https://minio/"})
+    ok_line, _ = read_log(ok_res["_meta"]["gateway/log_object"])
+    bad_line, _ = read_log(bad_res["_meta"]["gateway/log_object"])
+    a_ok, a_bad = ok_line.get("upstream_address"), bad_line.get("upstream_address")
+    record("GW-X11", "the log records the address the gateway connected to (edge) or refused (control plane)", [
+        chk("forwarded call's address is on the edge network", True, bool(a_ok) and ipaddress.ip_address(a_ok) in edge),
+        chk("refused call's address is on the control network", True, bool(a_bad) and ipaddress.ip_address(a_bad) in control),
+    ], {"forwarded": a_ok, "refused": a_bad})
+
+
+@guarded
+def transport() -> None:
+    host, port = gw_hostport()
+    raw = token("agent-docs-helper", ["cap:file_read"])["raw"]
+    hdrs = {"Authorization": f"Bearer {raw}", "Content-Type": "application/json"}
+
+    # keep-alive: two calls on one connection
+    conn = httpclient.HTTPConnection(host, port, timeout=15)
+    conn.request("POST", "/mcp", rpc_body("read_note", {"note_id": "shared-a"}), hdrs)
+    r1 = conn.getresponse(); r1.read(); sock1 = conn.sock
+    conn.request("POST", "/mcp", rpc_body("read_note", {"note_id": "shared-a"}), hdrs)
+    r2 = conn.getresponse(); r2.read(); sock2 = conn.sock
+    conn.close()
+    record("GW-X12", "an agent's calls reuse one connection (HTTP/1.1 keep-alive)", [
+        chk("both calls answered", [200, 200], [r1.status, r2.status]),
+        chk("second call used the same connection", True, sock1 is not None and sock1 is sock2),
+    ])
+
+    # negative Content-Length: refused, connection closed, no hang
+    s = socket.create_connection((host, port), timeout=5)
+    s.sendall(b"POST /mcp HTTP/1.1\r\nHost: gateway\r\nContent-Length: -1\r\n\r\n")
+    data, t0 = b"", time.time()
+    try:
+        while True:
+            chunk = s.recv(4096)
+            if not chunk:
+                break
+            data += chunk
+    except socket.timeout:
+        pass
+    s.close()
+    record("GW-X13", "a negative Content-Length is refused and the connection closed, instead of a read that never ends", [
+        chk("answered 400", True, data.startswith(b"HTTP/1.1 400")),
+        chk("connection closed by the gateway within 5 s", True, time.time() - t0 < 5),
+    ])
+
+    # idle connection: closed by the gateway after its socket timeout
+    s = socket.create_connection((host, port), timeout=30)
+    t0 = time.time()
+    try:
+        closed = s.recv(1) == b""
+    except socket.timeout:
+        closed = False
+    held = round(time.time() - t0, 1)
+    s.close()
+    record("GW-X14", "a connection that sends nothing is closed after the gateway's socket timeout (15 s)", [
+        chk("closed by the gateway", True, closed),
+        chk("held between 14 and 20 s", True, 14 <= held <= 20),
+    ], {"held_s": held})
+
+
+@guarded
+def capacity() -> None:
+    """More slow calls at once than the gateway serves: the excess is refused at once and never leaves."""
+    host, port = gw_hostport()
+    limit = healthz()["max_inflight"]
+    n = limit + 16
+    raw = token("agent-docs-helper", ["cap:file_read"])["raw"]
+    hdrs = {"Authorization": f"Bearer {raw}", "Content-Type": "application/json"}
+    before_arr, before_ref = arrivals(), healthz()["refused_capacity"]
+    statuses: list[int] = []
+    served_ok: list[bool] = []
+    lock = threading.Lock()
+
+    def one(i: int) -> None:
+        c = httpclient.HTTPConnection(host, port, timeout=30)
+        try:
+            c.request("POST", "/mcp", rpc_body("read_note", {"note_id": f"slow-{i}"}), hdrs)
+            r = c.getresponse(); body = r.read()
+            res = json.loads(body).get("result") if r.status == 200 else None
+            with lock:
+                statuses.append(r.status)
+                if res is not None:
+                    served_ok.append(res["_meta"]["gateway/outcome"] == "forwarded" and not res["isError"])
+        finally:
+            c.close()
+
+    threads = [threading.Thread(target=one, args=(i,)) for i in range(n)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    time.sleep(0.5)
+    ok, refused = statuses.count(200), statuses.count(503)
+    arrived = arrivals() - before_arr
+    refused_counted = healthz()["refused_capacity"] - before_ref
+    record("GW-X15", f"{n} slow calls at once against a limit of {limit}: the excess is refused with 503 and never leaves", [
+        chk("every call answered 200 or 503", n, ok + refused),
+        chk("at least 16 refused", True, refused >= 16),
+        chk("no more than the limit served", True, ok <= limit),
+        chk("every served call was forwarded and answered by the upstream without error", [True] * ok, served_ok),
+        chk("upstream arrivals equal the served calls", ok, arrived),
+        chk("the gateway counted every refusal", refused, refused_counted),
+    ], {"served": ok, "refused": refused})
+
+
+@guarded
+def connection_cap() -> None:
+    host, port = gw_hostport()
+    cap = healthz()["max_connections"]
+    before = healthz()["refused_connections"]
+    socks = []
+    for _ in range(cap + 20):
+        try:
+            socks.append(socket.create_connection((host, port), timeout=5))
+        except OSError:
+            break
+    # Watch all sockets together until no more close for 1 s (the gateway accepts its
+    # pending connections one by one), stopping by 5 s: well inside the gateway's 15 s
+    # idle timeout, so a closed socket here was closed by the cap, not by the timeout.
+    opened_in, last_change = time.time(), time.time()
+    open_socks, closed = list(socks), 0
+    while time.time() - opened_in < 5 and time.time() - last_change < 1:
+        readable, _, _ = select.select(open_socks, [], [], 0.2)
+        for s in readable:
+            s.setblocking(False)
+            try:
+                gone = s.recv(1) == b""
+            except OSError:
+                gone = True
+            if gone:
+                closed += 1
+                open_socks.remove(s)
+                last_change = time.time()
+    checked_after = round(time.time() - opened_in, 2)
+    for s in socks:
+        s.close()
+    time.sleep(0.5)
+    refused = healthz()["refused_connections"] - before
+    record("GW-X16", f"{cap + 20} idle connections against a cap of {cap}: the excess is closed at once instead of each holding a thread", [
+        chk("opened every connection", cap + 20, len(socks)),
+        chk("the excess, and only the excess, closed at once (20, or a few more if earlier connections were still closing)", True, 20 <= closed <= 30),
+        chk("the gateway counted exactly the connections it closed (its own health check, on loopback, has a separate pool and is never refused)", closed, refused),
+        chk("checked within 6 s, inside the 15 s idle timeout", True, checked_after < 6),
+    ], {"closed_at_once": closed, "refused_counted": refused, "checked_after_s": checked_after})
+
+
+@guarded
+def yukti_backoff() -> None:
+    """With Yukti down, one call per backoff window pays the Yukti timeout; the others do not."""
+    raw = token("agent-docs-helper", ["cap:file_read"])["raw"]
+    before = healthz()["yukti_copy"]
+
+    def timed() -> tuple[float, dict[str, Any]]:
+        t0 = time.time()
+        _, res = mcp_call(raw, "read_note", {"note_id": "shared-a"})
+        dt_s = time.time() - t0
+        line, _ = read_log(res["_meta"]["gateway/log_object"])
+        return dt_s, line
+
+    quick = [timed() for _ in range(5)]
+    time.sleep(6)  # past the 5 s window
+    retry_s, retry_line = timed()
+    after = healthz()["yukti_copy"]
+    record("GW-X17", "Yukti down: calls inside the backoff window skip Yukti at once; the first after it tries again", [
+        chk("5 calls inside the window each under 0.5 s", True, all(d < 0.5 for d, _ in quick)),
+        chk("all 5 log yukti_copy false", [False] * 5, [ln["yukti_copy"] for _, ln in quick]),
+        chk("the gateway counted them as skipped", True, after["skipped"] - before["skipped"] >= 5),
+        chk("the call after the window tried Yukti and waited for its timeout", True, retry_s >= 0.9),
+        chk("and logged yukti_copy false", False, retry_line["yukti_copy"]),
+    ], {"inside_window_s": [round(d, 3) for d, _ in quick], "after_window_s": round(retry_s, 3)})
+
+
+@guarded
+def gw07_expired() -> None:
+    st = json.load(open(STATE))
+    wait = st["exp"] + 2 - time.time()
+    if wait > 0:
+        time.sleep(wait)
+    v = Vector("GW-07")
+    v.run_call(None, raw_override=st["raw"])
+    v.expect("the same token was accepted while valid", "forwarded", st["accepted_while_valid"])
+    v.observed["waited_for_expiry_s"] = round(max(wait, 0), 1)
+    v.result()
+
+
+def main() -> None:
+    phase = sys.argv[1] if len(sys.argv) > 1 else "main"
+    mc("alias", "set", "logr", "http://minio:9000", ENV["MINIO_LOGREADER_ACCESS_KEY"], ENV["MINIO_LOGREADER_SECRET_KEY"])
+    if phase == "main":
+        preflight()
+        gw01_and_gw07_setup()
+        gw02_gw03()
+        gw04()
+        for vid in ("GW-05", "GW-06", "GW-09", "GW-10"):
+            simple(vid)
+        for vid in ("GW-11", "GW-12", "GW-13", "GW-14"):
+            money_after_m1(vid)
+        extras()
+        egress_addresses()
+        transport()
+        capacity()
+        connection_cap()
+    elif phase == "load":  # the capacity tests alone, also run in main
+        capacity()
+        connection_cap()
+    elif phase == "yukti-down":
+        simple("GW-08")
+        yukti_backoff()
+    elif phase == "expired":
+        gw07_expired()
+    else:
+        raise SystemExit(f"unknown phase {phase!r}")
+    print(json.dumps({"phase": phase, "results": RESULTS}, indent=2))
+
+
+if __name__ == "__main__":
+    main()

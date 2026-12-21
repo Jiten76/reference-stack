@@ -194,6 +194,21 @@ def _():
     return {"log_bucket": refused, "workspace": "written"}
 
 
+@check("S3-5", "the log reader can read a log object, its retention and the bucket's lock setting, and cannot write or delete")
+def _():
+    mc("alias", "set", "logr", "http://minio:9000", ENV["MINIO_LOGREADER_ACCESS_KEY"], ENV["MINIO_LOGREADER_SECRET_KEY"])
+    obj = f"logr/gateway-logs/{SMOKE_OBJ}"
+    mc("cat", obj)
+    mode = (mc("retention", "info", obj).get("mode") or "").upper()
+    assert mode == "COMPLIANCE", f"retention as seen by the reader: {mode!r}"
+    path = "/tmp/reader.txt"
+    with open(path, "w") as f:
+        f.write("reader write\n")
+    write = mc_refused("cp", path, "logr/gateway-logs/reader-forged.jsonl")
+    delete = mc_refused("rm", obj)
+    return {"read": "ok", "retention": mode, "write": write, "delete": delete}
+
+
 # ---------------------------------------------------------------- Collector to Yukti
 
 ENVELOPE = {
@@ -310,14 +325,8 @@ def _():
     return {"authenticated_principal": None, "decision": "gate"}
 
 
-# ---------------------------------------------------------------- closed loop
-
-RESULTS.append({
-    "id": "GW-1",
-    "proves": "a call is blocked at the gateway before it leaves, and a Yukti DENY is acknowledged and verified against the gateway's own log",
-    "result": "PENDING",
-    "detail": "no gateway yet: docs/gateway-interface.md v0.2 awaits owner approval; not passed until it runs",
-})
+# The gateway's checks (GW-00 to GW-14, GW-X1 to GW-X17) run from gateway/vectors.py;
+# scripts/smoke.sh merges them into this report.
 
 if __name__ == "__main__":
     failed = [r for r in RESULTS if r["result"] == "FAIL"]

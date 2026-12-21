@@ -1,6 +1,6 @@
 {
-  "interface_version": "0.2",
-  "note": "Synthetic test vectors for docs/gateway-interface.md v0.2. Tokens are described, not embedded: the harness mints each from the stack's Keycloak with the listed client and scope. upstream_arrivals is counted by a recording upstream. 'phase' says when a vector can run: 'now', or 'after_anumati_m1' (needs a callable check() on schema anumati.receipt/0).",
+  "interface_version": "0.2.1",
+  "note": "Synthetic test vectors for docs/gateway-interface.md v0.2.1. Tokens are described, not embedded: the harness mints each from the stack's Keycloak with the listed client and scope. upstream_arrivals is counted by a recording upstream. 'phase' says when a vector can run: 'now', or 'after_anumati_m1' (needs a callable check() on schema anumati.receipt/0).",
   "tool_table": {
     "read_note": {
       "capability": "file_read",
@@ -245,11 +245,11 @@
       "phase": "now",
       "about": "client with no principal mapping, on a money-moving tool",
       "token": {
-        "client": "agent-notes-reader",
+        "client": "agent-unmapped",
         "scopes": [
           "cap:order_submit"
         ],
-        "note": "needs a test-only grant of cap:order_submit to agent-notes-reader, or a fourth client"
+        "note": "a client the realm grants cap:order_submit and the principal map does not list"
       },
       "call": {
         "tool": "submit_order",

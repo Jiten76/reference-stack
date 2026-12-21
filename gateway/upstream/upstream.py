@@ -1,0 +1,85 @@
+"""Recording upstream for the gateway tests.
+
+HTTPS on :443 for every lab hostname; each request is recorded (host, method, path,
+time) and answered with a small synthetic JSON body. On :8081 (plain HTTP, edge network
+only): GET /arrivals returns the record, GET /arrivals/count only the count (cheap, for
+before-and-after checks under load). A note id starting "slow-" is answered after 2 s:
+the test hook that lets the vectors fill the gateway's concurrency limit. Standard
+library only.
+"""
+import json
+import ssl
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+ARRIVALS: list[dict] = []
+LOCK = threading.Lock()
+
+
+class Upstream(BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def _serve(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        if n:
+            self.rfile.read(n)
+        host = (self.headers.get("Host") or "").split(":")[0].lower()
+        if self.path.startswith("/notes/slow-"):
+            time.sleep(2.0)
+        with LOCK:
+            ARRIVALS.append({"host": host, "method": self.command, "path": self.path, "ts": time.time()})
+        body = json.dumps({"upstream": "refstack-lab", "host": host, "path": self.path, "synthetic": True}).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    do_GET = do_POST = do_PUT = do_DELETE = _serve
+
+
+class Control(BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def do_GET(self):
+        if self.path == "/arrivals/count":
+            with LOCK:
+                body = json.dumps({"count": len(ARRIVALS)}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        if self.path != "/arrivals":
+            self.send_response(404)
+            self.end_headers()
+            return
+        with LOCK:
+            body = json.dumps({"arrivals": ARRIVALS}).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+
+class Server(ThreadingHTTPServer):
+    # Read by listen() inside the constructor, so it must be a class setting: assigning
+    # it after construction has no effect, and the default queue of 5 overflowed when
+    # 64 calls arrived at once (40 overflows counted by the kernel, 6 connections reset).
+    request_queue_size = 1024
+    daemon_threads = True
+
+
+tls = Server(("0.0.0.0", 443), Upstream)
+ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+ctx.load_cert_chain("/srv/tls/leaf.pem", "/srv/tls/leaf.key")
+# Handshake in each connection's own thread, not in accept(): otherwise every handshake
+# runs one at a time on the accepting thread and one slow client stalls all the others.
+tls.socket = ctx.wrap_socket(tls.socket, server_side=True, do_handshake_on_connect=False)
+threading.Thread(target=tls.serve_forever, daemon=True).start()
+Server(("0.0.0.0", 8081), Control).serve_forever()

@@ -1,31 +1,39 @@
 #!/bin/sh
-# Write a local .env with fresh random secrets. Refuses to overwrite an existing one.
+# Write a local .env with fresh random secrets. Never changes a value already in .env:
+# on an existing file it only appends keys that are missing (for stacks created before
+# a key was added).
 set -eu
 cd "$(dirname "$0")/.."
-[ -e .env ] && { echo ".env exists; leaving it alone"; exit 0; }
 r() { python3 -c 'import secrets; print(secrets.token_urlsafe(24))'; }
 umask 077
-DOCS=$(r); NOTES=$(r); TRADER=$(r); GW=$(r); OP=$(r)
-cat > .env <<E
-POSTGRES_PASSWORD=$(r)
-KEYCLOAK_DB_PASSWORD=$(r)
-YUKTI_DB_PASSWORD=$(r)
-KEYCLOAK_ADMIN_PASSWORD=$(r)
-KC_SECRET_DOCS_HELPER=$(r)
-KC_SECRET_NOTES_READER=$(r)
-KC_SECRET_TRADER=$(r)
-MINIO_ROOT_USER=root-$(r | cut -c1-8)
-MINIO_ROOT_PASSWORD=$(r)
-MINIO_LOGWRITER_ACCESS_KEY=logwriter
-MINIO_LOGWRITER_SECRET_KEY=$(r)
-MINIO_AGENT_ACCESS_KEY=agent
-MINIO_AGENT_SECRET_KEY=$(r)
-YUKTI_INGEST_TOKEN_DOCS_HELPER=$DOCS
-YUKTI_INGEST_TOKEN_NOTES_READER=$NOTES
-YUKTI_INGEST_TOKEN_GATEWAY=$GW
-YUKTI_INGEST_TOKENS=agent-docs-helper=$DOCS,agent-notes-reader=$NOTES,reference-gateway=$GW
-YUKTI_OPERATOR_TOKEN=$OP
-YUKTI_OPERATOR_TOKENS=refstack-operator=$OP
-LAB_RETENTION=1d
-E
-echo "wrote .env (mode 600)"
+touch .env
+has() { grep -q "^$1=" .env; }
+add() { has "$1" || { printf '%s=%s\n' "$1" "$2" >> .env; echo "added $1"; }; }
+val() { sed -n "s/^$1=//p" .env; }
+
+add POSTGRES_PASSWORD "$(r)"
+add KEYCLOAK_DB_PASSWORD "$(r)"
+add YUKTI_DB_PASSWORD "$(r)"
+add KEYCLOAK_ADMIN_PASSWORD "$(r)"
+add KC_SECRET_DOCS_HELPER "$(r)"
+add KC_SECRET_NOTES_READER "$(r)"
+add KC_SECRET_TRADER "$(r)"
+add KC_SECRET_UNMAPPED "$(r)"
+add MINIO_ROOT_USER "root-$(r | cut -c1-8)"
+add MINIO_ROOT_PASSWORD "$(r)"
+add MINIO_LOGWRITER_ACCESS_KEY logwriter
+add MINIO_LOGWRITER_SECRET_KEY "$(r)"
+add MINIO_LOGREADER_ACCESS_KEY logreader
+add MINIO_LOGREADER_SECRET_KEY "$(r)"
+add MINIO_AGENT_ACCESS_KEY agent
+add MINIO_AGENT_SECRET_KEY "$(r)"
+add YUKTI_INGEST_TOKEN_DOCS_HELPER "$(r)"
+add YUKTI_INGEST_TOKEN_NOTES_READER "$(r)"
+add YUKTI_INGEST_TOKEN_GATEWAY "$(r)"
+add YUKTI_INGEST_TOKENS "agent-docs-helper=$(val YUKTI_INGEST_TOKEN_DOCS_HELPER),agent-notes-reader=$(val YUKTI_INGEST_TOKEN_NOTES_READER),reference-gateway=$(val YUKTI_INGEST_TOKEN_GATEWAY)"
+add YUKTI_OPERATOR_TOKEN "$(r)"
+add YUKTI_OPERATOR_TOKENS "refstack-operator=$(val YUKTI_OPERATOR_TOKEN)"
+# The credential Yukti presents when it sends the gateway an enforcement instruction.
+add GATEWAY_INSTRUCTION_TOKEN "$(r)"
+add LAB_RETENTION 1d
+echo ".env ready (mode 600)"

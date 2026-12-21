@@ -1,0 +1,13 @@
+Gateway steps timed alone (gateway/profile_steps.py), inside the gateway container,
+2026-12-21, Apple M2, Docker Desktop 29.10.2 with 8 CPUs and 8 GB. Means per call.
+
+verify_token (RS256)               wall    0.46 ms  cpu   0.41 ms
+resolve_egress (DNS)               wall    0.19 ms  cpu   0.09 ms
+forward (new TLS conn + GET)       wall    2.29 ms  cpu   0.97 ms
+log write (S3 PUT, SigV4)          wall    4.30 ms  cpu   0.83 ms
+span copy to Yukti                 wall    2.15 ms  cpu   0.56 ms
+span index add                     wall    0.12 ms  cpu   0.12 ms
+
+During the benchmark the gateway container sat at about 100% of one CPU while MinIO,
+Yukti and the upstream stayed between 35% and 77%: the single gateway process is the
+limit.

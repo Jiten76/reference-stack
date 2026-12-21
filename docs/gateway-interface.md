@@ -1,10 +1,12 @@
-# Gateway interface (v0.2, draft for owner approval)
+# Gateway interface (v0.2.1)
 
-> Status 2026-12-20: v0.2 replaces v0.1. The Anumati session checked the split below
-> against Anumati's SPEC.md, its addendum and decisions 0001 to 0005 and found no
-> conflict; its four notes are folded in (marked A to D). Not built until the owner
-> approves. Test vectors: `gateway/test-vectors.json`. Section 2 and the money-moving
-> vectors were then checked by the Anumati session against its running `check()`.
+> Status 2026-12-21: built in `gateway/` to this version, local only. v0.2 (2026-12-20)
+> was checked by the Anumati session against Anumati's SPEC.md, its addendum and
+> decisions 0001 to 0005 with no conflict; its four notes are folded in (marked A to D),
+> and it checked section 2 and the money-moving vectors against its running `check()`.
+> v0.2.1 changes only the gateway's own side (section 8). The shared surface with
+> Anumati (section 2, the call into `check()`, `receipt_id`, the schema) is unchanged.
+> Test vectors: `gateway/test-vectors.json`; runner: `gateway/vectors.py`.
 
 ## 0. Who owns what
 
@@ -25,6 +27,9 @@ never leaves.
 
 1. **Token.** Validate the Keycloak bearer token against the realm JWKS (signature, `exp`,
    `nbf`, `iss`, `aud` = `reference-gateway`). Fail: `token_invalid`.
+   **Tool and arguments.** The tool must be in the tool table (else `unknown_tool`) and
+   its arguments must match the table's patterns, including an https URL on port 443
+   with no user info for by-argument tools (else `invalid_arguments`).
 2. **Capability.** The token must carry exactly one `cap:` scope (else
    `capability_ambiguous`), and it must equal the tool's required capability in the
    tool table (else `capability_mismatch`). This is the gateway's check. It never stands
@@ -32,16 +37,33 @@ never leaves.
 3. **Standing instructions.** If a Yukti enforcement instruction (section 3) covers this
    principal and target, block: `yukti_instruction`. Anumati is not consulted for a
    call blocked here, so that call has no Anumati receipt.
+   **Egress.** The target is resolved once. If any address it resolves to is in a
+   denied network, block: `egress_denied`. Denied always: loopback, link-local
+   (including the cloud metadata address 169.254.169.254), unspecified and multicast,
+   plus the control-plane networks in `GATEWAY_EGRESS_DENY_CIDRS` (identity provider,
+   log bucket, Yukti). The call then connects to the address that was checked, so a
+   second lookup cannot swap it; TLS still verifies the name.
 4. **Anumati, for money-moving tools only** (tool table `money_moving: true`). The
    gateway builds Anumati's action from the call (note A, section 2) and calls `check()`.
    ALLOW forwards; DENY blocks, and the gateway log carries Anumati's reason code and
    `receipt_id`. Until Anumati exposes a callable `check()` on a named receipt schema,
    every money-moving call is blocked with `check_unavailable`. The same applies if the
    check cannot be reached or answers malformed.
-5. Otherwise forward.
+5. Otherwise forward. Redirects are never followed: they would reach a host the checks
+   never saw.
 
-Yukti is not on the inline path. A Yukti outage stops no call and adds nothing to
-Anumati's 5 ms p99 budget.
+Yukti is not on the decision path: a Yukti outage stops no call and adds nothing to
+Anumati's `check()` budget. It is on the response path. The span copy is sent before the
+agent gets its answer, so the log line can say truthfully whether Yukti received it.
+While Yukti answers, every call waits for that copy. When a copy fails, the gateway
+skips Yukti for `GATEWAY_YUKTI_BACKOFF_S` (5 s), so one call per window waits for the
+copy timeout (`GATEWAY_YUKTI_TIMEOUT_S`, 1 s) and the rest record `yukti_copy: false`
+at once.
+
+Before any step runs, a call is refused with HTTP 503 and is not logged when the
+gateway log is unwritable, or when `GATEWAY_MAX_INFLIGHT` calls (64) are already in
+flight. Connections beyond `GATEWAY_MAX_CONNECTIONS` (256) are closed on arrival, and a
+connection idle for `GATEWAY_SOCKET_TIMEOUT_S` (15 s) is closed.
 
 ## 2. Building Anumati's action (note A)
 
@@ -107,13 +129,18 @@ identity only through the signed chain (Anumati SPEC A1 to A7).
 
 ## 4. Gateway log (independent record, note C)
 
-One JSON object per line, written under an identity the agent cannot assume, to the
-compliance-locked bucket `gateway-logs`, one object per UTC hour:
-`gateway-logs/<gateway_id>/<YYYY-MM-DD>/<HH>.jsonl`.
+One JSON object per call, written under an identity the agent cannot assume, to the
+compliance-locked bucket `gateway-logs`, before the agent gets its answer:
+`gateway-logs/<gateway_id>/<YYYY-MM-DD>/<HH>/<request_id>.jsonl`. (v0.2 said one object
+per hour; S3 objects cannot be appended to, so v0.2.1 writes one per call.) The bucket's
+default compliance retention covers every object. If a write fails, the gateway refuses
+every call until a real test write succeeds; test writes go under
+`<gateway_id>/_probe/`. A read-only identity (`logreader`) can read objects, their
+retention and the bucket's lock setting, and cannot write or delete.
 
 | Field | Meaning |
 |---|---|
-| `v` | `"0.2"` |
+| `v` | `"0.2.1"` |
 | `ts` | when the gateway received the call (RFC 3339, microseconds) |
 | `request_id`, `gateway_id` | gateway-assigned ids |
 | `principal` | token `azp` |
@@ -124,11 +151,13 @@ compliance-locked bucket `gateway-logs`, one object per UTC hour:
 | `gateway_reason` | set when the gateway blocked: one of the gateway vocabulary below |
 | `anumati` | for money-moving calls that reached `check()`: `{"verdict", "reason", "receipt_id", "schema": "anumati.receipt/0"}`; else null |
 | `instruction_id` | set when blocked by a Yukti instruction |
-| `upstream_status`, `completed_at` | upstream HTTP status and completion time when forwarded; null when blocked |
+| `upstream_status`, `completed_at` | upstream HTTP status and completion time when forwarded; null when blocked or unreachable |
+| `upstream_address` | the address the egress step checked: the one connected to, or the denied one; null if not reached |
 | `yukti_copy` | whether the span copy to Yukti was delivered |
 
-- **Gateway vocabulary (v0.2, closed):** `token_invalid`, `capability_ambiguous`,
-  `capability_mismatch`, `principal_unmapped`, `yukti_instruction`, `check_unavailable`.
+- **Gateway vocabulary (v0.2.1, closed):** `token_invalid`, `unknown_tool`,
+  `invalid_arguments`, `capability_ambiguous`, `capability_mismatch`,
+  `yukti_instruction`, `egress_denied`, `principal_unmapped`, `check_unavailable`.
   It is never written into Anumati receipts. Anumati's reason enum (its SPEC B4a) stays
   closed and separate.
 - **Evidence of record** for a money-moving call is Anumati's receipt, Merkle proof and
@@ -138,7 +167,10 @@ compliance-locked bucket `gateway-logs`, one object per UTC hour:
 
 ## 5. The span copy to Yukti
 
-OTLP/HTTP JSON, one span per call, `name: "gen_ai.execute_tool"`. Attributes:
+OTLP/HTTP JSON, one span per call, `name: "gen_ai.execute_tool"`, sent with the
+gateway's own ingest credential. `traceId` is the `request_id` (32 hex) and `spanId` its
+first 16 hex, so Yukti records the call under trace `<request_id>-<request_id[:16]>` and
+an instruction's `span_id` names the call. Attributes:
 - `gen_ai.agent.name` and `authenticated_principal`: the token `azp`;
 - `action`: `tool_call`, `network_egress` or `delegate`, by tool class;
 - `capability`, plus `target` or `destination`;
@@ -154,7 +186,34 @@ OTLP/HTTP JSON, one span per call, `name: "gen_ai.execute_tool"`. Attributes:
 3. Anything a second-line repo ingests from Anumati receipts waits for Anumati's M6
    freeze (`anumati.receipt/1`).
 
-## 7. Changing this file
+## 7. What is not yet true end to end
+
+- **Yukti judges the gateway's copy as the gateway.** Yukti 0.6.5 binds a span to the
+  credential that sent it, so a copy is judged as `reference-gateway` (no envelope,
+  identity mismatch with the agent named in the span), not as the agent the gateway
+  authenticated. Needs a Yukti change: a trusted-relay binding for a gateway.
+- **Yukti issues no instructions and has no acknowledgement endpoint** (milestone Y1).
+  The gateway's instruction endpoint, store, matching and ack retries are built and
+  tested with the test runner standing in for Yukti; acks to Yukti 0.6.5 get 404 and are
+  retried with backoff.
+- **Instructions reach one gateway instance.** Yukti posts an instruction to a
+  gateway; with more than one instance (needed past one CPU, see LIMITS.md) each must
+  receive it. Not specified yet.
+- **Instructions have no lift.** Once applied, an instruction blocks that principal and
+  target for the life of the gateway's state directory. Each test run uses a fresh one
+  (`GATEWAY_RUN`).
+
+## 8. Changes in v0.2.1 (gateway side only)
+
+- Tool and argument validation, with `unknown_tool` and `invalid_arguments`.
+- The egress step and `egress_denied`; the log's `upstream_address`.
+- One log object per call instead of one per hour; probe objects; the read-only log
+  reader may read the bucket's lock setting.
+- Span id derivation stated (section 5).
+- Admission limits: concurrency, connections, idle timeout, refusals before any step.
+- Yukti copy backoff, and the response-path latency it bounds, stated (section 1).
+
+## 9. Changing this file
 
 - Changes to the shared surface (the call into `check()`, `receipt_id`, the schema
   version) are versioned here.

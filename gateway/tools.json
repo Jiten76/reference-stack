@@ -1,0 +1,27 @@
+{
+  "read_note": {
+    "capability": "file_read",
+    "action": "tool_call",
+    "upstream": "notes.app.internal",
+    "arguments": {"note_id": "^[A-Za-z0-9_-]{1,64}$"},
+    "request": {"method": "GET", "path": "/notes/{note_id}"},
+    "description": "Read one note from the notes service."
+  },
+  "http_get": {
+    "capability": "http_get",
+    "action": "network_egress",
+    "upstream": "by-argument",
+    "arguments": {"url": "^https://[^\\s]{1,2000}$"},
+    "request": {"method": "GET", "url_argument": "url"},
+    "description": "Fetch one HTTPS URL. Redirects are not followed."
+  },
+  "submit_order": {
+    "capability": "order_submit",
+    "action": "tool_call",
+    "upstream": "venue.sandbox.internal",
+    "money_moving": true,
+    "arguments": {"market": "^[A-Z0-9-]{1,32}$"},
+    "request": {"method": "POST", "path": "/orders", "body": "arguments"},
+    "description": "Submit an order to the sandbox venue. Needs Anumati's ALLOW."
+  }
+}

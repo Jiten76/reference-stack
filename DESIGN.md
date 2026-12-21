@@ -15,7 +15,7 @@ One command brings up the stack, and a smoke test proves each component does its
 | MinIO | minio/minio | bucket created with Object Lock, compliance mode; an object written under retention; delete and overwrite from the agent's identity are refused |
 | OpenTelemetry collector | otel/opentelemetry-collector-contrib | an OTLP span sent to the collector reaches Yukti and gets a decision |
 | Yukti | built from the public v0.6.5 tag | authenticated ingest from the collector, decision recorded |
-| MCP gateway | built in this repo to docs/gateway-interface.md v0.2; calls Anumati's check for money-moving tools | a call is blocked before it leaves, and the gateway's own log shows it |
+| MCP gateway | built in this repo to docs/gateway-interface.md v0.2.1; Anumati's check for money-moving tools is not wired yet, so those calls fail closed | the gateway vectors: each call's outcome, upstream arrivals and the gateway's own locked log line |
 | Load generator | reuses Yukti's committed benchmark workload, pointed at the collector | step 3 (Yukti Y4) runs it; step 1 only checks it can reach the collector |
 
 Venue adapters (Kalshi demo, Alpaca paper, x402, bank sandbox) are Tier C. The stack
@@ -55,6 +55,45 @@ does not place orders or move testnet funds on hosted sandboxes.
   Its four notes are in `docs/gateway-interface.md` v0.2.
 - Until Anumati's M1 is complete, every money-moving tool is blocked with
   `check_unavailable`.
+
+## Networks and credentials
+
+- Two networks. `control` holds the identity provider, database, log bucket, Yukti and
+  collector. `edge` holds the upstream services. The gateway sits on both and denies
+  egress into `control`; the stand-in upstream sits on `edge` only and cannot resolve
+  the control plane (NET-1).
+- Each container gets only the credentials it reads. The test runners no longer get the
+  whole `.env`: the vector runner holds the agents' client secrets, the instruction
+  credential and the read-only log reader; the benchmark one client secret and the log
+  reader; the smoke runner the identities its checks exercise.
+
+## Gateway under load (what was fixed, and how each fix is tested)
+
+An audit after the first full vector run found the gateway correct per call but not
+built to stay correct under load or abuse. Each fix has a test:
+
+| Found | Fixed | Test |
+|---|---|---|
+| No limit on threads: every connection got one, forever if it sent nothing | connections capped (256), idle ones closed after 15 s, calls in flight capped (64, then 503) | GW-X14, GW-X15, GW-X16 |
+| A negative Content-Length made the gateway read until the client hung up | refused with 400, connection closed | GW-X13 |
+| A new TCP connection for every call | HTTP/1.1 keep-alive | GW-X12 |
+| A down Yukti added its 1 s timeout to every call | after a failure Yukti is skipped for 5 s | GW-X17 |
+| Any https host was fetched, including the log bucket, identity provider, loopback and cloud metadata | egress step: resolve once, deny by address, connect to the checked address | GW-X6 to GW-X11 |
+| A URL could name any port | port 443 only | GW-X10 |
+| The span-to-log index grew by one entry per call, in memory and on disk, forever | bounded to 24 hours, hourly files removed when expired | UNIT-1 (`gateway/test_units.py`) |
+| Instruction matching scanned every instruction on every call | one lookup by principal and target | UNIT-1 |
+| The TLS context was rebuilt on every call | built once | UNIT-1 |
+| The stand-in upstream's listen queue stayed at 5 (set after listening started), so 64 calls at once lost 6 to connection resets | set before listening | GW-X15 (the kernel counted 40 listen overflows in the failing run) |
+| The read-only log reader could not confirm the bucket's lock | may read the bucket's lock setting, still cannot write or delete | S3-5 |
+| With the connection cap full, the gateway refused its own health check and looked dead while working | loopback (the in-container health check) has its own small pool | GW-X16 counts exactly the test's refusals; UNIT-1 |
+| One `compose up` recreating the gateway together with the one-shot MinIO setup left the gateway Created, never started (Compose 5.8.1) | smoke.sh starts dependencies and the setup first, then the gateway | the smoke run itself |
+
+## Measured throughput and what limits it
+
+See LIMITS.md: about 170 to 190 forwarded calls per second for one gateway process on
+this laptop, limited by that process's single CPU. Scaling past it is a design choice
+for the owner (several gateway processes, and how Yukti instructions reach all of them),
+not a tuning change.
 
 ## Order inside step 1
 

@@ -4,6 +4,7 @@
 name: refstack
 
 x-python: &python_image python@sha256:608ead88b4be5e5f73e861b3fc7cc07076c9565a907051140a252e4d7be36534
+x-principal-map: &principal_map '{"agent-docs-helper":"agent:docs-helper","agent-trader":"agent:trader"}'
 x-mc: &mc_image cgr.dev/chainguard/minio-client@sha256:42e12600bb3c827e81f6d65edd19d1f627f781963c614061b8b00d4453b02a86
 
 services:
@@ -16,6 +17,7 @@ services:
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./postgres/init.sh:/docker-entrypoint-initdb.d/init.sh:ro
+    networks: [control]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres -d keycloak"]
       interval: 2s
@@ -37,9 +39,11 @@ services:
       KC_SECRET_DOCS_HELPER: ${KC_SECRET_DOCS_HELPER:?set in .env}
       KC_SECRET_NOTES_READER: ${KC_SECRET_NOTES_READER:?set in .env}
       KC_SECRET_TRADER: ${KC_SECRET_TRADER:?set in .env}
+      KC_SECRET_UNMAPPED: ${KC_SECRET_UNMAPPED:?set in .env}
     volumes:
       - ./keycloak/realm-reference.json:/opt/keycloak/data/import/realm-reference.json:ro
     ports: ["127.0.0.1:18080:8080"]
+    networks: [control]
     depends_on:
       postgres: {condition: service_healthy}
     healthcheck:
@@ -57,6 +61,7 @@ services:
     volumes:
       - miniodata:/data
     ports: ["127.0.0.1:9000:9000", "127.0.0.1:9001:9001"]
+    networks: [control]
     mem_limit: 512m
 
   minio-init:
@@ -68,10 +73,13 @@ services:
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
       MINIO_LOGWRITER_ACCESS_KEY: ${MINIO_LOGWRITER_ACCESS_KEY:?set in .env}
       MINIO_LOGWRITER_SECRET_KEY: ${MINIO_LOGWRITER_SECRET_KEY:?set in .env}
+      MINIO_LOGREADER_ACCESS_KEY: ${MINIO_LOGREADER_ACCESS_KEY:?set in .env}
+      MINIO_LOGREADER_SECRET_KEY: ${MINIO_LOGREADER_SECRET_KEY:?set in .env}
       MINIO_AGENT_ACCESS_KEY: ${MINIO_AGENT_ACCESS_KEY:?set in .env}
       MINIO_AGENT_SECRET_KEY: ${MINIO_AGENT_SECRET_KEY:?set in .env}
       LAB_RETENTION: ${LAB_RETENTION:-1d}
     volumes: ["./minio:/work/minio:ro"]
+    networks: [control]
     depends_on: [minio]
     restart: "no"
 
@@ -87,6 +95,7 @@ services:
       YUKTI_MODE: dataflow
     volumes: ["yuktidata:/data"]
     ports: ["127.0.0.1:8000:8000"]
+    networks: [control]
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/meta', timeout=2)"]
       interval: 2s
@@ -98,15 +107,119 @@ services:
     command: ["--config=/etc/otelcol/config.yaml"]
     volumes: ["./collector/config.yaml:/etc/otelcol/config.yaml:ro"]
     ports: ["127.0.0.1:4318:4318"]
+    networks: [control]
     depends_on:
       yukti: {condition: service_healthy}
     mem_limit: 256m
+
+  upstream:
+    build: {context: ./gateway/upstream, args: {PYTHON_IMAGE: *python_image}}
+    image: refstack-upstream:local
+    volumes: ["labca:/certs"]
+    sysctls: {net.ipv4.ip_unprivileged_port_start: "0"}
+    # The stand-in for the outside world sits on the edge network only: it cannot reach
+    # the identity provider, the log bucket, Yukti or the database.
+    networks:
+      edge:
+        aliases: [notes.app.internal, api.sanctioned.internal, policy.corp.example, venue.sandbox.internal]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8081/arrivals', timeout=2)"]
+      interval: 2s
+      retries: 30
+    mem_limit: 128m
+
+  gateway:
+    build: {context: ./gateway, args: {PYTHON_IMAGE: *python_image}}
+    image: refstack-gateway:0.2.1
+    environment:
+      GATEWAY_ID: gw-r01-a
+      GATEWAY_REGION: r01
+      GATEWAY_ISSUER: http://keycloak:8080/realms/reference
+      GATEWAY_JWKS_URL: http://keycloak:8080/realms/reference/protocol/openid-connect/certs
+      GATEWAY_AUDIENCE: reference-gateway
+      GATEWAY_PRINCIPAL_MAP: *principal_map
+      GATEWAY_YUKTI_URL: http://yukti:8000
+      GATEWAY_YUKTI_TOKEN: ${YUKTI_INGEST_TOKEN_GATEWAY:?set in .env}
+      GATEWAY_INSTRUCTION_TOKENS: yukti=${GATEWAY_INSTRUCTION_TOKEN:?set in .env}
+      GATEWAY_S3_ENDPOINT: http://minio:9000
+      GATEWAY_S3_BUCKET: gateway-logs
+      GATEWAY_S3_ACCESS_KEY: ${MINIO_LOGWRITER_ACCESS_KEY}
+      GATEWAY_S3_SECRET_KEY: ${MINIO_LOGWRITER_SECRET_KEY}
+      # Instructions last for the life of a store. Each test run sets GATEWAY_RUN so it
+      # starts with an empty store; earlier stores stay in the volume, untouched.
+      GATEWAY_STATE_DIR: /data/${GATEWAY_RUN:-default}
+      # The gateway sits on both networks; it never forwards a call into the control plane.
+      GATEWAY_EGRESS_DENY_CIDRS: 10.231.0.0/24
+    volumes: ["labca:/certs:ro", "gatewaydata:/data"]
+    ports: ["127.0.0.1:8090:8090"]
+    networks: [control, edge]
+    depends_on:
+      keycloak: {condition: service_healthy}
+      upstream: {condition: service_healthy}
+      minio-init: {condition: service_completed_successfully}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8090/healthz', timeout=2)"]
+      interval: 2s
+      retries: 30
+    mem_limit: 256m
+
+  vectors:
+    image: refstack-tools:local
+    profiles: ["smoke"]
+    entrypoint: ["python", "-I", "/work/gateway/vectors.py"]
+    # Only what the runner reads: the four agents' client secrets (to get tokens), the
+    # instruction credential (it stands in for Yukti), and the read-only log reader.
+    # No admin, log-writer, database or Yukti credentials.
+    environment:
+      GATEWAY_PRINCIPAL_MAP: *principal_map
+      KC_SECRET_DOCS_HELPER: ${KC_SECRET_DOCS_HELPER}
+      KC_SECRET_NOTES_READER: ${KC_SECRET_NOTES_READER}
+      KC_SECRET_TRADER: ${KC_SECRET_TRADER}
+      KC_SECRET_UNMAPPED: ${KC_SECRET_UNMAPPED}
+      GATEWAY_INSTRUCTION_TOKEN: ${GATEWAY_INSTRUCTION_TOKEN}
+      MINIO_LOGREADER_ACCESS_KEY: ${MINIO_LOGREADER_ACCESS_KEY}
+      MINIO_LOGREADER_SECRET_KEY: ${MINIO_LOGREADER_SECRET_KEY}
+    networks: [control, edge]
+    volumes:
+      - ./gateway:/work/gateway:ro
+      - yuktidata:/yukti-data:ro
+      - vectorstate:/state
+    depends_on:
+      gateway: {condition: service_healthy}
+
+  bench:
+    image: refstack-tools:local
+    profiles: ["bench"]
+    entrypoint: ["python", "-I", "/work/gateway/bench.py"]
+    # One agent's client secret (for tokens) and the read-only log reader (to count the
+    # log objects the run wrote). Nothing else.
+    environment:
+      KC_SECRET_DOCS_HELPER: ${KC_SECRET_DOCS_HELPER}
+      MINIO_LOGREADER_ACCESS_KEY: ${MINIO_LOGREADER_ACCESS_KEY}
+      MINIO_LOGREADER_SECRET_KEY: ${MINIO_LOGREADER_SECRET_KEY}
+    volumes:
+      - ./gateway:/work/gateway:ro
+    networks: [control, edge]
 
   smoke:
     image: refstack-tools:local
     profiles: ["smoke"]
     entrypoint: ["python", "-I", "/work/smoke/smoke.py"]
-    env_file: [.env]
+    # Only what the checks read. Root, writer and agent MinIO identities are needed to
+    # prove what each may and may not do to the locked bucket.
+    environment:
+      KC_SECRET_DOCS_HELPER: ${KC_SECRET_DOCS_HELPER}
+      YUKTI_INGEST_TOKEN_DOCS_HELPER: ${YUKTI_INGEST_TOKEN_DOCS_HELPER}
+      YUKTI_OPERATOR_TOKEN: ${YUKTI_OPERATOR_TOKEN}
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+      MINIO_LOGWRITER_ACCESS_KEY: ${MINIO_LOGWRITER_ACCESS_KEY}
+      MINIO_LOGWRITER_SECRET_KEY: ${MINIO_LOGWRITER_SECRET_KEY}
+      MINIO_LOGREADER_ACCESS_KEY: ${MINIO_LOGREADER_ACCESS_KEY}
+      MINIO_LOGREADER_SECRET_KEY: ${MINIO_LOGREADER_SECRET_KEY}
+      MINIO_AGENT_ACCESS_KEY: ${MINIO_AGENT_ACCESS_KEY}
+      MINIO_AGENT_SECRET_KEY: ${MINIO_AGENT_SECRET_KEY}
+    networks: [control]
     volumes:
       - ./smoke:/work/smoke:ro
       - yuktidata:/yukti-data:ro
@@ -116,7 +229,18 @@ services:
       collector: {condition: service_started}
       minio-init: {condition: service_completed_successfully}
 
+networks:
+  # control: identity, database, log bucket, Yukti, collector. edge: the gateway's way
+  # out to upstream services. Fixed subnets so the gateway can deny the control plane.
+  control:
+    ipam: {config: [{subnet: 10.231.0.0/24}]}
+  edge:
+    ipam: {config: [{subnet: 10.231.1.0/24}]}
+
 volumes:
   pgdata:
   miniodata:
   yuktidata:
+  labca:
+  gatewaydata:
+  vectorstate:
