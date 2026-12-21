@@ -1,6 +1,13 @@
 # Gateway at scale: per-region pools (design, for owner review)
 
-> Status 2026-12-21: design only. Nothing here is built. It rests on the measured limit
+> Status 2026-12-21: stage 1 (section 10) is built and approved by the owner as
+> interface v0.2.2, with one difference: on one host the workers share the instruction
+> file directly (file lock, re-read when it grows), so an instruction blocks matching
+> calls at every worker from the moment it is applied; the store with heartbeats in
+> section 4 is stage 2, for pools across hosts. Stage 1's benchmark found the pool is
+> capped by Yukti, not the gateway (LIMITS.md); that changes what stage 2 buys and is
+> raised with the owner. Stages 2 to 4 are not built.
+> Original status: design only. It rests on the measured limit
 > of the v0.2.1 gateway (LIMITS.md) and on what the Anumati session stated on
 > 2026-12-21 (gateway-interface.md section 9), which is itself pending its owner's
 > sign-off. Open questions are in section 9; none is decided here.

@@ -1,0 +1,126 @@
+{
+  "what": "gateway pool benchmark at several sizes (lab figure, one machine, every component on it)",
+  "stamp": "20261221T181132Z",
+  "calls": 6000,
+  "concurrency": 32,
+  "client_processes": 4,
+  "summary": [
+    {
+      "processes": 1,
+      "workload": "forwarded",
+      "calls_per_s": 294.0,
+      "p50_ms": 92.93,
+      "p99_ms": 349.38,
+      "gateway_cpu_pct_mean": 88.2,
+      "gateway_mem_mib_max": 64.7,
+      "busiest_other": [
+        "yukti-1",
+        53.3
+      ],
+      "calls_by_worker": {
+        "gw-r01-a": 6000
+      },
+      "client_may_be_the_limit": false,
+      "checks_ok": true
+    },
+    {
+      "processes": 1,
+      "workload": "blocked",
+      "calls_per_s": 430.2,
+      "p50_ms": 57.71,
+      "p99_ms": 376.84,
+      "gateway_cpu_pct_mean": 91.8,
+      "gateway_mem_mib_max": 65.5,
+      "busiest_other": [
+        "minio-1",
+        74.0
+      ],
+      "calls_by_worker": {
+        "gw-r01-a": 6000
+      },
+      "client_may_be_the_limit": false,
+      "checks_ok": true
+    },
+    {
+      "processes": 2,
+      "workload": "forwarded",
+      "calls_per_s": 331.6,
+      "p50_ms": 91.3,
+      "p99_ms": 184.68,
+      "gateway_cpu_pct_mean": 83.9,
+      "gateway_mem_mib_max": 88.4,
+      "busiest_other": [
+        "minio-1",
+        61.4
+      ],
+      "calls_by_worker": {
+        "gw-r01-a": 3748,
+        "gw-r01-b": 2252
+      },
+      "client_may_be_the_limit": false,
+      "checks_ok": true
+    },
+    {
+      "processes": 2,
+      "workload": "blocked",
+      "calls_per_s": 465.1,
+      "p50_ms": 55.87,
+      "p99_ms": 174.82,
+      "gateway_cpu_pct_mean": 96.4,
+      "gateway_mem_mib_max": 91.0,
+      "busiest_other": [
+        "yukti-1",
+        80.9
+      ],
+      "calls_by_worker": {
+        "gw-r01-a": 2436,
+        "gw-r01-b": 3564
+      },
+      "client_may_be_the_limit": false,
+      "checks_ok": true
+    },
+    {
+      "processes": 4,
+      "workload": "forwarded",
+      "calls_per_s": 318.8,
+      "p50_ms": 90.88,
+      "p99_ms": 196.29,
+      "gateway_cpu_pct_mean": 93.3,
+      "gateway_mem_mib_max": 138.7,
+      "busiest_other": [
+        "yukti-1",
+        60.0
+      ],
+      "calls_by_worker": {
+        "gw-r01-a": 2252,
+        "gw-r01-b": 750,
+        "gw-r01-c": 1685,
+        "gw-r01-d": 1313
+      },
+      "client_may_be_the_limit": false,
+      "checks_ok": true
+    },
+    {
+      "processes": 4,
+      "workload": "blocked",
+      "calls_per_s": 474.9,
+      "p50_ms": 56.01,
+      "p99_ms": 174.26,
+      "gateway_cpu_pct_mean": 95.8,
+      "gateway_mem_mib_max": 136.1,
+      "busiest_other": [
+        "minio-1",
+        81.4
+      ],
+      "calls_by_worker": {
+        "gw-r01-a": 1500,
+        "gw-r01-b": 2622,
+        "gw-r01-c": 1126,
+        "gw-r01-d": 752
+      },
+      "client_may_be_the_limit": false,
+      "checks_ok": true
+    }
+  ],
+  "all_checks_ok": true
+}

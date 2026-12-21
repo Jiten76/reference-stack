@@ -46,19 +46,28 @@ Reference stack, production-equivalent components, laboratory scale. Not product
   (cloud metadata), unspecified and multicast are always denied, plus the control-plane
   subnet named in compose. Private address ranges in general are not denied, because
   the lab's upstream lives in one; a real deployment would deny them too.
-- **Load figure: one gateway process, about 170 to 190 calls per second, on this
-  laptop.** Two committed runs of `gateway/bench.py` (2,000 calls per workload, 16 at
-  once, every component on one Apple M2 under Docker Desktop with 8 CPUs and 8 GB):
-  forwarded calls 169 and 188 per second, median latency 90 and 77 ms; calls blocked
-  at the capability step 216 and 244 per second. Every call was answered, forwarded
-  calls equal upstream arrivals, and each call left exactly one locked log object.
-  Results: `results/2026-12-21-apple-m2-gateway-bench-run1.json` and `-run2.json`.
-  A lab figure for this machine only, not a capacity claim. The changelog's earlier
-  7,500 events/s did not reproduce and is not claimed.
-- **The limit is the gateway process itself.** It ran at one full CPU while every other
-  component had room (`results/2026-12-21-apple-m2-gateway-steps.txt`): about 5 ms of
-  CPU per call in one Python process, which runs one thread at a time. More cores need
-  more gateway processes, and then every process must see every Yukti instruction; the
-  interface does not yet say how instructions reach more than one gateway instance.
-  Reusing connections to MinIO, Yukti and upstreams would cut per-call cost but would
-  not remove the one-process limit.
+- **Load figure: about 295 to 404 forwarded calls per second on this laptop, and more
+  gateway processes do not raise it while Yukti is in the path.** v0.2.2 benchmark,
+  three runs at 1, 2 and 4 processes (6,000 calls per workload, 32 connections, every
+  component on one Apple M2 under Docker Desktop with 8 CPUs and 8 GB), all in
+  `results/2026-12-21-apple-m2-gateway-pool/` with its README. One process: 295 to 404
+  forwarded calls per second (v0.2.1: 169 and 188). Two and four processes: 248 to 379.
+  Every call was answered, forwarded calls equal upstream arrivals, and every call's
+  own log object is in the locked bucket. A lab figure for this machine only, not a
+  capacity claim; the spread between runs is wide, and a kind Kubernetes cluster
+  running in the same Docker Desktop used 0.3 to 2 CPUs during them. The changelog's
+  earlier 7,500 events/s did not reproduce and is not claimed.
+- **The limit is now Yukti, then MinIO, not the gateway.** Each call waits for its span
+  copy to Yukti, so the log line can say truthfully whether Yukti received it. Yukti
+  0.6.5 runs at about one full CPU under this load, which caps the pool at its rate.
+  With Yukti paused (copies skipped), four processes reached 536 forwarded calls per
+  second against 361 for one. The next shared limit is the single MinIO, writing one
+  locked object per call, at 1 to 2 CPUs. Raising the pool past Yukti's rate means
+  either more Yukti capacity or sending the copy off the call's path, which changes what
+  the log line's `yukti_copy` means: an owner decision, not a tuning change.
+- **The pool shares state through files on one host.** Workers share the instruction
+  file and a counter file; a pool across hosts needs stage 2 of
+  `docs/gateway-scale-design.md`. The kernel spreads connections over workers unevenly
+  (one run: 563 to 2,061 calls per worker out of 6,000), and limits are per worker, so
+  one worker can refuse while others have room. A call in flight on a worker that is
+  killed is lost; the supervisor restarts the worker (POOL-1).

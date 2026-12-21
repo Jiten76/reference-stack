@@ -1,0 +1,363 @@
+{
+  "what": "reference-stack gateway load benchmark (lab figure, one machine, every component on it)",
+  "started_utc": "2026-12-21T18:51:03Z",
+  "gateway": {
+    "v": "0.2.2",
+    "pool_id": "gw-r01",
+    "processes": 2,
+    "workers": [
+      "gw-r01-a",
+      "gw-r01-b"
+    ],
+    "max_inflight": 128,
+    "max_connections": 512
+  },
+  "client": {
+    "python": "3.13.18",
+    "cpus_visible": 8
+  },
+  "results": [
+    {
+      "workload": "forwarded",
+      "calls": 6000,
+      "concurrency": 32,
+      "client_processes": 4,
+      "started_epoch": 1797878724.452,
+      "ended_epoch": 1797878741.29,
+      "wall_s": 16.84,
+      "calls_per_s": 356.3,
+      "latency_ms": {
+        "p50": 68.37,
+        "p95": 186.91,
+        "p99": 267.33,
+        "max": 1005.67,
+        "mean": 84.58
+      },
+      "outcomes": {
+        "forwarded:None": 6000
+      },
+      "errors": {},
+      "calls_by_worker": {
+        "gw-r01-a": 3374,
+        "gw-r01-b": 2626
+      },
+      "client_cpu_per_process": [
+        0.04,
+        0.04,
+        0.05,
+        0.04
+      ],
+      "client_may_be_the_limit": false,
+      "gateway_connections": {
+        "opened": 83,
+        "reused": 7795,
+        "note": "counters of the one worker that answered /healthz, cumulative"
+      },
+      "yukti_copy": {
+        "sent": 6000,
+        "failed": 0,
+        "skipped": 0
+      },
+      "checks": {
+        "every call answered": {
+          "expected": 6000,
+          "observed": 6000,
+          "ok": true
+        },
+        "every answer had the expected outcome": {
+          "expected": {
+            "forwarded:None": 6000
+          },
+          "observed": {
+            "forwarded:None": 6000
+          },
+          "ok": true
+        },
+        "request ids unique": {
+          "expected": 6000,
+          "observed": 6000,
+          "ok": true
+        },
+        "upstream arrivals equal forwarded calls": {
+          "expected": 6000,
+          "observed": 6000,
+          "ok": true
+        },
+        "every answered call's log object is in the bucket": {
+          "expected": 0,
+          "observed": 0,
+          "ok": true
+        },
+        "one distinct log object per answered call": {
+          "expected": 6000,
+          "observed": 6000,
+          "ok": true
+        },
+        "the pool's call counters add up to the answered calls": {
+          "expected": 6000,
+          "observed": 6000,
+          "ok": true
+        },
+        "no refusals at capacity or for the log": {
+          "expected": 0,
+          "observed": 0,
+          "ok": true
+        },
+        "no worker restarted during the run": {
+          "expected": [
+            0,
+            0
+          ],
+          "observed": [
+            0,
+            0
+          ],
+          "ok": true
+        }
+      },
+      "containers": {
+        "--": {
+          "cpu_pct_mean": 0.0,
+          "cpu_pct_max": 0.0,
+          "mem_mib_max": 0.0,
+          "samples": 1
+        },
+        "desktop-control-plane": {
+          "cpu_pct_mean": 39.4,
+          "cpu_pct_max": 70.3,
+          "mem_mib_max": 765.4,
+          "samples": 34
+        },
+        "kind-cloud-provider": {
+          "cpu_pct_mean": 1.5,
+          "cpu_pct_max": 14.3,
+          "mem_mib_max": 17.3,
+          "samples": 34
+        },
+        "kind-registry-mirror": {
+          "cpu_pct_mean": 1.1,
+          "cpu_pct_max": 5.5,
+          "mem_mib_max": 18.6,
+          "samples": 34
+        },
+        "bench-run-184e85127522": {
+          "cpu_pct_mean": 18.9,
+          "cpu_pct_max": 24.9,
+          "mem_mib_max": 40.5,
+          "samples": 33
+        },
+        "collector-1": {
+          "cpu_pct_mean": 0.4,
+          "cpu_pct_max": 4.0,
+          "mem_mib_max": 239.6,
+          "samples": 34
+        },
+        "gateway-1": {
+          "cpu_pct_mean": 127.6,
+          "cpu_pct_max": 188.1,
+          "mem_mib_max": 91.5,
+          "samples": 34
+        },
+        "keycloak-1": {
+          "cpu_pct_mean": 7.3,
+          "cpu_pct_max": 26.6,
+          "mem_mib_max": 545.4,
+          "samples": 34
+        },
+        "minio-1": {
+          "cpu_pct_mean": 102.7,
+          "cpu_pct_max": 154.3,
+          "mem_mib_max": 511.9,
+          "samples": 34
+        },
+        "postgres-1": {
+          "cpu_pct_mean": 3.0,
+          "cpu_pct_max": 9.3,
+          "mem_mib_max": 28.2,
+          "samples": 34
+        },
+        "upstream-1": {
+          "cpu_pct_mean": 42.4,
+          "cpu_pct_max": 77.4,
+          "mem_mib_max": 124.4,
+          "samples": 34
+        },
+        "yukti-1": {
+          "cpu_pct_mean": 86.6,
+          "cpu_pct_max": 116.8,
+          "mem_mib_max": 203.3,
+          "samples": 34
+        }
+      }
+    },
+    {
+      "workload": "blocked",
+      "calls": 6000,
+      "concurrency": 32,
+      "client_processes": 4,
+      "started_epoch": 1797878850.18,
+      "ended_epoch": 1797878872.056,
+      "wall_s": 21.89,
+      "calls_per_s": 274.1,
+      "latency_ms": {
+        "p50": 79.06,
+        "p95": 255.7,
+        "p99": 530.0,
+        "max": 1100.82,
+        "mean": 105.51
+      },
+      "outcomes": {
+        "blocked:capability_mismatch": 6000
+      },
+      "errors": {},
+      "calls_by_worker": {
+        "gw-r01-a": 3564,
+        "gw-r01-b": 2436
+      },
+      "client_cpu_per_process": [
+        0.04,
+        0.04,
+        0.05,
+        0.04
+      ],
+      "client_may_be_the_limit": false,
+      "gateway_connections": {
+        "opened": 116,
+        "reused": 12632,
+        "note": "counters of the one worker that answered /healthz, cumulative"
+      },
+      "yukti_copy": {
+        "sent": 5929,
+        "failed": 18,
+        "skipped": 53
+      },
+      "checks": {
+        "every call answered": {
+          "expected": 6000,
+          "observed": 6000,
+          "ok": true
+        },
+        "every answer had the expected outcome": {
+          "expected": {
+            "blocked:capability_mismatch": 6000
+          },
+          "observed": {
+            "blocked:capability_mismatch": 6000
+          },
+          "ok": true
+        },
+        "request ids unique": {
+          "expected": 6000,
+          "observed": 6000,
+          "ok": true
+        },
+        "upstream arrivals equal forwarded calls": {
+          "expected": 0,
+          "observed": 0,
+          "ok": true
+        },
+        "every answered call's log object is in the bucket": {
+          "expected": 0,
+          "observed": 0,
+          "ok": true
+        },
+        "one distinct log object per answered call": {
+          "expected": 6000,
+          "observed": 6000,
+          "ok": true
+        },
+        "the pool's call counters add up to the answered calls": {
+          "expected": 6000,
+          "observed": 6000,
+          "ok": true
+        },
+        "no refusals at capacity or for the log": {
+          "expected": 0,
+          "observed": 0,
+          "ok": true
+        },
+        "no worker restarted during the run": {
+          "expected": [
+            0,
+            0
+          ],
+          "observed": [
+            0,
+            0
+          ],
+          "ok": true
+        }
+      },
+      "containers": {
+        "desktop-control-plane": {
+          "cpu_pct_mean": 61.0,
+          "cpu_pct_max": 208.8,
+          "mem_mib_max": 771.5,
+          "samples": 44
+        },
+        "kind-cloud-provider": {
+          "cpu_pct_mean": 1.7,
+          "cpu_pct_max": 26.4,
+          "mem_mib_max": 17.8,
+          "samples": 44
+        },
+        "kind-registry-mirror": {
+          "cpu_pct_mean": 1.3,
+          "cpu_pct_max": 8.9,
+          "mem_mib_max": 16.4,
+          "samples": 44
+        },
+        "bench-run-184e85127522": {
+          "cpu_pct_mean": 20.2,
+          "cpu_pct_max": 43.1,
+          "mem_mib_max": 102.5,
+          "samples": 44
+        },
+        "collector-1": {
+          "cpu_pct_mean": 0.4,
+          "cpu_pct_max": 1.4,
+          "mem_mib_max": 239.6,
+          "samples": 44
+        },
+        "gateway-1": {
+          "cpu_pct_mean": 98.2,
+          "cpu_pct_max": 146.5,
+          "mem_mib_max": 93.0,
+          "samples": 44
+        },
+        "keycloak-1": {
+          "cpu_pct_mean": 6.7,
+          "cpu_pct_max": 26.2,
+          "mem_mib_max": 541.7,
+          "samples": 44
+        },
+        "minio-1": {
+          "cpu_pct_mean": 123.9,
+          "cpu_pct_max": 173.0,
+          "mem_mib_max": 512.0,
+          "samples": 44
+        },
+        "postgres-1": {
+          "cpu_pct_mean": 5.9,
+          "cpu_pct_max": 21.9,
+          "mem_mib_max": 31.2,
+          "samples": 44
+        },
+        "upstream-1": {
+          "cpu_pct_mean": 28.4,
+          "cpu_pct_max": 98.1,
+          "mem_mib_max": 126.3,
+          "samples": 44
+        },
+        "yukti-1": {
+          "cpu_pct_mean": 97.7,
+          "cpu_pct_max": 125.3,
+          "mem_mib_max": 208.4,
+          "samples": 44
+        }
+      }
+    }
+  ],
+  "all_checks_ok": true,
+  "pool_size": 2
+}

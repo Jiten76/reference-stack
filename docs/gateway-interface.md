@@ -1,4 +1,4 @@
-# Gateway interface (v0.2.1)
+# Gateway interface (v0.2.2)
 
 > Status 2026-12-21: built in `gateway/` to this version, local only. v0.2 (2026-12-20)
 > was checked by the Anumati session against Anumati's SPEC.md, its addendum and
@@ -9,7 +9,12 @@
 > Test vectors: `gateway/test-vectors.json`; runner: `gateway/vectors.py`.
 > 2026-12-21: the Anumati session confirmed v0.2.1 against its SPEC and decisions 0001
 > to 0005 with no conflict, including `egress_denied` before Anumati with no receipt.
-> Section 9 lists what it raised for v0.2.2, not yet agreed or approved.
+> v0.2.2 (2026-12-21) is stage 1 of `docs/gateway-scale-design.md`, approved by the
+> owner: the gateway runs as a pool of worker processes on one host (section 8). It
+> changes only the gateway's own side and the Yukti-facing instruction (an optional
+> `log_object`); the Anumati surface is unchanged. Section 9 lists what the Anumati
+> session raised for money-moving calls (first called "v0.2.2" in messages between the
+> sessions; no version is assigned to it yet), not yet agreed or approved.
 
 ## 0. Who owns what
 
@@ -64,9 +69,12 @@ copy timeout (`GATEWAY_YUKTI_TIMEOUT_S`, 1 s) and the rest record `yukti_copy: f
 at once.
 
 Before any step runs, a call is refused with HTTP 503 and is not logged when the
-gateway log is unwritable, or when `GATEWAY_MAX_INFLIGHT` calls (64) are already in
-flight. Connections beyond `GATEWAY_MAX_CONNECTIONS` (256) are closed on arrival, and a
-connection idle for `GATEWAY_SOCKET_TIMEOUT_S` (15 s) is closed.
+worker's log is unwritable, or when `GATEWAY_MAX_INFLIGHT` calls (64) are already in
+flight at that worker. Connections beyond `GATEWAY_MAX_CONNECTIONS` (256) per worker are
+closed on arrival, and a connection idle for `GATEWAY_SOCKET_TIMEOUT_S` (15 s) is
+closed. The limits are per worker process, so a pool of N workers admits N times as
+much; the kernel spreads connections over workers unevenly, so one worker can refuse
+while the pool as a whole has room.
 
 ## 2. Building Anumati's action (note A)
 
@@ -113,11 +121,18 @@ identity only through the signed chain (Anumati SPEC A1 to A7).
    never changes the call's outcome; the log line records `yukti_copy: false`.
 2. When Yukti decides DENY, it issues an enforcement instruction to the gateway (endpoint
    `POST /v1/instructions` on the gateway, Yukti's credential):
-   `{"v": "0.2", "instruction_id", "span_id", "principal", "target", "issued_at", "reason"}`.
-   It covers later calls by that principal to that target.
+   `{"v": "0.2", "instruction_id", "span_id", "principal", "target", "issued_at", "reason"}`,
+   and from v0.2.2 optionally `log_object`, the triggering call's log object as the span
+   copy named it (`gateway.log_object`, section 5). A `log_object` must name a log
+   object of this gateway's pool whose request id starts with `span_id`, or the
+   instruction is refused (400). It covers later calls by that principal to that target,
+   at every worker of the pool from the moment the gateway answers 201.
 3. The gateway applies it, then acknowledges it once (idempotent by `instruction_id`) to
    Yukti at `POST /v1/enforcement/acks` (Yukti milestone Y1):
    `{"v": "0.2", "instruction_id", "gateway_id", "applied_at", "log_object"}`.
+   `gateway_id` is the worker that applied it; only that worker sends the ack.
+   `log_object` is the one the instruction named, or null. (Up to v0.2.1 the gateway
+   looked the span up in an index of its own; a pool's workers share no such index.)
 4. Yukti verifies against the gateway log itself, never against the acknowledgement alone:
    - If the triggering call's log line shows it completed, Yukti records
      `completed_before_enforcement`, never `blocked`.
@@ -134,8 +149,9 @@ identity only through the signed chain (Anumati SPEC A1 to A7).
 
 One JSON object per call, written under an identity the agent cannot assume, to the
 compliance-locked bucket `gateway-logs`, before the agent gets its answer:
-`gateway-logs/<gateway_id>/<YYYY-MM-DD>/<HH>/<request_id>.jsonl`. (v0.2 said one object
-per hour; S3 objects cannot be appended to, so v0.2.1 writes one per call.) The bucket's
+`gateway-logs/<gateway_id>/<YYYY-MM-DD>/<HH>/<request_id>.jsonl`, where `gateway_id` is
+the worker that handled the call (`<pool id>-a`, `-b`, ...). (v0.2 said one object per
+hour; S3 objects cannot be appended to, so v0.2.1 writes one per call.) The bucket's
 default compliance retention covers every object. If a write fails, the gateway refuses
 every call until a real test write succeeds; test writes go under
 `<gateway_id>/_probe/`. A read-only identity (`logreader`) can read objects, their
@@ -143,7 +159,7 @@ retention and the bucket's lock setting, and cannot write or delete.
 
 | Field | Meaning |
 |---|---|
-| `v` | `"0.2.1"` |
+| `v` | `"0.2.2"` |
 | `ts` | when the gateway received the call (RFC 3339, microseconds) |
 | `request_id`, `gateway_id` | gateway-assigned ids |
 | `principal` | token `azp` |
@@ -178,6 +194,8 @@ an instruction's `span_id` names the call. Attributes:
 - `action`: `tool_call`, `network_egress` or `delegate`, by tool class;
 - `capability`, plus `target` or `destination`;
 - `gateway.request_id`, `gateway.outcome`, `gateway.reason`;
+- `gateway.id`, the worker; `gateway.log_object` (from v0.2.2), the name the call's log
+  object will have, so an instruction can name the line (section 3);
 - `anumati.receipt_id`, when present.
 
 ## 6. Order of work (note D)
@@ -199,9 +217,9 @@ an instruction's `span_id` names the call. Attributes:
   The gateway's instruction endpoint, store, matching and ack retries are built and
   tested with the test runner standing in for Yukti; acks to Yukti 0.6.5 get 404 and are
   retried with backoff.
-- **Instructions reach one gateway instance.** Yukti posts an instruction to a
-  gateway; with more than one instance (needed past one CPU, see LIMITS.md) each must
-  receive it. Not specified yet.
+- **Instructions reach every worker on one host only.** The workers of a pool share the
+  instruction file on one host (v0.2.2). A pool spread over several hosts needs the
+  per-pool instruction store of `docs/gateway-scale-design.md` stage 2. Not built.
 - **Instructions have no lift.** Once applied, an instruction blocks that principal and
   target for the life of the gateway's state directory. Each test run uses a fresh one
   (`GATEWAY_RUN`).
@@ -216,7 +234,27 @@ an instruction's `span_id` names the call. Attributes:
 - Admission limits: concurrency, connections, idle timeout, refusals before any step.
 - Yukti copy backoff, and the response-path latency it bounds, stated (section 1).
 
-## 9. Proposed for v0.2.2 (raised by the Anumati session 2026-12-21; not agreed, owner approval pending)
+## 8b. Changes in v0.2.2 (gateway side and the Yukti-facing instruction)
+
+- The gateway is a supervisor and `GATEWAY_PROCESSES` worker processes sharing the port
+  (`SO_REUSEPORT`); `GATEWAY_POOL_ID` replaces `GATEWAY_ID`; each worker's id is the
+  pool id plus a letter, and its log objects are under that id. A worker that exits is
+  restarted.
+- Instructions live in one file shared by the workers (file lock, fsync before 201),
+  re-read by each worker whenever it grows. Only the applying worker acks.
+- The span index is removed. The span copy carries `gateway.log_object`; an instruction
+  may echo it as `log_object`, checked against the pool and the span.
+- `/healthz` reports the pool: every worker's state and counters, pool totals, and
+  `ok` only when every worker is up.
+- Connections to the log bucket, Yukti and upstreams are reused (keep-alive); an
+  upstream connection only for the same name and the address the egress step approved
+  for this call. A log write on a reused connection the server had closed is retried
+  once on a new connection.
+- The Yukti backoff window is shared by the pool.
+- TCP_NODELAY on accepted connections: without it, every answer after the first on a
+  kept-alive connection waited about 40 ms (GW-X20).
+
+## 9. Proposed for money-moving calls (raised by the Anumati session 2026-12-21; no version assigned; not agreed, owner approval pending)
 
 Must be settled before `check()` is wired. Anumati's side is not yet committed and
 awaits its own owner sign-off.

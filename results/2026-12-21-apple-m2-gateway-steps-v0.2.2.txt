@@ -1,0 +1,16 @@
+Gateway steps timed alone (gateway/profile_steps.py), inside the gateway container,
+2026-12-21, Apple M2, Docker Desktop 29.10.2 with 8 CPUs and 8 GB, v0.2.2 with TCP_NODELAY.
+Means per call. A kind Kubernetes cluster was also running in Docker Desktop and adds noise.
+
+verify_token (RS256)               wall    1.91 ms  cpu   1.03 ms
+resolve_egress (DNS)               wall    0.60 ms  cpu   0.22 ms
+forward, new TLS connection each   wall    9.40 ms  cpu   3.78 ms
+forward, reused connection         wall    0.52 ms  cpu   0.26 ms
+log write, new connection each     wall   13.27 ms  cpu   2.08 ms
+log write, reused connection       wall    8.31 ms  cpu   0.65 ms
+span copy to Yukti, new connection each wall    3.05 ms  cpu   0.65 ms
+span copy to Yukti, reused connection wall    2.83 ms  cpu   0.40 ms
+instruction lookup (file size check) wall    0.00 ms  cpu   0.00 ms
+
+Before TCP_NODELAY on the upstream (same day, same code otherwise):
+forward, reused connection         wall   43.73 ms  cpu   0.92 ms

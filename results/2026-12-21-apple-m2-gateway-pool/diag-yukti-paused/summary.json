@@ -1,0 +1,88 @@
+{
+  "what": "gateway pool benchmark at several sizes (lab figure, one machine, every component on it)",
+  "stamp": "20261221T183051Z",
+  "calls": 6000,
+  "concurrency": 32,
+  "client_processes": 4,
+  "summary": [
+    {
+      "processes": 1,
+      "workload": "forwarded",
+      "calls_per_s": 360.8,
+      "p50_ms": 54.74,
+      "p99_ms": 1087.39,
+      "gateway_cpu_pct_mean": 109.1,
+      "gateway_mem_mib_max": 66.0,
+      "busiest_other": [
+        "minio-1",
+        112.8
+      ],
+      "calls_by_worker": {
+        "gw-r01-a": 6000
+      },
+      "client_may_be_the_limit": false,
+      "checks_ok": true
+    },
+    {
+      "processes": 1,
+      "workload": "blocked",
+      "calls_per_s": 497.2,
+      "p50_ms": 42.92,
+      "p99_ms": 1062.99,
+      "gateway_cpu_pct_mean": 93.8,
+      "gateway_mem_mib_max": 67.2,
+      "busiest_other": [
+        "minio-1",
+        138.5
+      ],
+      "calls_by_worker": {
+        "gw-r01-a": 6000
+      },
+      "client_may_be_the_limit": false,
+      "checks_ok": true
+    },
+    {
+      "processes": 4,
+      "workload": "forwarded",
+      "calls_per_s": 536.3,
+      "p50_ms": 31.69,
+      "p99_ms": 1024.91,
+      "gateway_cpu_pct_mean": 139.1,
+      "gateway_mem_mib_max": 139.0,
+      "busiest_other": [
+        "minio-1",
+        130.7
+      ],
+      "calls_by_worker": {
+        "gw-r01-a": 1500,
+        "gw-r01-b": 939,
+        "gw-r01-c": 749,
+        "gw-r01-d": 2812
+      },
+      "client_may_be_the_limit": false,
+      "checks_ok": true
+    },
+    {
+      "processes": 4,
+      "workload": "blocked",
+      "calls_per_s": 619.1,
+      "p50_ms": 31.5,
+      "p99_ms": 1027.28,
+      "gateway_cpu_pct_mean": 128.7,
+      "gateway_mem_mib_max": 142.9,
+      "busiest_other": [
+        "minio-1",
+        156.3
+      ],
+      "calls_by_worker": {
+        "gw-r01-a": 1689,
+        "gw-r01-b": 1874,
+        "gw-r01-c": 751,
+        "gw-r01-d": 1686
+      },
+      "client_may_be_the_limit": false,
+      "checks_ok": true
+    }
+  ],
+  "all_checks_ok": true
+}

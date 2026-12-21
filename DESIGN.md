@@ -15,7 +15,7 @@ One command brings up the stack, and a smoke test proves each component does its
 | MinIO | minio/minio | bucket created with Object Lock, compliance mode; an object written under retention; delete and overwrite from the agent's identity are refused |
 | OpenTelemetry collector | otel/opentelemetry-collector-contrib | an OTLP span sent to the collector reaches Yukti and gets a decision |
 | Yukti | built from the public v0.6.5 tag | authenticated ingest from the collector, decision recorded |
-| MCP gateway | built in this repo to docs/gateway-interface.md v0.2.1; Anumati's check for money-moving tools is not wired yet, so those calls fail closed | the gateway vectors: each call's outcome, upstream arrivals and the gateway's own locked log line |
+| MCP gateway | built in this repo to docs/gateway-interface.md v0.2.2, as a pool of worker processes; Anumati's check for money-moving tools is not wired yet, so those calls fail closed | the gateway vectors: each call's outcome, upstream arrivals and the gateway's own locked log line |
 | Load generator | reuses Yukti's committed benchmark workload, pointed at the collector | step 3 (Yukti Y4) runs it; step 1 only checks it can reach the collector |
 
 Venue adapters (Kalshi demo, Alpaca paper, x402, bank sandbox) are Tier C. The stack
@@ -87,13 +87,17 @@ built to stay correct under load or abuse. Each fix has a test:
 | The read-only log reader could not confirm the bucket's lock | may read the bucket's lock setting, still cannot write or delete | S3-5 |
 | With the connection cap full, the gateway refused its own health check and looked dead while working | loopback (the in-container health check) has its own small pool | GW-X16 counts exactly the test's refusals; UNIT-1 |
 | One `compose up` recreating the gateway together with the one-shot MinIO setup left the gateway Created, never started (Compose 5.8.1) | smoke.sh starts dependencies and the setup first, then the gateway | the smoke run itself |
+| v0.2.2: on a kept-alive connection every answer after the first waited about 40 ms (Nagle's algorithm holding the body until the client's delayed acknowledgement of the headers), in the gateway and the stand-in upstream; found because forward took 44 ms of wall time for 0.9 ms of CPU | TCP_NODELAY on accepted connections in both | GW-X20 failed at a 47 ms median before the fix and passes at 11.7 ms after |
+| v0.2.2: one process could not use more than one CPU | a supervisor and worker processes on one port, sharing the instruction file and a counter file | GW-X18 (an instruction reaches every worker), POOL-1 (restart), UNIT-1 (incl. a real second process) |
 
 ## Measured throughput and what limits it
 
-See LIMITS.md: about 170 to 190 forwarded calls per second for one gateway process on
-this laptop, limited by that process's single CPU. Scaling past it is a design choice
-for the owner (several gateway processes, and how Yukti instructions reach all of them),
-not a tuning change.
+See LIMITS.md and `results/2026-12-21-apple-m2-gateway-pool/README.md`: about 295 to
+404 forwarded calls per second on this laptop. The gateway is no longer the limit: more
+worker processes do not raise throughput while every call waits for its span copy to
+Yukti, which runs at about one CPU. Beyond Yukti, the single MinIO is next. Going past
+either is an owner decision (more Yukti capacity, or the copy off the call's path), not
+a tuning change.
 
 ## Order inside step 1
 

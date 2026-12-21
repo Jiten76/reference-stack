@@ -46,14 +46,54 @@ NET_UP=$(resolves upstream)
 NET_GW=$(resolves gateway)
 if [ -z "$NET_UP" ] && [ "$NET_GW" = "postgres,keycloak,minio,yukti" ]; then net1=PASS; else net1=FAIL; fi
 
-# Gateway unit tests (no stack needed): bounded span index, instruction lookup, egress
-# address rules, TLS context reuse, Yukti backoff.
+# Gateway unit tests (no stack needed): instruction store shared by workers (with a real
+# second process), log-object rules, shared counters, connection reuse, egress address
+# rules, TLS context reuse, pool-wide Yukti backoff.
 if python3 -I gateway/test_units.py >/dev/null 2>"$tmp/units.err"; then unit1=PASS; else unit1=FAIL; fi
 UNIT1=$(grep -E "^(Ran|OK|FAILED)" "$tmp/units.err" | tr '\n' ' ')
 
 set +e
 docker compose --profile smoke run --rm -T --no-deps smoke 2>/dev/null > "$tmp/smoke.json"
 docker compose --profile smoke run --rm -T --no-deps vectors main 2>"$tmp/vectors-main.err" > "$tmp/vectors-main.json"
+# POOL-1: kill one worker outright; the supervisor must start a new one and the pool must
+# be whole again, with that worker's counters kept and the other workers untouched. The
+# phases after this one run against the restarted pool.
+python3 - > "$tmp/pool1.json" 2>"$tmp/pool1.err" <<'PY'
+import json, subprocess, time, urllib.error, urllib.request
+def hz():
+    try:
+        with urllib.request.urlopen("http://127.0.0.1:8090/healthz", timeout=3) as r:
+            return json.load(r)
+    except urllib.error.HTTPError as e:
+        return json.load(e)
+    except Exception:
+        return None
+h0 = hz()
+victim = h0["workers"][-1]
+others0 = {w["gateway_id"]: w["pid"] for w in h0["workers"][:-1]}
+subprocess.run(["docker", "compose", "exec", "-T", "gateway", "python", "-c",
+                f"import os, signal; os.kill({victim['pid']}, signal.SIGKILL)"], check=True, capture_output=True)
+t0, back, w, h = time.time(), None, None, None
+while time.time() - t0 < 15:
+    h = hz()
+    if h:
+        w = next(x for x in h["workers"] if x["gateway_id"] == victim["gateway_id"])
+        if h["ok"] and w["up"] and w["pid"] != victim["pid"]:
+            back = round(time.time() - t0, 2)
+            break
+    time.sleep(0.2)
+checks = [
+    ("pool whole again within 15 s", True, back is not None),
+    ("the worker has a new process", True, bool(w) and w["pid"] != victim["pid"]),
+    ("its restart was counted once", victim["restarts"] + 1, w and w["restarts"]),
+    ("its counters were kept", True, bool(w) and w["calls"] >= victim["calls"]),
+    ("the other workers were untouched", others0, {x["gateway_id"]: x["pid"] for x in (h or {}).get("workers", [])[:-1]}),
+]
+print(json.dumps({"id": "POOL-1", "result": "PASS" if all(e == o for _, e, o in checks) else "FAIL",
+                  "about": f"a killed worker ({victim['gateway_id']}) is restarted by the supervisor and the pool is whole again",
+                  "checks": [{"what": a, "expected": e, "observed": o, "ok": e == o} for a, e, o in checks],
+                  "observed": {"seconds_to_whole": back, "processes": h0["processes"]}}))
+PY
 # Yukti down for one phase. The trap unpauses it even if this script is interrupted.
 trap 'docker compose unpause yukti >/dev/null 2>&1 || true' EXIT INT TERM
 docker compose pause yukti >/dev/null
@@ -83,9 +123,12 @@ d["checks"][0:0] = [
     {"id": "PG-2", "proves": "the Yukti role cannot open the Keycloak database", "result": pg2, "detail": pg2d.strip()[-160:]},
     {"id": "NET-1", "proves": "the stand-in outside world cannot resolve the control plane; the gateway can",
      "result": net1, "detail": {"upstream_resolves": net_up or "none", "gateway_resolves": net_gw}},
-    {"id": "UNIT-1", "proves": "gateway unit tests: bounded span index, instruction lookup, egress address rules, TLS context reuse, Yukti backoff",
+    {"id": "UNIT-1", "proves": "gateway unit tests: instruction store shared by workers (incl. a real second process), log-object rules, shared counters, connection reuse, egress rules, TLS context reuse, pool-wide Yukti backoff",
      "result": unit1, "detail": unit1d.strip()},
 ]
+p1 = load("pool1.json")
+d["checks"].append({"id": "POOL-1", "proves": p1.get("about", "worker restart"), "result": p1.get("result", "FAIL"),
+                    "detail": {k: p1[k] for k in ("checks", "observed", "error") if p1.get(k)}})
 for name in ("vectors-main.json", "vectors-ydown.json", "vectors-expired.json"):
     v = load(name)
     if "results" not in v:
@@ -95,6 +138,7 @@ for name in ("vectors-main.json", "vectors-ydown.json", "vectors-expired.json"):
         d["checks"].append({"id": r["id"], "proves": r.get("about", ""), "result": r["result"],
                             "detail": {k: r[k] for k in ("checks", "pending", "observed", "detail") if r.get(k)}})
 d["gateway_run"] = run
+d["gateway_processes"] = int(os.environ.get("GATEWAY_PROCESSES", "2"))
 d["summary"] = {s: sum(c["result"] == s for c in d["checks"]) for s in ("PASS", "FAIL", "PENDING")}
 info = json.loads(subprocess.run(["docker", "info", "--format", "{{json .}}"], capture_output=True, text=True).stdout)
 d["machine"] = {"host_os": platform.platform(), "host_arch": platform.machine(),

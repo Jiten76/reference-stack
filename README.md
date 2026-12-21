@@ -19,16 +19,20 @@ what it proves:
 | S3-1 to S3-4 | logs go to a compliance-locked bucket that neither the log writer nor root can delete from, and the agent identity cannot write to it at all |
 | OT-1 to OT-5 | a span sent through the OpenTelemetry collector reaches Yukti, which judges it against the agent's registered envelope; identity comes from the credential, not the span |
 | S3-5 | the read-only log reader can read logs, their retention and the bucket's lock setting, and cannot write or delete |
-| UNIT-1 | gateway unit tests: the span index stays bounded, instruction lookup, egress address rules, TLS context reuse, Yukti backoff |
+| UNIT-1 | gateway unit tests: the instruction file shared by workers (including a real second process), log-object rules, shared counters, connection reuse, egress address rules, TLS context reuse, pool-wide Yukti backoff |
+| POOL-1 | a killed gateway worker is restarted and the pool is whole again |
 | NET-1 | the stand-in for the outside world cannot reach the control plane; the gateway can |
 | GW-00 to GW-14 | the agreed gateway vectors (`gateway/test-vectors.json`); six are PENDING on Yukti and Anumati work, see LIMITS.md |
-| GW-X1 to GW-X17 | further gateway checks: bad tokens, unknown tools, bad arguments, egress into the control plane or cloud metadata, keep-alive, malformed requests, idle and excess connections, concurrency limit, Yukti backoff |
+| GW-X1 to GW-X20 | further gateway checks: bad tokens, unknown tools, bad arguments, egress into the control plane or cloud metadata, keep-alive and its latency, malformed requests, idle and excess connections, concurrency limit, Yukti backoff, an instruction reaching every worker, log-object rules |
 
 Load benchmark (separate, not part of the smoke run):
 
 ```sh
-docker compose --profile bench run --rm -T --no-deps bench 2000 16
+docker compose --profile bench run --rm -T --no-deps bench 2000 16 4   # calls, connections, client processes
+python3 scripts/bench_scale.py 1,2,4 6000 32 4                          # pool sizes, with every container's CPU
 ```
+
+The smoke run uses a pool of 2 workers; set `GATEWAY_PROCESSES` to change it.
 
 Components and pinned versions: [VERSIONS.md](VERSIONS.md). What this is not:
 [LIMITS.md](LIMITS.md). Design: [DESIGN.md](DESIGN.md). Gateway interface:

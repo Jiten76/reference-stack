@@ -247,8 +247,10 @@ def gw02_gw03() -> None:
     rid2, key2 = v2.observed["request_id"], v2.observed["log_object"]
 
     # The gateway's side of the instruction path, exercised by this harness standing in
-    # for Yukti with the credential Yukti would hold. The instruction names GW-02's span.
-    instr = {"v": "0.2.1", "instruction_id": f"harness-{uuid.uuid4().hex}", "span_id": rid2[:16],
+    # for Yukti with the credential Yukti would hold. The instruction names GW-02's span
+    # and, as Yukti would from the span copy's gateway.log_object, GW-02's log line.
+    instr = {"v": "0.2.2", "instruction_id": f"harness-{uuid.uuid4().hex}", "span_id": rid2[:16],
+             "log_object": key2,
              "principal": "agent-docs-helper", "target": "policy.corp.example",
              "issued_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
              "reason": "test harness standing in for a Yukti DENY (Yukti 0.6.5 issues no instructions)"}
@@ -262,6 +264,8 @@ def gw02_gw03() -> None:
     v2.expect("instruction without Yukti's credential is refused", 401, s_unauth)
     v2.expect("instruction applied", 201, s1)
     v2.expect("ack will name GW-02's log object", key2, (d1 or {}).get("applied", {}).get("log_object"))
+    v2.expect("applied by a worker of this pool", True,
+              str((d1 or {}).get("applied", {}).get("gateway_id", "")).startswith(healthz()["pool_id"] + "-"))
     v2.expect("same instruction again is idempotent", [200, True], [s2, (d2 or {}).get("duplicate")])
     v2.expect("same instruction_id with different content is refused", 409, s3)
     v2.expect("one stored instruction for that id", 1, len(mine))
@@ -435,6 +439,96 @@ def transport() -> None:
     ], {"held_s": held})
 
 
+def post_instruction(target: str, extra: dict[str, Any] | None = None, span_id: str | None = None) -> tuple[int, Any]:
+    instr = {"v": "0.2.2", "instruction_id": f"harness-{uuid.uuid4().hex}", "span_id": span_id or uuid.uuid4().hex[:16],
+             "principal": "agent-docs-helper", "target": target,
+             "issued_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+             "reason": "test harness standing in for a Yukti DENY", **(extra or {})}
+    return http("POST", f"{GATEWAY}/v1/instructions", instr, instruction_headers())
+
+
+@guarded
+def pool_instruction() -> None:
+    """One instruction, posted once, blocks matching calls at every worker of the pool."""
+    workers = [w["gateway_id"] for w in healthz()["workers"]]
+    target = f"pool-{uuid.uuid4().hex[:8]}.corp.example"
+    s1, d1 = post_instruction(target)
+    iid = (d1 or {}).get("applied", {}).get("instruction", {}).get("instruction_id")
+    raw = token("agent-docs-helper", ["cap:http_get"])["raw"]
+    before = arrivals()
+    per_worker: dict[str, int] = {}
+    first_key: dict[str, str] = {}
+    reasons: list[str] = []
+    calls = 0
+    # Each call is a new connection, which the kernel hands to any worker. Stop once every
+    # worker has answered at least 3, or after 400 calls.
+    while calls < 400 and not all(per_worker.get(w, 0) >= 3 for w in workers):
+        _, res = mcp_call(raw, "http_get", {"url": f"https://{target}/x"})
+        key = res["_meta"]["gateway/log_object"]
+        wid = key.split("/", 1)[0]
+        per_worker[wid] = per_worker.get(wid, 0) + 1
+        first_key.setdefault(wid, key)
+        reasons.append(str(res["_meta"]["gateway/reason"]))
+        calls += 1
+    time.sleep(0.3)
+    lines = {w: read_log(k) for w, k in first_key.items()}
+    record("GW-X18", f"an instruction applied by one worker blocks matching calls at every worker ({len(workers)} in this pool)", [
+        chk("instruction applied", 201, s1),
+        chk("every worker of the pool answered matching calls", sorted(workers), sorted(per_worker)),
+        chk("every call blocked yukti_instruction, from the first", ["yukti_instruction"] * calls, reasons),
+        chk("each worker's log line names itself, the instruction, and is under compliance retention",
+            {w: [w, iid, "COMPLIANCE"] for w in lines},
+            {w: [ln["gateway_id"], ln["instruction_id"], mode] for w, (ln, mode) in lines.items()}),
+        chk("nothing reached the upstream", 0, arrivals() - before),
+    ], {"applied_by": (d1 or {}).get("applied", {}).get("gateway_id"), "calls_per_worker": per_worker})
+
+
+@guarded
+def instruction_log_object() -> None:
+    """The log object an instruction names must be a line of this pool and of the named span."""
+    pool = healthz()["pool_id"]
+    rid = uuid.uuid4().hex
+    day, hour = time.strftime("%Y-%m-%d", time.gmtime()), time.strftime("%H", time.gmtime())
+    other = f"gw-elsewhere-a/{day}/{hour}/{rid}.jsonl"
+    mine_wrong_span = f"{pool}-a/{day}/{hour}/{rid}.jsonl"
+    s_other, _ = post_instruction(f"lo-{uuid.uuid4().hex[:8]}.corp.example", {"log_object": other}, rid[:16])
+    s_span, _ = post_instruction(f"lo-{uuid.uuid4().hex[:8]}.corp.example", {"log_object": mine_wrong_span}, "f" * 16)
+    s_bad, _ = post_instruction(f"lo-{uuid.uuid4().hex[:8]}.corp.example", {"log_object": "../../etc/passwd"}, rid[:16])
+    s_none, d_none = post_instruction(f"lo-{uuid.uuid4().hex[:8]}.corp.example")
+    record("GW-X19", "an instruction's log_object must name a line of this pool for the named span; without one the ack names none", [
+        chk("a log object of another gateway pool is refused", 400, s_other),
+        chk("a log object of a different span is refused", 400, s_span),
+        chk("a malformed log object is refused", 400, s_bad),
+        chk("an instruction without a log object is applied, naming no line", [201, None],
+            [s_none, (d_none or {}).get("applied", {}).get("log_object", "missing")]),
+    ])
+
+
+@guarded
+def keepalive_latency() -> None:
+    """Answers on a kept-alive connection are not held back by Nagle's algorithm."""
+    host, port = gw_hostport()
+    raw = token("agent-docs-helper", ["cap:file_read"])["raw"]
+    hdrs = {"Authorization": f"Bearer {raw}", "Content-Type": "application/json"}
+    conn = httpclient.HTTPConnection(host, port, timeout=15)
+    times: list[float] = []
+    reasons: list[str] = []
+    for i in range(21):
+        t0 = time.perf_counter()
+        conn.request("POST", "/mcp", rpc_body("no_such_tool", {}), hdrs)  # blocked at the tool step: no upstream
+        r = conn.getresponse()
+        res = json.loads(r.read())["result"]
+        if i:  # the first call opens the connection
+            times.append((time.perf_counter() - t0) * 1000)
+            reasons.append(res["_meta"]["gateway/reason"])
+    conn.close()
+    med = sorted(times)[len(times) // 2]
+    record("GW-X20", "calls on one kept-alive connection are answered without a delayed-acknowledgement stall (about 40 ms each without TCP_NODELAY)", [
+        chk("20 calls answered unknown_tool", ["unknown_tool"] * 20, reasons),
+        chk("median answer under 20 ms", True, med < 20),
+    ], {"median_ms": round(med, 2), "max_ms": round(max(times), 2)})
+
+
 @guarded
 def capacity() -> None:
     """More slow calls at once than the gateway serves: the excess is refused at once and never leaves."""
@@ -483,10 +577,11 @@ def capacity() -> None:
 @guarded
 def connection_cap() -> None:
     host, port = gw_hostport()
-    cap = healthz()["max_connections"]
-    before = healthz()["refused_connections"]
+    hz0 = healthz()
+    total, per = hz0["max_connections"], hz0["max_connections_per_process"]
+    before = {w["gateway_id"]: w["refused_connections"] for w in hz0["workers"]}
     socks = []
-    for _ in range(cap + 20):
+    for _ in range(total + 20):
         try:
             socks.append(socket.create_connection((host, port), timeout=5))
         except OSError:
@@ -512,13 +607,21 @@ def connection_cap() -> None:
     for s in socks:
         s.close()
     time.sleep(0.5)
-    refused = healthz()["refused_connections"] - before
-    record("GW-X16", f"{cap + 20} idle connections against a cap of {cap}: the excess is closed at once instead of each holding a thread", [
-        chk("opened every connection", cap + 20, len(socks)),
-        chk("the excess, and only the excess, closed at once (20, or a few more if earlier connections were still closing)", True, 20 <= closed <= 30),
-        chk("the gateway counted exactly the connections it closed (its own health check, on loopback, has a separate pool and is never refused)", closed, refused),
+    hz1 = healthz()
+    refused = {w["gateway_id"]: w["refused_connections"] - before.get(w["gateway_id"], 0) for w in hz1["workers"]}
+    peak = {w["gateway_id"]: w["connections_peak"] for w in hz1["workers"]}
+    # The kernel spreads connections over the workers unevenly, so a worker can fill while
+    # the pool as a whole has room: the exact count closed is not fixed. What must hold:
+    # every refusal is counted, and no worker refused a connection before it was full.
+    record("GW-X16", f"{total + 20} idle connections against a pool cap of {total} ({per} per worker): the excess is closed at once instead of each holding a thread", [
+        chk("opened every connection", total + 20, len(socks)),
+        chk("at least the excess (20) closed at once", True, closed >= 20),
+        chk("no more kept open than the pool cap", True, len(socks) - closed <= total),
+        chk("the gateway counted exactly the connections it closed (its own health check, on loopback, has a separate pool and is never refused)", closed, sum(refused.values())),
+        chk("a worker closed connections only once it was at its cap", {w: per for w, n in refused.items() if n},
+            {w: peak[w] for w, n in refused.items() if n}),
         chk("checked within 6 s, inside the 15 s idle timeout", True, checked_after < 6),
-    ], {"closed_at_once": closed, "refused_counted": refused, "checked_after_s": checked_after})
+    ], {"closed_at_once": closed, "refused_by_worker": refused, "peak_by_worker": peak, "checked_after_s": checked_after})
 
 
 @guarded
@@ -575,8 +678,13 @@ def main() -> None:
         extras()
         egress_addresses()
         transport()
+        pool_instruction()
+        instruction_log_object()
+        keepalive_latency()
         capacity()
         connection_cap()
+    elif phase == "latency":  # GW-X20 alone, also run in main
+        keepalive_latency()
     elif phase == "load":  # the capacity tests alone, also run in main
         capacity()
         connection_cap()

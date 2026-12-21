@@ -1,6 +1,6 @@
 """Reference-stack gateway: the first-line inline check on every MCP tool call.
 
-Implements docs/gateway-interface.md v0.2.1. Standard library only.
+Implements docs/gateway-interface.md v0.2.2. Standard library only.
 
 For each tools/call, in order, the first failing step blocks the call and it never
 leaves: token, tool and arguments, capability, standing Yukti instruction, egress
@@ -9,23 +9,37 @@ principal mapping and Anumati's check(). Anumati's check() is not
 wired yet (interface section 6), so every money-moving call is blocked with
 check_unavailable. Yukti is never on the inline path: after deciding, the gateway sends
 Yukti one span copy and writes one log line to the compliance-locked bucket.
+
+Process model (v0.2.2): `python gateway.py` is a small supervisor that starts
+GATEWAY_PROCESSES worker processes and restarts any that exits. Each worker binds the
+same port with SO_REUSEPORT, so the kernel spreads connections across them, and each
+has its own gateway_id (<pool id>-a, -b, ...) and so its own log objects. One Python
+process runs one thread at a time; the workers are how the gateway uses more than one
+CPU. What the workers share on one host: the instruction file (under a file lock,
+re-read whenever it grows, so an instruction applied by one worker blocks matching calls
+at every worker from the moment it is acknowledged to the caller), and a small counter
+file (health, refusals, Yukti backoff). Nothing per call is shared.
 """
 
 from __future__ import annotations
 
 import base64
-import collections
 import datetime as dt
-import glob
+import fcntl
 import hashlib
 import hmac
 import http.client
 import ipaddress
 import json
+import mmap
 import os
 import re
+import select
+import signal
 import socket
 import ssl
+import struct
+import subprocess
 import sys
 import threading
 import time
@@ -36,16 +50,25 @@ import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
-V = "0.2.1"
+V = "0.2.2"
 ENV = os.environ
 
-GATEWAY_ID = ENV["GATEWAY_ID"]
+# The pool: every worker process of one gateway shares the pool id and the region; each
+# worker's own id is the pool id plus a letter (gw-r01-a, gw-r01-b, ...). With one
+# process the only worker is <pool id>-a, the id the single-process gateway had.
+POOL_ID = ENV["GATEWAY_POOL_ID"]
+PROCESSES = int(ENV.get("GATEWAY_PROCESSES", "1"))
+WORKER = int(ENV["GATEWAY_WORKER"]) if ENV.get("GATEWAY_WORKER") else None
+SLOT = WORKER or 0
+GATEWAY_ID = f"{POOL_ID}-{chr(ord('a') + SLOT)}"
+POOL_STATS_PATH = ENV.get("GATEWAY_POOL_STATS", "/tmp/gateway-pool-stats.bin")
 REGION = ENV["GATEWAY_REGION"]
 ISSUER = ENV["GATEWAY_ISSUER"]
 JWKS_URL = ENV["GATEWAY_JWKS_URL"]
 AUDIENCE = ENV.get("GATEWAY_AUDIENCE", "reference-gateway")
 PRINCIPAL_MAP: dict[str, str] = json.loads(ENV["GATEWAY_PRINCIPAL_MAP"])
-TOOLS: dict[str, dict[str, Any]] = json.load(open(ENV.get("GATEWAY_TOOLS", "/app/tools.json")))
+with open(ENV.get("GATEWAY_TOOLS", "/app/tools.json")) as _f:
+    TOOLS: dict[str, dict[str, Any]] = json.load(_f)
 CA_FILE = ENV.get("GATEWAY_UPSTREAM_CA", "/certs/ca.pem")
 STATE_DIR = ENV.get("GATEWAY_STATE_DIR", "/data")
 YUKTI_URL = ENV["GATEWAY_YUKTI_URL"].rstrip("/")
@@ -71,8 +94,11 @@ SOCKET_TIMEOUT_S = float(ENV.get("GATEWAY_SOCKET_TIMEOUT_S", "15"))
 # After a failed copy, Yukti is not tried again for this long, so a slow or absent Yukti
 # costs one timeout per window instead of one per call.
 YUKTI_BACKOFF_S = float(ENV.get("GATEWAY_YUKTI_BACKOFF_S", "5"))
-# How long a span id stays resolvable to its log object for instruction acks.
-SPAN_INDEX_HOURS = int(ENV.get("GATEWAY_SPAN_INDEX_HOURS", "24"))
+# Pooled connections to the log bucket, Yukti and upstreams are reused only if idle for
+# less than this: below the keep-alive timeouts of the servers in the stack (Yukti's is
+# 5 s), so the server has not given up on them.
+POOL_IDLE_S = float(ENV.get("GATEWAY_POOL_IDLE_S", "2"))
+POOL_MAX_IDLE = int(ENV.get("GATEWAY_POOL_MAX_IDLE", "16"))
 # Destinations the gateway never connects to, whatever the tool or argument: loopback,
 # link-local (cloud metadata at 169.254.169.254), unspecified, multicast, plus the
 # control-plane networks named in GATEWAY_EGRESS_DENY_CIDRS (identity, log bucket,
@@ -84,6 +110,12 @@ EGRESS_DENY = [ipaddress.ip_network(c) for c in (
     *[c.strip() for c in ENV.get("GATEWAY_EGRESS_DENY_CIDRS", "").split(",") if c.strip()],
 )]
 
+if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,30}", POOL_ID):
+    raise SystemExit(f"GATEWAY_POOL_ID {POOL_ID!r}: lowercase letters, digits and hyphens only")
+if not 1 <= PROCESSES <= 26:
+    raise SystemExit(f"GATEWAY_PROCESSES {PROCESSES} must be 1 to 26 (one letter per worker id)")
+if WORKER is not None and not 0 <= WORKER < PROCESSES:
+    raise SystemExit(f"GATEWAY_WORKER {WORKER} outside 0 to {PROCESSES - 1}")
 if not re.fullmatch(r"r(0[1-9]|1[0-2])", REGION):
     raise SystemExit(f"GATEWAY_REGION {REGION!r} is not one of r01 to r12")
 for azp, principal in PRINCIPAL_MAP.items():
@@ -101,6 +133,141 @@ def now_rfc3339() -> str:
 
 def b64url(s: str) -> bytes:
     return base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))
+
+
+# ------------------------------------------------------------------ pool counters (shared by the workers)
+
+class PoolStats:
+    """Counters shared by the workers of one pool, in a small file every worker maps.
+
+    One slot per worker; each worker writes only its own slot, so workers never contend
+    for a lock. The supervisor writes a slot's restart count. /healthz sums the slots and
+    reports each, so the answer is the pool's whichever worker serves it. The header
+    holds the pool-wide Yukti backoff deadline, so an absent Yukti costs one timeout per
+    window for the whole pool, not one per worker. Without a path (unit tests, a module
+    import) the counters live in this process's memory only.
+    """
+
+    HEADER = ("processes", "yukti_down_until")
+    FIELDS = ("pid", "started_at", "heartbeat", "healthy", "restarts", "calls",
+              "refused_capacity", "refused_log_unavailable", "refused_connections",
+              "connections_open", "connections_peak", "yukti_sent", "yukti_failed", "yukti_skipped")
+
+    def __init__(self, path: str | None, processes: int, create: bool = False) -> None:
+        self.processes = processes
+        size = 8 * (len(self.HEADER) + processes * len(self.FIELDS))
+        if path is None:
+            self.mm = mmap.mmap(-1, size)
+        else:
+            if create:
+                with open(path, "wb") as f:
+                    f.write(b"\0" * size)
+            fd = os.open(path, os.O_RDWR)
+            try:
+                self.mm = mmap.mmap(fd, size)
+            finally:
+                os.close(fd)
+        self.lock = threading.Lock()
+        self._hidx = {n: i for i, n in enumerate(self.HEADER)}
+        self._fidx = {n: i for i, n in enumerate(self.FIELDS)}
+        if create or path is None:
+            self.set_header("processes", processes)
+
+    def _off(self, slot: int, field: str) -> int:
+        return 8 * (len(self.HEADER) + slot * len(self.FIELDS) + self._fidx[field])
+
+    def get(self, slot: int, field: str) -> float:
+        return struct.unpack_from("d", self.mm, self._off(slot, field))[0]
+
+    def set(self, slot: int, field: str, value: float) -> None:
+        struct.pack_into("d", self.mm, self._off(slot, field), float(value))
+
+    def add(self, slot: int, field: str, delta: float = 1) -> float:
+        with self.lock:
+            v = self.get(slot, field) + delta
+            self.set(slot, field, v)
+            return v
+
+    def header(self, name: str) -> float:
+        return struct.unpack_from("d", self.mm, 8 * self._hidx[name])[0]
+
+    def set_header(self, name: str, value: float) -> None:
+        struct.pack_into("d", self.mm, 8 * self._hidx[name], float(value))
+
+    def slots(self) -> list[dict[str, float]]:
+        return [{f: self.get(i, f) for f in self.FIELDS} for i in range(self.processes)]
+
+
+POOL = PoolStats(POOL_STATS_PATH if WORKER is not None else None, PROCESSES)
+
+
+def count(name: str) -> None:
+    POOL.add(SLOT, name)
+
+
+# ------------------------------------------------------------------ reused connections
+
+class ConnPool:
+    """Idle keep-alive connections, per destination, reused by the next call.
+
+    Each call takes a connection for itself and returns it only if the response was
+    read to the end and the server did not ask to close. Before reuse a connection must
+    have been idle under POOL_IDLE_S and must have nothing to read: a server that closed
+    an idle connection has sent end-of-file, which shows as readable. Opening a new
+    connection per call cost a TCP setup (and for upstreams a TLS handshake) every call.
+    """
+
+    def __init__(self) -> None:
+        self.lock = threading.Lock()
+        self.idle: dict[Any, list[tuple[http.client.HTTPConnection, float]]] = {}
+        self.opened = 0
+        self.reused = 0
+
+    @staticmethod
+    def usable(conn: http.client.HTTPConnection) -> bool:
+        sock = conn.sock
+        if sock is None:
+            return False
+        try:
+            if isinstance(sock, ssl.SSLSocket) and sock.pending():
+                return False
+            readable, _, _ = select.select([sock], [], [], 0)
+        except (OSError, ValueError):
+            return False
+        return not readable
+
+    def take(self, key: Any, make: Any) -> tuple[http.client.HTTPConnection, bool]:
+        now = time.monotonic()
+        while True:
+            with self.lock:
+                stack = self.idle.get(key)
+                item = stack.pop() if stack else None
+            if item is None:
+                break
+            conn, since = item
+            if now - since < POOL_IDLE_S and self.usable(conn):
+                with self.lock:
+                    self.reused += 1
+                return conn, True
+            conn.close()
+        with self.lock:
+            self.opened += 1
+        return make(), False
+
+    def give(self, key: Any, conn: http.client.HTTPConnection, resp: http.client.HTTPResponse | None) -> None:
+        if resp is None or not resp.isclosed() or resp.will_close or conn.sock is None:
+            conn.close()
+            return
+        with self.lock:
+            stack = self.idle.setdefault(key, [])
+            if len(stack) < POOL_MAX_IDLE:
+                stack.append((conn, time.monotonic()))
+                return
+        conn.close()
+
+
+CONNS = ConnPool()
+STALE = (http.client.RemoteDisconnected, ConnectionResetError, BrokenPipeError)
 
 
 # ------------------------------------------------------------------ token (step 1)
@@ -195,12 +362,32 @@ def s3_request(method: str, key: str, body: bytes = b"", extra: dict[str, str] |
     sig = hmac.new(k, to_sign.encode(), hashlib.sha256).hexdigest()
     headers["authorization"] = f"AWS4-HMAC-SHA256 Credential={S3_ACCESS}/{scope}, SignedHeaders={signed}, Signature={sig}"
     del headers["host"]
-    req = urllib.request.Request(S3_ENDPOINT + path, data=body if method == "PUT" else None, method=method, headers=headers)
-    try:
-        with urllib.request.urlopen(req, timeout=5) as r:
-            return r.status, dict(r.headers)
-    except urllib.error.HTTPError as e:
-        return e.code, dict(e.headers)
+    headers["content-length"] = str(len(body)) if method == "PUT" else "0"
+    key_ = ("s3", url.netloc)
+    for attempt in (1, 2):
+        conn, reused = CONNS.take(key_, lambda: http.client.HTTPConnection(url.hostname, url.port or 80, timeout=5))
+        resp = None
+        try:
+            conn.request(method, path, body=body if method == "PUT" else None, headers=headers)
+            resp = conn.getresponse()
+            resp.read()
+            return resp.status, dict(resp.getheaders())
+        except STALE:
+            # Only a reused connection is retried, once, on a fresh one: the server closed
+            # it between the idle check and the request. The same key and bytes go again;
+            # a write that did land the first time leaves an identical second version.
+            conn.close()
+            resp = None
+            if attempt == 2 or not reused:
+                raise
+        except Exception:
+            conn.close()
+            resp = None
+            raise
+        finally:
+            if resp is not None:
+                CONNS.give(key_, conn, resp)
+    raise AssertionError("unreachable")
 
 
 class GatewayLog:
@@ -258,7 +445,18 @@ GLOG = GatewayLog()
 # ------------------------------------------------------------------ Yukti instructions (section 3)
 
 class Instructions:
-    """Enforcement instructions from Yukti, persisted so a restart does not drop them."""
+    """Enforcement instructions from Yukti, in one file shared by every worker of the pool.
+
+    The file is the store: append-only events (applied, ack_attempt, acked), written
+    under an exclusive lock and fsynced before the caller is answered. Each worker keeps
+    an index in memory and, before every lookup, compares the file's size with what it
+    has read; if the file grew, it reads the new events under a shared lock. So an
+    instruction applied by one worker blocks matching calls at every worker from the
+    moment the applying worker answers 201. A restart re-reads the whole file.
+
+    Only the worker that applied an instruction acknowledges it (its gateway_id is in
+    the entry), so Yukti gets one ack per instruction, not one per worker.
+    """
 
     FIELDS = ("v", "instruction_id", "span_id", "principal", "target", "issued_at", "reason")
 
@@ -269,153 +467,149 @@ class Instructions:
         # (principal, target) -> instruction, so the per-call check is one lookup however
         # many instructions are standing.
         self.by_pair: dict[tuple[str, str], dict[str, Any]] = {}
-        if os.path.exists(path):
-            with open(path) as f:
-                for line in f:
-                    ev = json.loads(line)
-                    if ev["event"] == "applied":
-                        self._index(ev["entry"])
-                    elif ev["event"] == "acked" and ev["instruction_id"] in self.by_id:
-                        self.by_id[ev["instruction_id"]].update(acked_at=ev["acked_at"], ack_status=ev["ack_status"])
+        self.offset = 0
+        with self.lock:
+            self._refresh_locked()
 
-    def _index(self, entry: dict[str, Any]) -> None:
-        i = entry["instruction"]
-        self.by_id[i["instruction_id"]] = entry
-        self.by_pair.setdefault((i["principal"], i["target"]), entry)
+    def _event(self, ev: dict[str, Any]) -> None:
+        if ev["event"] == "applied":
+            entry = ev["entry"]
+            # v0.2.1 entries carry no gateway_id: that gateway was the pool's worker a
+            entry.setdefault("gateway_id", f"{POOL_ID}-a")
+            entry.setdefault("ack_attempts", 0)
+            i = entry["instruction"]
+            self.by_id[i["instruction_id"]] = entry
+            self.by_pair.setdefault((i["principal"], i["target"]), entry)
+            return
+        e = self.by_id.get(ev.get("instruction_id", ""))
+        if e is None:
+            return
+        if ev["event"] == "acked":
+            e.update(acked_at=ev["acked_at"], ack_status=ev["ack_status"])
+        elif ev["event"] == "ack_attempt":
+            e.update(ack_attempts=e.get("ack_attempts", 0) + 1, last_ack_status=ev["status"])
 
-    def _persist(self, ev: dict[str, Any]) -> None:
-        with open(self.path, "a") as f:
-            f.write(json.dumps(ev, sort_keys=True) + "\n")
-            f.flush()
-            os.fsync(f.fileno())
+    def _consume(self, f: Any) -> None:
+        f.seek(self.offset)
+        data = f.read()
+        end = data.rfind(b"\n") + 1  # a line still being written is read next time
+        for line in data[:end].splitlines():
+            if line.strip():
+                self._event(json.loads(line))
+        self.offset += end
 
-    def apply(self, instr: dict[str, Any], issued_by: str, log_object: str | None) -> tuple[int, dict[str, Any]]:
+    def _refresh_locked(self) -> None:
+        try:
+            if os.stat(self.path).st_size == self.offset:
+                return
+        except FileNotFoundError:
+            return
+        with open(self.path, "rb") as f:
+            fcntl.flock(f, fcntl.LOCK_SH)
+            try:
+                self._consume(f)
+            finally:
+                fcntl.flock(f, fcntl.LOCK_UN)
+
+    def _write_locked(self, decide: Any) -> Any:
+        """Under the exclusive file lock: read what other workers wrote, let decide()
+        return (event or None, result), append the event and fsync it."""
+        with open(self.path, "ab+") as f:
+            fcntl.flock(f, fcntl.LOCK_EX)
+            try:
+                self._consume(f)
+                ev, result = decide()
+                if ev is not None:
+                    data = (json.dumps(ev, sort_keys=True) + "\n").encode()
+                    f.seek(0, os.SEEK_END)
+                    f.write(data)
+                    f.flush()
+                    os.fsync(f.fileno())
+                    self.offset += len(data)
+                    self._event(json.loads(data))
+                return result
+            finally:
+                fcntl.flock(f, fcntl.LOCK_UN)
+
+    def apply(self, instr: dict[str, Any], issued_by: str) -> tuple[int, dict[str, Any]]:
         missing = [f for f in self.FIELDS if not isinstance(instr.get(f), str) or not instr[f]]
         if missing:
             return 400, {"error": "missing or non-string fields", "fields": missing}
-        if instr["v"] not in ("0.2", V):
+        if instr["v"] not in ("0.2", "0.2.1", V):
             return 400, {"error": f"unsupported instruction version {instr['v']!r}"}
-        instr = {f: instr[f] for f in self.FIELDS}
-        instr["target"] = instr["target"].lower()
-        with self.lock:
-            prior = self.by_id.get(instr["instruction_id"])
+        log_object = instr.get("log_object")
+        if log_object is not None:
+            # The log object comes from the span copy (gateway.log_object). It must name a
+            # line of this pool, and the line must be the span's: the span id is the first
+            # 16 hex of the request id in the object name.
+            m = LOG_OBJECT_RE.fullmatch(log_object) if isinstance(log_object, str) else None
+            if m is None:
+                return 400, {"error": "log_object must name a log object of this gateway pool"}
+            if m.group("rid")[:16] != instr["span_id"]:
+                return 400, {"error": "log_object is not the line of span_id"}
+        clean = {f: instr[f] for f in self.FIELDS}
+        clean["target"] = clean["target"].lower()
+        if log_object is not None:
+            clean["log_object"] = log_object
+
+        def decide() -> tuple[dict[str, Any] | None, tuple[int, dict[str, Any]]]:
+            prior = self.by_id.get(clean["instruction_id"])
             if prior is not None:
-                if prior["instruction"] != instr:
-                    return 409, {"error": "instruction_id reused with different content"}
-                return 200, {"applied": prior, "duplicate": True}
-            entry = {"instruction": instr, "issued_by": issued_by, "applied_at": now_rfc3339(),
-                     "log_object": log_object, "acked_at": None, "ack_status": None, "ack_attempts": 0}
-            self._persist({"event": "applied", "entry": entry})
-            self._index(entry)
-            return 201, {"applied": entry, "duplicate": False}
+                if prior["instruction"] != clean:
+                    return None, (409, {"error": "instruction_id reused with different content"})
+                return None, (200, {"applied": json.loads(json.dumps(prior)), "duplicate": True})
+            entry = {"instruction": clean, "issued_by": issued_by, "applied_at": now_rfc3339(),
+                     "gateway_id": GATEWAY_ID, "log_object": log_object,
+                     "acked_at": None, "ack_status": None, "ack_attempts": 0}
+            return {"event": "applied", "entry": entry}, (201, {"applied": entry, "duplicate": False})
+
+        with self.lock:
+            return self._write_locked(decide)
 
     def match(self, principal: str, target: str | None) -> dict[str, Any] | None:
         if not target:
             return None
         with self.lock:
+            self._refresh_locked()
             return self.by_pair.get((principal, target.lower()))
 
-    def unacked(self) -> list[dict[str, Any]]:
+    def unacked_mine(self) -> list[dict[str, Any]]:
         with self.lock:
-            return [e for e in self.by_id.values() if e["acked_at"] is None]
+            self._refresh_locked()
+            return [e for e in self.by_id.values() if e["acked_at"] is None and e["gateway_id"] == GATEWAY_ID]
 
-    def mark_acked(self, entry: dict[str, Any], status: int) -> None:
+    def mark_acked(self, iid: str, status: int) -> None:
         with self.lock:
-            entry.update(acked_at=now_rfc3339(), ack_status=status)
-            self._persist({"event": "acked", "instruction_id": entry["instruction"]["instruction_id"],
-                           "acked_at": entry["acked_at"], "ack_status": status})
+            self._write_locked(lambda: ({"event": "acked", "instruction_id": iid, "acked_at": now_rfc3339(),
+                                         "ack_status": status}, None))
 
-    def note_failed_ack(self, entry: dict[str, Any], status: int | None) -> int:
+    def note_failed_ack(self, iid: str, status: int | None) -> int:
         with self.lock:
-            entry["ack_attempts"] += 1
-            entry["last_ack_status"] = status
-            return entry["ack_attempts"]
+            self._write_locked(lambda: ({"event": "ack_attempt", "instruction_id": iid, "status": status,
+                                         "at": now_rfc3339()}, None))
+            return self.by_id[iid]["ack_attempts"]
+
+    def count(self) -> int:
+        with self.lock:
+            self._refresh_locked()
+            return len(self.by_id)
 
     def snapshot(self) -> list[dict[str, Any]]:
         with self.lock:
+            self._refresh_locked()
             return json.loads(json.dumps(list(self.by_id.values())))
 
 
+LOG_OBJECT_RE = re.compile(re.escape(POOL_ID) + r"-[a-z]/\d{4}-\d{2}-\d{2}/\d{2}/(?P<rid>[0-9a-f]{32})\.jsonl")
 os.makedirs(STATE_DIR, exist_ok=True)
 INSTRUCTIONS = Instructions(os.path.join(STATE_DIR, "instructions.jsonl"))
-
-
-class SpanIndex:
-    """span_id -> log object of that call, so an acknowledgement can name the triggering call's line.
-
-    Bounded by time, not by call count: an instruction follows its call within minutes,
-    so entries older than SPAN_INDEX_HOURS are dropped from memory, and the gateway
-    removes its own hourly index files once every entry in them has expired. Without
-    this the index grew by one entry per call, forever, in memory and on disk.
-    """
-
-    def __init__(self, directory: str, hours: int) -> None:
-        self.dir, self.window_s = directory, hours * 3600
-        self.lock = threading.Lock()
-        self.map: dict[str, str] = {}
-        self.order: collections.deque[tuple[float, str]] = collections.deque()
-        self.handle: Any = None
-        self.handle_hour = ""
-        cutoff = time.time() - self.window_s
-        for path in sorted(glob.glob(os.path.join(directory, "spans-*.jsonl"))):
-            if self._hour_end(path) < cutoff:
-                self._remove(path)
-                continue
-            with open(path) as f:
-                for line in f:
-                    d = json.loads(line)
-                    if d.get("t", 0) >= cutoff:
-                        self.map[d["span_id"]] = d["log_object"]
-                        self.order.append((d["t"], d["span_id"]))
-
-    @staticmethod
-    def _hour_end(path: str) -> float:
-        stamp = os.path.basename(path)[6:16]  # spans-YYYYMMDDHH.jsonl
-        return dt.datetime.strptime(stamp, "%Y%m%d%H").replace(tzinfo=dt.timezone.utc).timestamp() + 3600
-
-    @staticmethod
-    def _remove(path: str) -> None:
-        try:
-            os.remove(path)
-        except OSError as exc:
-            log(f"span index: could not remove expired {path}: {exc}")
-
-    def add(self, span_id: str, log_object: str) -> None:
-        t = time.time()
-        hour = time.strftime("%Y%m%d%H", time.gmtime(t))
-        with self.lock:
-            if hour != self.handle_hour:
-                if self.handle:
-                    self.handle.close()
-                self.handle = open(os.path.join(self.dir, f"spans-{hour}.jsonl"), "a")
-                self.handle_hour = hour
-                for path in glob.glob(os.path.join(self.dir, "spans-*.jsonl")):
-                    if self._hour_end(path) < t - self.window_s:
-                        self._remove(path)
-            self.handle.write(json.dumps({"t": t, "span_id": span_id, "log_object": log_object}) + "\n")
-            self.handle.flush()
-            self.map[span_id] = log_object
-            self.order.append((t, span_id))
-            while self.order and self.order[0][0] < t - self.window_s:
-                self.map.pop(self.order.popleft()[1], None)
-
-    def get(self, span_id: str) -> str | None:
-        with self.lock:
-            return self.map.get(span_id)
-
-    def __len__(self) -> int:
-        with self.lock:
-            return len(self.map)
-
-
-SPANS = SpanIndex(STATE_DIR, SPAN_INDEX_HOURS)
 
 
 def ack_loop() -> None:
     """Acknowledge each applied instruction to Yukti once; retry with backoff until it is accepted."""
     next_try: dict[str, float] = {}
     while True:
-        for e in INSTRUCTIONS.unacked():
+        for e in INSTRUCTIONS.unacked_mine():
             iid = e["instruction"]["instruction_id"]
             if time.time() < next_try.get(iid, 0):
                 continue
@@ -431,9 +625,9 @@ def ack_loop() -> None:
             except Exception:
                 status = None
             if status is not None and 200 <= status < 300:
-                INSTRUCTIONS.mark_acked(e, status)
+                INSTRUCTIONS.mark_acked(iid, status)
             else:
-                attempts = INSTRUCTIONS.note_failed_ack(e, status)
+                attempts = INSTRUCTIONS.note_failed_ack(iid, status)
                 next_try[iid] = time.time() + min(60.0, 2.0 ** min(attempts, 6))
         time.sleep(1.0)
 
@@ -449,6 +643,9 @@ def span_copy(rec: dict[str, Any], action: str) -> bool:
         ("destination" if action == "network_egress" else "target"): rec["target"],
         "gateway.request_id": rid,
         "gateway.id": GATEWAY_ID,
+        # The name the call's log line will have, so an instruction can name the line
+        # without the gateway keeping a span-to-line index (none is shared by workers).
+        "gateway.log_object": GatewayLog.key_for(rec),
         "gateway.outcome": rec["outcome"],
         "gateway.reason": rec["gateway_reason"],
         "anumati.receipt_id": (rec["anumati"] or {}).get("receipt_id"),
@@ -478,33 +675,56 @@ class YuktiCopy:
     """
 
     def __init__(self) -> None:
-        self.lock = threading.Lock()
-        self.down_until = 0.0
-        self.sent = self.failed = self.skipped = 0
+        u = urllib.parse.urlsplit(YUKTI_URL)
+        self.host, self.port, self.base = u.hostname, u.port or 80, u.path.rstrip("/")
+        self.key = ("yukti", u.netloc)
+
+    @property
+    def sent(self) -> int:
+        return int(POOL.get(SLOT, "yukti_sent"))
+
+    @property
+    def failed(self) -> int:
+        return int(POOL.get(SLOT, "yukti_failed"))
+
+    @property
+    def skipped(self) -> int:
+        return int(POOL.get(SLOT, "yukti_skipped"))
+
+    def _post(self, body: bytes) -> bool:
+        conn, _ = CONNS.take(self.key, lambda: http.client.HTTPConnection(self.host, self.port, timeout=YUKTI_TIMEOUT_S))
+        resp = None
+        try:
+            conn.request("POST", self.base + "/v1/traces", body=body,
+                         headers={"Authorization": f"Bearer {YUKTI_TOKEN}", "Content-Type": "application/json"})
+            resp = conn.getresponse()
+            resp.read()
+            return 200 <= resp.status < 300
+        except Exception:
+            conn.close()
+            resp = None
+            return False
+        finally:
+            if resp is not None:
+                CONNS.give(self.key, conn, resp)
 
     def send(self, body: bytes) -> bool:
-        with self.lock:
-            if time.time() < self.down_until:
-                self.skipped += 1
-                return False
-        req = urllib.request.Request(f"{YUKTI_URL}/v1/traces", data=body, method="POST",
-                                     headers={"Authorization": f"Bearer {YUKTI_TOKEN}", "Content-Type": "application/json"})
-        try:
-            with urllib.request.urlopen(req, timeout=YUKTI_TIMEOUT_S) as r:
-                ok = 200 <= r.status < 300
-        except Exception:
-            ok = False
-        with self.lock:
-            if ok:
-                if self.down_until:
-                    log("Yukti accepting span copies again")
-                self.down_until = 0.0
-                self.sent += 1
-            else:
-                if not self.down_until:
-                    log(f"Yukti span copy failed; skipping Yukti for {YUKTI_BACKOFF_S:g} s at a time until one succeeds")
-                self.down_until = time.time() + YUKTI_BACKOFF_S
-                self.failed += 1
+        # The deadline is shared by the pool (PoolStats header): racing workers may each
+        # write it, and any of their values is a correct deadline.
+        if time.time() < POOL.header("yukti_down_until"):
+            count("yukti_skipped")
+            return False
+        ok = self._post(body)
+        if ok:
+            if POOL.header("yukti_down_until"):
+                POOL.set_header("yukti_down_until", 0.0)
+                log("Yukti accepting span copies again")
+            count("yukti_sent")
+        else:
+            if not POOL.header("yukti_down_until"):
+                log(f"Yukti span copy failed; the pool skips Yukti for {YUKTI_BACKOFF_S:g} s at a time until one succeeds")
+            POOL.set_header("yukti_down_until", time.time() + YUKTI_BACKOFF_S)
+            count("yukti_failed")
         return ok
 
 
@@ -567,16 +787,24 @@ def forward(spec: dict[str, Any], args: dict[str, Any], host: str, address: str)
     else:
         path = r["path"].format(**{k: urllib.parse.quote(str(v), safe="") for k, v in args.items()})
     data = json.dumps(args).encode() if r.get("body") == "arguments" else None
-    conn = PinnedHTTPSConnection(host, address, timeout=UPSTREAM_TIMEOUT_S)
+    # A connection is reused only for the same name AND the same checked address, so
+    # reuse never skips the egress check: this call's address was approved just now.
+    # No retry: an upstream call that failed may already have had its effect.
+    key = ("upstream", host, address)
+    conn, _ = CONNS.take(key, lambda: PinnedHTTPSConnection(host, address, timeout=UPSTREAM_TIMEOUT_S))
+    resp = None
     try:
         conn.request(r["method"], path, body=data, headers={"Content-Type": "application/json"} if data else {})
         resp = conn.getresponse()
-        return resp.status, resp.read(MAX_RESULT)
+        return resp.status, resp.read(MAX_RESULT)  # a longer body leaves resp open: not reused
     except Exception as exc:
         log(f"upstream {host}: {type(exc).__name__}: {exc}")
+        conn.close()
+        resp = None
         return None, b""
     finally:
-        conn.close()
+        if resp is not None:
+            CONNS.give(key, conn, resp)
 
 
 # ------------------------------------------------------------------ the inline path (section 1)
@@ -689,7 +917,7 @@ def tools_call(auth: str | None, params: dict[str, Any]) -> tuple[int, dict[str,
     action = spec["action"] if spec else "tool_call"
     rec["yukti_copy"] = span_copy(rec, action)
     key = GLOG.write(rec)  # raises: the handler answers 500 and the gateway refuses new calls
-    SPANS.add(rid[:16], key)
+    count("calls")
 
     meta_out = {"gateway/request_id": rid, "gateway/outcome": rec["outcome"],
                 "gateway/reason": rec["gateway_reason"], "gateway/log_object": key}
@@ -714,13 +942,33 @@ def tools_list() -> dict[str, Any]:
 
 
 INFLIGHT = threading.BoundedSemaphore(MAX_INFLIGHT)
-STATS = {"refused_capacity": 0, "refused_log_unavailable": 0, "refused_connections": 0}
-STATS_LOCK = threading.Lock()
+HEARTBEAT_STALE_S = 3.0
 
 
-def count(name: str) -> None:
-    with STATS_LOCK:
-        STATS[name] += 1
+def pool_health() -> dict[str, Any]:
+    """The pool's state from the shared counters: whichever worker answers, the same view.
+
+    A worker counts as up if its heartbeat (written every second) is under 3 s old and
+    its log is writable. The pool is ok only if every worker is up.
+    """
+    now = time.time()
+    workers = []
+    for i, sl in enumerate(POOL.slots()):
+        up = now - sl["heartbeat"] < HEARTBEAT_STALE_S and sl["healthy"] == 1
+        workers.append({"gateway_id": f"{POOL_ID}-{chr(ord('a') + i)}", "up": up, "pid": int(sl["pid"]),
+                        **{k: int(sl[k]) for k in PoolStats.FIELDS if k not in ("pid", "started_at", "heartbeat", "healthy")}})
+    total = {k: sum(w[k] for w in workers) for k in ("calls", "refused_capacity", "refused_log_unavailable", "refused_connections")}
+    return {
+        "ok": all(w["up"] for w in workers), "pool_id": POOL_ID, "served_by": GATEWAY_ID, "region": REGION, "v": V,
+        "processes": PROCESSES,
+        "yukti_copy": {k: sum(w[f"yukti_{k}"] for w in workers) for k in ("sent", "failed", "skipped")},
+        "instructions": INSTRUCTIONS.count(),
+        # pool totals; each worker enforces its own share
+        "max_inflight": MAX_INFLIGHT * PROCESSES, "max_connections": MAX_CONNECTIONS * PROCESSES,
+        "max_inflight_per_process": MAX_INFLIGHT, "max_connections_per_process": MAX_CONNECTIONS,
+        **total, "workers": workers,
+        "connections_reused": CONNS.reused, "connections_opened": CONNS.opened,
+    }
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -730,6 +978,11 @@ class Handler(BaseHTTPRequestHandler):
     # Every response carries Content-Length, which HTTP/1.1 keep-alive needs.
     protocol_version = "HTTP/1.1"
     timeout = SOCKET_TIMEOUT_S
+    # TCP_NODELAY on every accepted connection. The handler writes the headers and then
+    # the body; on a kept-alive connection Nagle's algorithm held the body until the
+    # client acknowledged the headers, and clients delay that acknowledgement, so every
+    # answer after the first waited about 40 ms (measured 2026-12-21, GW-X20).
+    disable_nagle_algorithm = True
 
     def log_message(self, fmt: str, *a: Any) -> None:
         pass
@@ -759,11 +1012,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:
         if self.path == "/healthz":
-            self._send(200 if GLOG.healthy else 503, {
-                "ok": GLOG.healthy, "gateway_id": GATEWAY_ID, "v": V,
-                "yukti_copy": {"sent": YUKTI.sent, "failed": YUKTI.failed, "skipped": YUKTI.skipped},
-                "span_index_entries": len(SPANS), "instructions": len(INSTRUCTIONS.by_id),
-                "max_inflight": MAX_INFLIGHT, "max_connections": MAX_CONNECTIONS, **STATS})
+            doc = pool_health()
+            self._send(200 if doc["ok"] and GLOG.healthy else 503, doc)
         elif self.path == "/v1/instructions":
             if self._instruction_caller() is None:
                 return self._send(401, {"error": "unauthorized"})
@@ -783,7 +1033,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(401, {"error": "unauthorized"})
             if not isinstance(body, dict):
                 return self._send(400, {"error": "instruction must be a JSON object"})
-            status, doc = INSTRUCTIONS.apply(body, caller, SPANS.get(str(body.get("span_id", ""))))
+            status, doc = INSTRUCTIONS.apply(body, caller)
             return self._send(status, doc)
         if self.path != "/mcp":
             return self._send(404, {"error": "not found"})
@@ -862,6 +1112,12 @@ class BoundedServer(ThreadingHTTPServer):
         self.slots = threading.BoundedSemaphore(MAX_CONNECTIONS)
         self.loopback_slots = threading.BoundedSemaphore(LOOPBACK_SLOTS)
 
+    def server_bind(self) -> None:
+        # Every worker binds the same port; the kernel spreads new connections across
+        # them. Linux allows this only for sockets of the same user.
+        self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
+        super().server_bind()
+
     def _pool(self, client_address: Any) -> threading.BoundedSemaphore:
         try:
             loop = ipaddress.ip_address(str(client_address[0]).split("%")[0]).is_loopback
@@ -875,28 +1131,106 @@ class BoundedServer(ThreadingHTTPServer):
             count("refused_connections")
             self.shutdown_request(request)
             return
+        if pool is self.slots:
+            now_open = POOL.add(SLOT, "connections_open")
+            if now_open > POOL.get(SLOT, "connections_peak"):
+                POOL.set(SLOT, "connections_peak", now_open)
         try:
             super().process_request(request, client_address)
         except Exception:
-            pool.release()
+            self._release(pool)
             raise
+
+    def _release(self, pool: threading.BoundedSemaphore) -> None:
+        if pool is self.slots:
+            POOL.add(SLOT, "connections_open", -1)
+        pool.release()
 
     def process_request_thread(self, request: Any, client_address: Any) -> None:
         try:
             super().process_request_thread(request, client_address)
         finally:
-            self._pool(client_address).release()
+            self._release(self._pool(client_address))
 
 
-def main() -> None:
+def heartbeat_loop() -> None:
+    while True:
+        POOL.set(SLOT, "healthy", 1 if GLOG.healthy else 0)
+        POOL.set(SLOT, "heartbeat", time.time())
+        time.sleep(1.0)
+
+
+def worker_main() -> None:
+    POOL.set(SLOT, "pid", os.getpid())
+    POOL.set(SLOT, "started_at", time.time())
+    threading.Thread(target=heartbeat_loop, daemon=True, name="heartbeat").start()
     threading.Thread(target=ack_loop, daemon=True, name="ack-loop").start()
     threading.Thread(target=probe_loop, daemon=True, name="log-probe").start()
     port = int(ENV.get("GATEWAY_PORT", "8090"))
-    log(f"{GATEWAY_ID} region {REGION} interface v{V} listening on :{port}; "
-        f"tools {sorted(TOOLS)}; egress denied to {[str(n) for n in EGRESS_DENY]}; "
-        f"max {MAX_INFLIGHT} calls in flight, {MAX_CONNECTIONS} connections; "
-        f"Anumati check() not wired, money-moving calls fail closed")
-    BoundedServer(("0.0.0.0", port), Handler).serve_forever()
+    server = BoundedServer(("0.0.0.0", port), Handler)
+    log(f"{GATEWAY_ID} (pid {os.getpid()}) of pool {POOL_ID}, {PROCESSES} process(es), region {REGION}, "
+        f"interface v{V}, listening on :{port}; tools {sorted(TOOLS)}; "
+        f"egress denied to {[str(n) for n in EGRESS_DENY]}; per process max {MAX_INFLIGHT} calls in flight, "
+        f"{MAX_CONNECTIONS} connections; Anumati check() not wired, money-moving calls fail closed")
+    server.serve_forever()
+
+
+def supervise() -> None:
+    """Start the workers and restart any that exits; on SIGTERM stop them and exit.
+
+    The supervisor binds no socket and handles no call. A worker that exits within 5 s
+    of starting is restarted after 1 s, so a crash loop does not spin. Its counters are
+    kept, so the pool's totals stay cumulative across restarts.
+    """
+    os.makedirs(STATE_DIR, exist_ok=True)
+    pool = PoolStats(POOL_STATS_PATH, PROCESSES, create=True)
+    procs: dict[int, tuple[subprocess.Popen[bytes], float]] = {}
+    stopping = False
+
+    def start(k: int) -> None:
+        env = {**ENV, "GATEWAY_WORKER": str(k)}
+        procs[k] = (subprocess.Popen([sys.executable, "-I", os.path.abspath(__file__)], env=env), time.time())
+
+    def stop(signum: int, _frame: Any) -> None:
+        nonlocal stopping
+        stopping = True
+        for p, _ in procs.values():
+            if p.poll() is None:
+                p.terminate()
+
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGINT, stop)
+    log(f"supervisor (pid {os.getpid()}) starting {PROCESSES} worker(s) for pool {POOL_ID}")
+    for k in range(PROCESSES):
+        start(k)
+    while not stopping:
+        time.sleep(0.2)
+        for k, (p, started) in list(procs.items()):
+            rc = p.poll()
+            if rc is None or stopping:
+                continue
+            pool.set(k, "healthy", 0)
+            pool.set(k, "heartbeat", 0)
+            pool.set(k, "connections_open", 0)
+            restarts = pool.add(k, "restarts")
+            log(f"worker {POOL_ID}-{chr(ord('a') + k)} (pid {p.pid}) exited with {rc}; restart {int(restarts)}")
+            if time.time() - started < 5:
+                time.sleep(1.0)
+            start(k)
+    deadline = time.time() + 10
+    for p, _ in procs.values():
+        try:
+            p.wait(timeout=max(0.1, deadline - time.time()))
+        except subprocess.TimeoutExpired:
+            p.kill()
+    log("supervisor stopped")
+
+
+def main() -> None:
+    if WORKER is None:
+        supervise()
+    else:
+        worker_main()
 
 
 if __name__ == "__main__":

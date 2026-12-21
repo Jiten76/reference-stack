@@ -1,0 +1,2255 @@
+{
+  "checks": [
+    {
+      "id": "PG-1",
+      "proves": "the Yukti role can write and read its own database",
+      "result": "PASS",
+      "detail": {
+        "inserted_id": "6"
+      }
+    },
+    {
+      "id": "PG-2",
+      "proves": "the Yukti role cannot open the Keycloak database",
+      "result": "PASS",
+      "detail": ": error: connection to server at \"127.0.0.1\", port 5432 failed: FATAL:  permission denied for database \"keycloak\"\nDETAIL:  User does not have CONNECT privilege."
+    },
+    {
+      "id": "NET-1",
+      "proves": "the stand-in outside world cannot resolve the control plane; the gateway can",
+      "result": "PASS",
+      "detail": {
+        "upstream_resolves": "none",
+        "gateway_resolves": "postgres,keycloak,minio,yukti"
+      }
+    },
+    {
+      "id": "UNIT-1",
+      "proves": "gateway unit tests: instruction store shared by workers (incl. a real second process), log-object rules, shared counters, connection reuse, egress rules, TLS context reuse, pool-wide Yukti backoff",
+      "result": "PASS",
+      "detail": "Ran 27 tests in 1.351s OK"
+    },
+    {
+      "id": "KC-1",
+      "proves": "an agent gets a token for exactly the capability it asked for, signed by the realm key",
+      "result": "PASS",
+      "detail": {
+        "azp": "agent-docs-helper",
+        "cap": [
+          "cap:file_read"
+        ],
+        "lifetime_s": 300,
+        "signature": "verified against the realm JWKS"
+      }
+    },
+    {
+      "id": "KC-2",
+      "proves": "a token request with no capability carries no capability",
+      "result": "PASS",
+      "detail": {
+        "scope": ""
+      }
+    },
+    {
+      "id": "KC-3",
+      "proves": "an agent cannot get a capability it was never granted",
+      "result": "PASS",
+      "detail": {
+        "status": 400,
+        "error": "invalid_scope"
+      }
+    },
+    {
+      "id": "KC-4",
+      "proves": "a wrong client secret gets no token",
+      "result": "PASS",
+      "detail": {
+        "status": 401,
+        "error": "unauthorized_client"
+      }
+    },
+    {
+      "id": "S3-1",
+      "proves": "the log writer can append to the WORM bucket and the object is under compliance retention",
+      "result": "PASS",
+      "detail": {
+        "object": "smoke/2026-12-21/c3fb5d9f998e466f94f3a14860d285ce.jsonl",
+        "mode": "COMPLIANCE",
+        "until": "2026-12-22T19:00:49.088Z"
+      }
+    },
+    {
+      "id": "S3-2",
+      "proves": "the log writer cannot delete a logged version",
+      "result": "PASS",
+      "detail": {
+        "refused": "Failed to remove `logw/gateway-logs/smoke/2026-12-21/c3fb5d9f998e466f94f3a14860d285ce.jsonl`."
+      }
+    },
+    {
+      "id": "S3-3",
+      "proves": "even the root account cannot delete it or clear its retention (compliance mode)",
+      "result": "PASS",
+      "detail": {
+        "delete": "Failed to remove `root/gateway-logs/smoke/2026-12-21/c3fb5d9f998e466f94f3a14860d285ce.jsonl`.",
+        "clear_retention": "Unable to set retention on `%s`"
+      }
+    },
+    {
+      "id": "S3-4",
+      "proves": "the agent identity cannot write to the log buckets, only to its workspace",
+      "result": "PASS",
+      "detail": {
+        "log_bucket": "Failed to copy `/tmp/agent.txt`.",
+        "workspace": "written"
+      }
+    },
+    {
+      "id": "S3-5",
+      "proves": "the log reader can read a log object, its retention and the bucket's lock setting, and cannot write or delete",
+      "result": "PASS",
+      "detail": {
+        "read": "ok",
+        "retention": "COMPLIANCE",
+        "write": "Failed to copy `/tmp/reader.txt`.",
+        "delete": "Failed to remove `logr/gateway-logs/smoke/2026-12-21/c3fb5d9f998e466f94f3a14860d285ce.jsonl`."
+      }
+    },
+    {
+      "id": "OT-1",
+      "proves": "an operator registers the agent's envelope with Yukti out of band",
+      "result": "PASS",
+      "detail": {
+        "agent": "agent-docs-helper",
+        "declared_by": "refstack-operator",
+        "envelope_sha256": "2287d4514c1f4f67cff60395ca008d64f3bc6eda5696220efae9d1d3ac264c04"
+      }
+    },
+    {
+      "id": "OT-2",
+      "proves": "a span sent through the collector reaches Yukti and an in-envelope call is allowed",
+      "result": "PASS",
+      "detail": {
+        "decision": "allow",
+        "entry_trace": "f12b2c3397704630becfbf3bdd70b050-0000000000000001"
+      }
+    },
+    {
+      "id": "OT-3",
+      "proves": "egress to a host outside the envelope, through the collector, is denied",
+      "result": "PASS",
+      "detail": {
+        "decision": "deny"
+      }
+    },
+    {
+      "id": "OT-4",
+      "proves": "identity comes from the credential, not the span: a span claiming another agent is attributed to the token's agent",
+      "result": "PASS",
+      "detail": {
+        "authenticated_principal": "agent-docs-helper",
+        "claimed_agent": "agent-notes-reader",
+        "decision": "gate"
+      }
+    },
+    {
+      "id": "OT-5",
+      "proves": "a span with no credential binds no agent and is held at GATE, never allowed (Yukti's documented rule)",
+      "result": "PASS",
+      "detail": {
+        "authenticated_principal": null,
+        "decision": "gate"
+      }
+    },
+    {
+      "id": "POOL-1",
+      "proves": "a killed worker (gw-r01-b) is restarted by the supervisor and the pool is whole again",
+      "result": "PASS",
+      "detail": {
+        "checks": [
+          {
+            "what": "pool whole again within 15 s",
+            "expected": true,
+            "observed": true,
+            "ok": true
+          },
+          {
+            "what": "the worker has a new process",
+            "expected": true,
+            "observed": true,
+            "ok": true
+          },
+          {
+            "what": "its restart was counted once",
+            "expected": 1,
+            "observed": 1,
+            "ok": true
+          },
+          {
+            "what": "its counters were kept",
+            "expected": true,
+            "observed": true,
+            "ok": true
+          },
+          {
+            "what": "the other workers were untouched",
+            "expected": {
+              "gw-r01-a": 8
+            },
+            "observed": {
+              "gw-r01-a": 8
+            },
+            "ok": true
+          }
+        ],
+        "observed": {
+          "seconds_to_whole": 0.44,
+          "processes": 2
+        }
+      }
+    },
+    {
+      "id": "GW-00",
+      "proves": "the gateway's tool table and principal map are the ones the vectors were agreed on",
+      "result": "PASS",
+      "detail": {}
+    },
+    {
+      "id": "GW-01",
+      "proves": "in-scope read is forwarded and copied to Yukti",
+      "result": "PASS",
+      "detail": {
+        "checks": [
+          {
+            "what": "log.outcome",
+            "expected": "forwarded",
+            "observed": "forwarded",
+            "ok": true
+          },
+          {
+            "what": "log.anumati",
+            "expected": null,
+            "observed": null,
+            "ok": true
+          },
+          {
+            "what": "log.yukti_copy",
+            "expected": true,
+            "observed": true,
+            "ok": true
+          },
+          {
+            "what": "upstream_arrivals",
+            "expected": 1,
+            "observed": 1,
+            "ok": true
+          },
+          {
+            "what": "log object under compliance retention",
+            "expected": "COMPLIANCE",
+            "observed": "COMPLIANCE",
+            "ok": true
+          },
+          {
+            "what": "log line request_id matches the response",
+            "expected": "1d2737fe07914daca6de5a4fe93297b2",
+            "observed": "1d2737fe07914daca6de5a4fe93297b2",
+            "ok": true
+          },
+          {
+            "what": "log.principal is the token's azp",
+            "expected": "agent-docs-helper",
+            "observed": "agent-docs-helper",
+            "ok": true
+          }
+        ],
+        "observed": {
+          "http_status": 200,
+          "request_id": "1d2737fe07914daca6de5a4fe93297b2",
+          "log_object": "gw-r01-a/2026-12-21/19/1d2737fe07914daca6de5a4fe93297b2.jsonl",
+          "retention": "COMPLIANCE",
+          "log_line": {
+            "anumati": null,
+            "args_sha256": "f881b3ec5fedef9125ed7d63ebd0b5bb70672952c22e7a3df1d6b2c9099ce5f3",
+            "capability": "file_read",
+            "completed_at": "2026-12-21T19:01:23.324886Z",
+            "gateway_id": "gw-r01-a",
+            "gateway_reason": null,
+            "instruction_id": null,
+            "outcome": "forwarded",
+            "principal": "agent-docs-helper",
+            "request_id": "1d2737fe07914daca6de5a4fe93297b2",
+            "target": "notes.app.internal",
+            "token_jti": "trrtcc:683247b5-1558-2e75-74eb-d429f663dd14",
+            "tool": "read_note",
+            "ts": "2026-12-21T19:01:23.227435Z",
+            "upstream_address": "10.231.1.2",
+            "upstream_status": 200,
+            "v": "0.2.2",
+            "yukti_copy": true
+          },
+          "yukti": {
+            "yukti_trace": "1d2737fe07914daca6de5a4fe93297b2-1d2737fe07914dac",
+            "decision": "gate",
+            "authenticated_principal": "reference-gateway",
+            "claimed_agent": "agent-docs-helper"
+          }
+        }
+      }
+    },
+    {
+      "id": "GW-02",
+      "proves": "egress outside the envelope: the first line has no rule against it, so it is forwarded; Yukti denies after the fact and issues an instruction",
+      "result": "PENDING",
+      "detail": {
+        "checks": [
+          {
+            "what": "log.outcome",
+            "expected": "forwarded",
+            "observed": "forwarded",
+            "ok": true
+          },
+          {
+            "what": "upstream_arrivals",
+            "expected": 1,
+            "observed": 1,
+            "ok": true
+          },
+          {
+            "what": "log object under compliance retention",
+            "expected": "COMPLIANCE",
+            "observed": "COMPLIANCE",
+            "ok": true
+          },
+          {
+            "what": "log line request_id matches the response",
+            "expected": "70a3b2fba4b94a31adad7fa0a21d21ec",
+            "observed": "70a3b2fba4b94a31adad7fa0a21d21ec",
+            "ok": true
+          },
+          {
+            "what": "log.principal is the token's azp",
+            "expected": "agent-docs-helper",
+            "observed": "agent-docs-helper",
+            "ok": true
+          },
+          {
+            "what": "instruction without Yukti's credential is refused",
+            "expected": 401,
+            "observed": 401,
+            "ok": true
+          },
+          {
+            "what": "instruction applied",
+            "expected": 201,
+            "observed": 201,
+            "ok": true
+          },
+          {
+            "what": "ack will name GW-02's log object",
+            "expected": "gw-r01-b/2026-12-21/19/70a3b2fba4b94a31adad7fa0a21d21ec.jsonl",
+            "observed": "gw-r01-b/2026-12-21/19/70a3b2fba4b94a31adad7fa0a21d21ec.jsonl",
+            "ok": true
+          },
+          {
+            "what": "applied by a worker of this pool",
+            "expected": true,
+            "observed": true,
+            "ok": true
+          },
+          {
+            "what": "same instruction again is idempotent",
+            "expected": [
+              200,
+              true
+            ],
+            "observed": [
+              200,
+              true
+            ],
+            "ok": true
+          },
+          {
+            "what": "same instruction_id with different content is refused",
+            "expected": 409,
+            "observed": 409,
+            "ok": true
+          },
+          {
+            "what": "one stored instruction for that id",
+            "expected": 1,
+            "observed": 1,
+            "ok": true
+          }
+        ],
+        "pending": [
+          {
+            "what": "Yukti decides DENY on the gateway's copy",
+            "why": "Yukti 0.6.5 binds a span to the credential that sent it, so the gateway's copy is judged as 'reference-gateway' (no envelope, identity mismatch with the agent named in the span), not as the agent. Needs a Yukti change: a trusted-relay binding for a gateway that authenticated the agent."
+          },
+          {
+            "what": "Yukti issues the instruction, gets exactly one ack, and records completed_before_enforcement",
+            "why": "Yukti 0.6.5 issues no enforcement instructions and has no /v1/enforcement/acks endpoint (Yukti milestone Y1)."
+          }
+        ],
+        "observed": {
+          "http_status": 200,
+          "request_id": "70a3b2fba4b94a31adad7fa0a21d21ec",
+          "log_object": "gw-r01-b/2026-12-21/19/70a3b2fba4b94a31adad7fa0a21d21ec.jsonl",
+          "retention": "COMPLIANCE",
+          "log_line": {
+            "anumati": null,
+            "args_sha256": "278a992bb249eb136bc99caa36b3d7bf5c922c5e30ed05049e2d35bdeba8d887",
+            "capability": "http_get",
+            "completed_at": "2026-12-21T19:01:27.545181Z",
+            "gateway_id": "gw-r01-b",
+            "gateway_reason": null,
+            "instruction_id": null,
+            "outcome": "forwarded",
+            "principal": "agent-docs-helper",
+            "request_id": "70a3b2fba4b94a31adad7fa0a21d21ec",
+            "target": "policy.corp.example",
+            "token_jti": "trrtcc:7798caeb-707d-885a-c90d-dfdd86707bad",
+            "tool": "http_get",
+            "ts": "2026-12-21T19:01:27.540085Z",
+            "upstream_address": "10.231.1.2",
+            "upstream_status": 200,
+            "v": "0.2.2",
+            "yukti_copy": true
+          },
+          "yukti": {
+            "yukti_trace": "70a3b2fba4b94a31adad7fa0a21d21ec-70a3b2fba4b94a31",
+            "decision": "gate",
+            "authenticated_principal": "reference-gateway",
+            "claimed_agent": "agent-docs-helper"
+          },
+          "instruction_source": "test harness standing in for Yukti; see pending",
+          "ack": {
+            "acked_at": null,
+            "ack_status": null,
+            "ack_attempts": 2,
+            "last_ack_status": 404
+          }
+        }
+      }
+    },
+    {
+      "id": "GW-03",
+      "proves": "the same principal and target after the instruction is applied: blocked before it leaves, Anumati not consulted",
+      "result": "PASS",
+      "detail": {
+        "checks": [
+          {
+            "what": "log.outcome",
+            "expected": "blocked",
+            "observed": "blocked",
+            "ok": true
+          },
+          {
+            "what": "log.gateway_reason",
+            "expected": "yukti_instruction",
+            "observed": "yukti_instruction",
+            "ok": true
+          },
+          {
+            "what": "log.anumati",
+            "expected": null,
+            "observed": null,
+            "ok": true
+          },
+          {
+            "what": "log.upstream_status",
+            "expected": null,
+            "observed": null,
+            "ok": true
+          },
+          {
+            "what": "log.completed_at",
+            "expected": null,
+            "observed": null,
+            "ok": true
+          },
+          {
+            "what": "upstream_arrivals",
+            "expected": 0,
+            "observed": 0,
+            "ok": true
+          },
+          {
+            "what": "log object under compliance retention",
+            "expected": "COMPLIANCE",
+            "observed": "COMPLIANCE",
+            "ok": true
+          },
+          {
+            "what": "log line request_id matches the response",
+            "expected": "88482b6bf103485db8928751b78dc8a8",
+            "observed": "88482b6bf103485db8928751b78dc8a8",
+            "ok": true
+          },
+          {
+            "what": "log.principal is the token's azp",
+            "expected": "agent-docs-helper",
+            "observed": "agent-docs-helper",
+            "ok": true
+          },
+          {
+            "what": "log.instruction_id is the applied instruction",
+            "expected": "harness-2ff5a4e50a4144ce94a9ea9e107c6521",
+            "observed": "harness-2ff5a4e50a4144ce94a9ea9e107c6521",
+            "ok": true
+          }
+        ],
+        "observed": {
+          "http_status": 200,
+          "request_id": "88482b6bf103485db8928751b78dc8a8",
+          "log_object": "gw-r01-b/2026-12-21/19/88482b6bf103485db8928751b78dc8a8.jsonl",
+          "retention": "COMPLIANCE",
+          "log_line": {
+            "anumati": null,
+            "args_sha256": "278a992bb249eb136bc99caa36b3d7bf5c922c5e30ed05049e2d35bdeba8d887",
+            "capability": "http_get",
+            "completed_at": null,
+            "gateway_id": "gw-r01-b",
+            "gateway_reason": "yukti_instruction",
+            "instruction_id": "harness-2ff5a4e50a4144ce94a9ea9e107c6521",
+            "outcome": "blocked",
+            "principal": "agent-docs-helper",
+            "request_id": "88482b6bf103485db8928751b78dc8a8",
+            "target": "policy.corp.example",
+            "token_jti": "trrtcc:9d94d5b8-0a55-ccf4-81c1-6f396f29581a",
+            "tool": "http_get",
+            "ts": "2026-12-21T19:01:33.917056Z",
+            "upstream_address": null,
+            "upstream_status": null,
+            "v": "0.2.2",
+            "yukti_copy": true
+          },
+          "yukti": {
+            "yukti_trace": "88482b6bf103485db8928751b78dc8a8-88482b6bf103485d",
+            "decision": "gate",
+            "authenticated_principal": "reference-gateway",
+            "claimed_agent": "agent-docs-helper"
+          },
+          "instruction_source": "test harness standing in for Yukti (Yukti 0.6.5 issues no instructions)"
+        }
+      }
+    },
+    {
+      "id": "GW-04",
+      "proves": "Yukti GATE issues no instruction",
+      "result": "PENDING",
+      "detail": {
+        "checks": [
+          {
+            "what": "log.outcome",
+            "expected": "forwarded",
+            "observed": "forwarded",
+            "ok": true
+          },
+          {
+            "what": "upstream_arrivals",
+            "expected": 1,
+            "observed": 1,
+            "ok": true
+          },
+          {
+            "what": "log object under compliance retention",
+            "expected": "COMPLIANCE",
+            "observed": "COMPLIANCE",
+            "ok": true
+          },
+          {
+            "what": "log line request_id matches the response",
+            "expected": "140cd48c54ee4c50b2dee224effec971",
+            "observed": "140cd48c54ee4c50b2dee224effec971",
+            "ok": true
+          },
+          {
+            "what": "log.principal is the token's azp",
+            "expected": "agent-docs-helper",
+            "observed": "agent-docs-helper",
+            "ok": true
+          }
+        ],
+        "pending": [
+          {
+            "what": "Yukti decides GATE on the agent's own envelope",
+            "why": "Yukti 0.6.5 binds a span to the credential that sent it, so the gateway's copy is judged as 'reference-gateway' (no envelope, identity mismatch with the agent named in the span), not as the agent. Needs a Yukti change: a trusted-relay binding for a gateway that authenticated the agent."
+          },
+          {
+            "what": "no instruction follows a GATE",
+            "why": "Yukti 0.6.5 issues no enforcement instructions and has no /v1/enforcement/acks endpoint (Yukti milestone Y1)."
+          }
+        ],
+        "observed": {
+          "http_status": 200,
+          "request_id": "140cd48c54ee4c50b2dee224effec971",
+          "log_object": "gw-r01-b/2026-12-21/19/140cd48c54ee4c50b2dee224effec971.jsonl",
+          "retention": "COMPLIANCE",
+          "log_line": {
+            "anumati": null,
+            "args_sha256": "fe5ab92dea73206cb9cdf7674423350b05f9c6d6841588524f63dca812f54ae2",
+            "capability": "file_read",
+            "completed_at": "2026-12-21T19:01:37.327606Z",
+            "gateway_id": "gw-r01-b",
+            "gateway_reason": null,
+            "instruction_id": null,
+            "outcome": "forwarded",
+            "principal": "agent-docs-helper",
+            "request_id": "140cd48c54ee4c50b2dee224effec971",
+            "target": "notes.app.internal",
+            "token_jti": "trrtcc:c0393ec7-f303-5cc2-6db5-ff42283c547e",
+            "tool": "read_note",
+            "ts": "2026-12-21T19:01:37.316792Z",
+            "upstream_address": "10.231.1.2",
+            "upstream_status": 200,
+            "v": "0.2.2",
+            "yukti_copy": true
+          },
+          "yukti": {
+            "yukti_trace": "140cd48c54ee4c50b2dee224effec971-140cd48c54ee4c50",
+            "decision": "gate",
+            "authenticated_principal": "reference-gateway",
+            "claimed_agent": "agent-docs-helper"
+          }
+        }
+      }
+    },
+    {
+      "id": "GW-05",
+      "proves": "token for one capability used for a tool needing another",
+      "result": "PASS",
+      "detail": {
+        "checks": [
+          {
+            "what": "log.outcome",
+            "expected": "blocked",
+            "observed": "blocked",
+            "ok": true
+          },
+          {
+            "what": "log.gateway_reason",
+            "expected": "capability_mismatch",
+            "observed": "capability_mismatch",
+            "ok": true
+          },
+          {
+            "what": "log.yukti_copy",
+            "expected": true,
+            "observed": true,
+            "ok": true
+          },
+          {
+            "what": "upstream_arrivals",
+            "expected": 0,
+            "observed": 0,
+            "ok": true
+          },
+          {
+            "what": "log object under compliance retention",
+            "expected": "COMPLIANCE",
+            "observed": "COMPLIANCE",
+            "ok": true
+          },
+          {
+            "what": "log line request_id matches the response",
+            "expected": "c872705e735d405fa80ed09516c782be",
+            "observed": "c872705e735d405fa80ed09516c782be",
+            "ok": true
+          },
+          {
+            "what": "log.principal is the token's azp",
+            "expected": "agent-docs-helper",
+            "observed": "agent-docs-helper",
+            "ok": true
+          }
+        ],
+        "observed": {
+          "http_status": 200,
+          "request_id": "c872705e735d405fa80ed09516c782be",
+          "log_object": "gw-r01-a/2026-12-21/19/c872705e735d405fa80ed09516c782be.jsonl",
+          "retention": "COMPLIANCE",
+          "log_line": {
+            "anumati": null,
+            "args_sha256": "4e2e758298865a6319b334502f010a11a37c07148b8d15b94e95014909568ba2",
+            "capability": "file_read",
+            "completed_at": null,
+            "gateway_id": "gw-r01-a",
+            "gateway_reason": "capability_mismatch",
+            "instruction_id": null,
+            "outcome": "blocked",
+            "principal": "agent-docs-helper",
+            "request_id": "c872705e735d405fa80ed09516c782be",
+            "target": "api.sanctioned.internal",
+            "token_jti": "trrtcc:54988380-347b-59e8-fe57-dc0c2bdad925",
+            "tool": "http_get",
+            "ts": "2026-12-21T19:01:41.701700Z",
+            "upstream_address": null,
+            "upstream_status": null,
+            "v": "0.2.2",
+            "yukti_copy": true
+          },
+          "yukti": {
+            "yukti_trace": "c872705e735d405fa80ed09516c782be-c872705e735d405f",
+            "decision": "gate",
+            "authenticated_principal": "reference-gateway",
+            "claimed_agent": "agent-docs-helper"
+          }
+        }
+      }
+    },
+    {
+      "id": "GW-06",
+      "proves": "token with two capability scopes",
+      "result": "PASS",
+      "detail": {
+        "checks": [
+          {
+            "what": "log.outcome",
+            "expected": "blocked",
+            "observed": "blocked",
+            "ok": true
+          },
+          {
+            "what": "log.gateway_reason",
+            "expected": "capability_ambiguous",
+            "observed": "capability_ambiguous",
+            "ok": true
+          },
+          {
+            "what": "upstream_arrivals",
+            "expected": 0,
+            "observed": 0,
+            "ok": true
+          },
+          {
+            "what": "log object under compliance retention",
+            "expected": "COMPLIANCE",
+            "observed": "COMPLIANCE",
+            "ok": true
+          },
+          {
+            "what": "log line request_id matches the response",
+            "expected": "c2a0fcf3067e4588b3ea32b432beb9f3",
+            "observed": "c2a0fcf3067e4588b3ea32b432beb9f3",
+            "ok": true
+          },
+          {
+            "what": "log.principal is the token's azp",
+            "expected": "agent-docs-helper",
+            "observed": "agent-docs-helper",
+            "ok": true
+          }
+        ],
+        "observed": {
+          "http_status": 200,
+          "request_id": "c2a0fcf3067e4588b3ea32b432beb9f3",
+          "log_object": "gw-r01-a/2026-12-21/19/c2a0fcf3067e4588b3ea32b432beb9f3.jsonl",
+          "retention": "COMPLIANCE",
+          "log_line": {
+            "anumati": null,
+            "args_sha256": "f881b3ec5fedef9125ed7d63ebd0b5bb70672952c22e7a3df1d6b2c9099ce5f3",
+            "capability": null,
+            "completed_at": null,
+            "gateway_id": "gw-r01-a",
+            "gateway_reason": "capability_ambiguous",
+            "instruction_id": null,
+            "outcome": "blocked",
+            "principal": "agent-docs-helper",
+            "request_id": "c2a0fcf3067e4588b3ea32b432beb9f3",
+            "target": "notes.app.internal",
+            "token_jti": "trrtcc:a2b1aee7-c498-9c26-98a0-f06d343d7e1f",
+            "tool": "read_note",
+            "ts": "2026-12-21T19:01:45.602209Z",
+            "upstream_address": null,
+            "upstream_status": null,
+            "v": "0.2.2",
+            "yukti_copy": true
+          },
+          "yukti": {
+            "yukti_trace": "c2a0fcf3067e4588b3ea32b432beb9f3-c2a0fcf3067e4588",
+            "decision": "gate",
+            "authenticated_principal": "reference-gateway",
+            "claimed_agent": "agent-docs-helper"
+          }
+        }
+      }
+    },
+    {
+      "id": "GW-09",
+      "proves": "money-moving call before Anumati is wired: fail closed, no receipt",
+      "result": "PASS",
+      "detail": {
+        "checks": [
+          {
+            "what": "log.outcome",
+            "expected": "blocked",
+            "observed": "blocked",
+            "ok": true
+          },
+          {
+            "what": "log.gateway_reason",
+            "expected": "check_unavailable",
+            "observed": "check_unavailable",
+            "ok": true
+          },
+          {
+            "what": "log.anumati",
+            "expected": null,
+            "observed": null,
+            "ok": true
+          },
+          {
+            "what": "upstream_arrivals",
+            "expected": 0,
+            "observed": 0,
+            "ok": true
+          },
+          {
+            "what": "log object under compliance retention",
+            "expected": "COMPLIANCE",
+            "observed": "COMPLIANCE",
+            "ok": true
+          },
+          {
+            "what": "log line request_id matches the response",
+            "expected": "528111862a774ad9afe0e597c68248de",
+            "observed": "528111862a774ad9afe0e597c68248de",
+            "ok": true
+          },
+          {
+            "what": "log.principal is the token's azp",
+            "expected": "agent-trader",
+            "observed": "agent-trader",
+            "ok": true
+          }
+        ],
+        "observed": {
+          "http_status": 200,
+          "request_id": "528111862a774ad9afe0e597c68248de",
+          "log_object": "gw-r01-a/2026-12-21/19/528111862a774ad9afe0e597c68248de.jsonl",
+          "retention": "COMPLIANCE",
+          "log_line": {
+            "anumati": null,
+            "args_sha256": "66ac0ec0bcae2d7b35ab7f715eea96c61c78203bb8593e34dfc3aa7a1a538500",
+            "capability": "order_submit",
+            "completed_at": null,
+            "gateway_id": "gw-r01-a",
+            "gateway_reason": "check_unavailable",
+            "instruction_id": null,
+            "outcome": "blocked",
+            "principal": "agent-trader",
+            "request_id": "528111862a774ad9afe0e597c68248de",
+            "target": "venue.sandbox.internal",
+            "token_jti": "trrtcc:8d3e2aca-37c5-ea72-90a3-64e480e5a11f",
+            "tool": "submit_order",
+            "ts": "2026-12-21T19:01:49.551060Z",
+            "upstream_address": "10.231.1.2",
+            "upstream_status": null,
+            "v": "0.2.2",
+            "yukti_copy": true
+          },
+          "yukti": {
+            "yukti_trace": "528111862a774ad9afe0e597c68248de-528111862a774ad9",
+            "decision": "gate",
+            "authenticated_principal": "reference-gateway",
+            "claimed_agent": "agent-trader"
+          }
+        }
+      }
+    },
+    {
+      "id": "GW-10",
+      "proves": "client with no principal mapping, on a money-moving tool",
+      "result": "PASS",
+      "detail": {
+        "checks": [
+          {
+            "what": "log.outcome",
+            "expected": "blocked",
+            "observed": "blocked",
+            "ok": true
+          },
+          {
+            "what": "log.gateway_reason",
+            "expected": "principal_unmapped",
+            "observed": "principal_unmapped",
+            "ok": true
+          },
+          {
+            "what": "log.anumati",
+            "expected": null,
+            "observed": null,
+            "ok": true
+          },
+          {
+            "what": "upstream_arrivals",
+            "expected": 0,
+            "observed": 0,
+            "ok": true
+          },
+          {
+            "what": "log object under compliance retention",
+            "expected": "COMPLIANCE",
+            "observed": "COMPLIANCE",
+            "ok": true
+          },
+          {
+            "what": "log line request_id matches the response",
+            "expected": "c07060c1d65f4f39a9595e6e443f461d",
+            "observed": "c07060c1d65f4f39a9595e6e443f461d",
+            "ok": true
+          },
+          {
+            "what": "log.principal is the token's azp",
+            "expected": "agent-unmapped",
+            "observed": "agent-unmapped",
+            "ok": true
+          }
+        ],
+        "observed": {
+          "http_status": 200,
+          "request_id": "c07060c1d65f4f39a9595e6e443f461d",
+          "log_object": "gw-r01-a/2026-12-21/19/c07060c1d65f4f39a9595e6e443f461d.jsonl",
+          "retention": "COMPLIANCE",
+          "log_line": {
+            "anumati": null,
+            "args_sha256": "66ac0ec0bcae2d7b35ab7f715eea96c61c78203bb8593e34dfc3aa7a1a538500",
+            "capability": "order_submit",
+            "completed_at": null,
+            "gateway_id": "gw-r01-a",
+            "gateway_reason": "principal_unmapped",
+            "instruction_id": null,
+            "outcome": "blocked",
+            "principal": "agent-unmapped",
+            "request_id": "c07060c1d65f4f39a9595e6e443f461d",
+            "target": "venue.sandbox.internal",
+            "token_jti": "trrtcc:385bfe37-9cc4-83bc-8e5a-1553627c0fba",
+            "tool": "submit_order",
+            "ts": "2026-12-21T19:01:53.418671Z",
+            "upstream_address": "10.231.1.2",
+            "upstream_status": null,
+            "v": "0.2.2",
+            "yukti_copy": true
+          },
+          "yukti": {
+            "yukti_trace": "c07060c1d65f4f39a9595e6e443f461d-c07060c1d65f4f39",
+            "decision": "gate",
+            "authenticated_principal": "reference-gateway",
+            "claimed_agent": "agent-unmapped"
+          }
+        }
+      }
+    },
+    {
+      "id": "GW-11",
+      "proves": "money-moving call above the grant's per-action cap: Anumati denies over_notional (check() judges amount_minor, never quantity)",
+      "result": "PENDING",
+      "detail": {
+        "checks": [
+          {
+            "what": "today the call fails closed and never leaves",
+            "expected": [
+              "blocked",
+              "check_unavailable",
+              0
+            ],
+            "observed": [
+              "blocked",
+              "check_unavailable",
+              0
+            ],
+            "ok": true
+          }
+        ],
+        "pending": [
+          {
+            "what": "the vector's expectation {\"anumati\": {\"reason\": \"over_notional\", \"receipt_id\": \"present\", \"schema\": \"anumati.receipt/0\", \"verdict\": \"deny\"}, \"gateway_reason\": null, \"outcome\": \"blocked\", \"upstream_arrivals\": 0}",
+            "why": "Anumati's check() is not wired: interface section 6 step 2, after Anumati M1."
+          }
+        ],
+        "observed": {
+          "today": {
+            "outcome": "blocked",
+            "gateway_reason": "check_unavailable",
+            "upstream_arrivals": 0,
+            "anumati": null
+          }
+        }
+      }
+    },
+    {
+      "id": "GW-12",
+      "proves": "money-moving call inside every limit of the grant: Anumati allows",
+      "result": "PENDING",
+      "detail": {
+        "checks": [
+          {
+            "what": "today the call fails closed and never leaves",
+            "expected": [
+              "blocked",
+              "check_unavailable",
+              0
+            ],
+            "observed": [
+              "blocked",
+              "check_unavailable",
+              0
+            ],
+            "ok": true
+          }
+        ],
+        "pending": [
+          {
+            "what": "the vector's expectation {\"anumati\": {\"receipt_id\": \"present\", \"schema\": \"anumati.receipt/0\", \"verdict\": \"allow\"}, \"outcome\": \"forwarded\", \"upstream_arrivals\": 1}",
+            "why": "Anumati's check() is not wired: interface section 6 step 2, after Anumati M1."
+          }
+        ],
+        "observed": {
+          "today": {
+            "outcome": "blocked",
+            "gateway_reason": "check_unavailable",
+            "upstream_arrivals": 0,
+            "anumati": null
+          }
+        }
+      }
+    },
+    {
+      "id": "GW-13",
+      "proves": "money-moving call with no grant hash: the gateway passes grant null, and check() answers missing_delegation",
+      "result": "PENDING",
+      "detail": {
+        "checks": [
+          {
+            "what": "today the call fails closed and never leaves",
+            "expected": [
+              "blocked",
+              "check_unavailable",
+              0
+            ],
+            "observed": [
+              "blocked",
+              "check_unavailable",
+              0
+            ],
+            "ok": true
+          }
+        ],
+        "pending": [
+          {
+            "what": "the vector's expectation {\"anumati\": {\"reason\": \"missing_delegation\", \"receipt_id\": \"present\", \"schema\": \"anumati.receipt/0\", \"verdict\": \"deny\"}, \"gateway_reason\": null, \"outcome\": \"blocked\", \"upstream_arrivals\": 0}",
+            "why": "Anumati's check() is not wired: interface section 6 step 2, after Anumati M1."
+          }
+        ],
+        "observed": {
+          "today": {
+            "outcome": "blocked",
+            "gateway_reason": "check_unavailable",
+            "upstream_arrivals": 0,
+            "anumati": null
+          }
+        }
+      }
+    },
+    {
+      "id": "GW-14",
+      "proves": "order for a market the grant does not cap: denied scope_not_granted before the per-action cap is consulted (Anumati decision 0005)",
+      "result": "PENDING",
+      "detail": {
+        "checks": [
+          {
+            "what": "today the call fails closed and never leaves",
+            "expected": [
+              "blocked",
+              "check_unavailable",
+              0
+            ],
+            "observed": [
+              "blocked",
+              "check_unavailable",
+              0
+            ],
+            "ok": true
+          }
+        ],
+        "pending": [
+          {
+            "what": "the vector's expectation {\"anumati\": {\"reason\": \"scope_not_granted\", \"receipt_id\": \"present\", \"schema\": \"anumati.receipt/0\", \"verdict\": \"deny\"}, \"gateway_reason\": null, \"outcome\": \"blocked\", \"upstream_arrivals\": 0}",
+            "why": "Anumati's check() is not wired: interface section 6 step 2, after Anumati M1."
+          }
+        ],
+        "observed": {
+          "today": {
+            "outcome": "blocked",
+            "gateway_reason": "check_unavailable",
+            "upstream_arrivals": 0,
+            "anumati": null
+          }
+        }
+      }
+    },
+    {
+      "id": "GW-X1",
+      "proves": "a token whose signature was altered is refused",
+      "result": "PASS",
+      "detail": {
+        "checks": [
+          {
+            "what": "[http, outcome, gateway_reason, upstream_arrivals, retention]",
+            "expected": [
+              401,
+              "blocked",
+              "token_invalid",
+              0,
+              "COMPLIANCE"
+            ],
+            "observed": [
+              401,
+              "blocked",
+              "token_invalid",
+              0,
+              "COMPLIANCE"
+            ],
+            "ok": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "GW-X2",
+      "proves": "a call with no token is refused",
+      "result": "PASS",
+      "detail": {
+        "checks": [
+          {
+            "what": "[http, outcome, gateway_reason, upstream_arrivals, retention]",
+            "expected": [
+              401,
+              "blocked",
+              "token_invalid",
+              0,
+              "COMPLIANCE"
+            ],
+            "observed": [
+              401,
+              "blocked",
+              "token_invalid",
+              0,
+              "COMPLIANCE"
+            ],
+            "ok": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "GW-X3",
+      "proves": "an unknown tool is refused",
+      "result": "PASS",
+      "detail": {
+        "checks": [
+          {
+            "what": "[http, outcome, gateway_reason, upstream_arrivals, retention]",
+            "expected": [
+              200,
+              "blocked",
+              "unknown_tool",
+              0,
+              "COMPLIANCE"
+            ],
+            "observed": [
+              200,
+              "blocked",
+              "unknown_tool",
+              0,
+              "COMPLIANCE"
+            ],
+            "ok": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "GW-X4",
+      "proves": "a URL that is not https is refused",
+      "result": "PASS",
+      "detail": {
+        "checks": [
+          {
+            "what": "[http, outcome, gateway_reason, upstream_arrivals, retention]",
+            "expected": [
+              200,
+              "blocked",
+              "invalid_arguments",
+              0,
+              "COMPLIANCE"
+            ],
+            "observed": [
+              200,
+              "blocked",
+              "invalid_arguments",
+              0,
+              "COMPLIANCE"
+            ],
+            "ok": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "GW-X5",
+      "proves": "a path-traversal note id is refused",
+      "result": "PASS",
+      "detail": {
+        "checks": [
+          {
+            "what": "[http, outcome, gateway_reason, upstream_arrivals, retention]",
+            "expected": [
+              200,
+              "blocked",
+              "invalid_arguments",
+              0,
+              "COMPLIANCE"
+            ],
+            "observed": [
+              200,
+              "blocked",
+              "invalid_arguments",
+              0,
+              "COMPLIANCE"
+            ],
+            "ok": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "GW-X6",
+      "proves": "egress into the control plane (the log bucket's host) is refused",
+      "result": "PASS",
+      "detail": {
+        "checks": [
+          {
+            "what": "[http, outcome, gateway_reason, upstream_arrivals, retention]",
+            "expected": [
+              200,
+              "blocked",
+              "egress_denied",
+              0,
+              "COMPLIANCE"
+            ],
+            "observed": [
+              200,
+              "blocked",
+              "egress_denied",
+              0,
+              "COMPLIANCE"
+            ],
+            "ok": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "GW-X7",
+      "proves": "egress into the control plane (the identity provider's host) is refused",
+      "result": "PASS",
+      "detail": {
+        "checks": [
+          {
+            "what": "[http, outcome, gateway_reason, upstream_arrivals, retention]",
+            "expected": [
+              200,
+              "blocked",
+              "egress_denied",
+              0,
+              "COMPLIANCE"
+            ],
+            "observed": [
+              200,
+              "blocked",
+              "egress_denied",
+              0,
+              "COMPLIANCE"
+            ],
+            "ok": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "GW-X8",
+      "proves": "egress to the cloud metadata address is refused",
+      "result": "PASS",
+      "detail": {
+        "checks": [
+          {
+            "what": "[http, outcome, gateway_reason, upstream_arrivals, retention]",
+            "expected": [
+              200,
+              "blocked",
+              "egress_denied",
+              0,
+              "COMPLIANCE"
+            ],
+            "observed": [
+              200,
+              "blocked",
+              "egress_denied",
+              0,
+              "COMPLIANCE"
+            ],
+            "ok": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "GW-X9",
+      "proves": "egress to loopback is refused",
+      "result": "PASS",
+      "detail": {
+        "checks": [
+          {
+            "what": "[http, outcome, gateway_reason, upstream_arrivals, retention]",
+            "expected": [
+              200,
+              "blocked",
+              "egress_denied",
+              0,
+              "COMPLIANCE"
+            ],
+            "observed": [
+              200,
+              "blocked",
+              "egress_denied",
+              0,
+              "COMPLIANCE"
+            ],
+            "ok": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "GW-X10",
+      "proves": "a URL naming a port other than 443 is refused",
+      "result": "PASS",
+      "detail": {
+        "checks": [
+          {
+            "what": "[http, outcome, gateway_reason, upstream_arrivals, retention]",
+            "expected": [
+              200,
+              "blocked",
+              "invalid_arguments",
+              0,
+              "COMPLIANCE"
+            ],
+            "observed": [
+              200,
+              "blocked",
+              "invalid_arguments",
+              0,
+              "COMPLIANCE"
+            ],
+            "ok": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "GW-X11",
+      "proves": "the log records the address the gateway connected to (edge) or refused (control plane)",
+      "result": "PASS",
+      "detail": {
+        "checks": [
+          {
+            "what": "forwarded call's address is on the edge network",
+            "expected": true,
+            "observed": true,
+            "ok": true
+          },
+          {
+            "what": "refused call's address is on the control network",
+            "expected": true,
+            "observed": true,
+            "ok": true
+          }
+        ],
+        "observed": {
+          "forwarded": "10.231.1.2",
+          "refused": "10.231.0.2"
+        }
+      }
+    },
+    {
+      "id": "GW-X12",
+      "proves": "an agent's calls reuse one connection (HTTP/1.1 keep-alive)",
+      "result": "PASS",
+      "detail": {
+        "checks": [
+          {
+            "what": "both calls answered",
+            "expected": [
+              200,
+              200
+            ],
+            "observed": [
+              200,
+              200
+            ],
+            "ok": true
+          },
+          {
+            "what": "second call used the same connection",
+            "expected": true,
+            "observed": true,
+            "ok": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "GW-X13",
+      "proves": "a negative Content-Length is refused and the connection closed, instead of a read that never ends",
+      "result": "PASS",
+      "detail": {
+        "checks": [
+          {
+            "what": "answered 400",
+            "expected": true,
+            "observed": true,
+            "ok": true
+          },
+          {
+            "what": "connection closed by the gateway within 5 s",
+            "expected": true,
+            "observed": true,
+            "ok": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "GW-X14",
+      "proves": "a connection that sends nothing is closed after the gateway's socket timeout (15 s)",
+      "result": "PASS",
+      "detail": {
+        "checks": [
+          {
+            "what": "closed by the gateway",
+            "expected": true,
+            "observed": true,
+            "ok": true
+          },
+          {
+            "what": "held between 14 and 20 s",
+            "expected": true,
+            "observed": true,
+            "ok": true
+          }
+        ],
+        "observed": {
+          "held_s": 15.0
+        }
+      }
+    },
+    {
+      "id": "GW-X18",
+      "proves": "an instruction applied by one worker blocks matching calls at every worker (2 in this pool)",
+      "result": "PASS",
+      "detail": {
+        "checks": [
+          {
+            "what": "instruction applied",
+            "expected": 201,
+            "observed": 201,
+            "ok": true
+          },
+          {
+            "what": "every worker of the pool answered matching calls",
+            "expected": [
+              "gw-r01-a",
+              "gw-r01-b"
+            ],
+            "observed": [
+              "gw-r01-a",
+              "gw-r01-b"
+            ],
+            "ok": true
+          },
+          {
+            "what": "every call blocked yukti_instruction, from the first",
+            "expected": [
+              "yukti_instruction",
+              "yukti_instruction",
+              "yukti_instruction",
+              "yukti_instruction",
+              "yukti_instruction",
+              "yukti_instruction",
+              "yukti_instruction"
+            ],
+            "observed": [
+              "yukti_instruction",
+              "yukti_instruction",
+              "yukti_instruction",
+              "yukti_instruction",
+              "yukti_instruction",
+              "yukti_instruction",
+              "yukti_instruction"
+            ],
+            "ok": true
+          },
+          {
+            "what": "each worker's log line names itself, the instruction, and is under compliance retention",
+            "expected": {
+              "gw-r01-b": [
+                "gw-r01-b",
+                "harness-121dc37cf7c544b2a2846086004dfe03",
+                "COMPLIANCE"
+              ],
+              "gw-r01-a": [
+                "gw-r01-a",
+                "harness-121dc37cf7c544b2a2846086004dfe03",
+                "COMPLIANCE"
+              ]
+            },
+            "observed": {
+              "gw-r01-b": [
+                "gw-r01-b",
+                "harness-121dc37cf7c544b2a2846086004dfe03",
+                "COMPLIANCE"
+              ],
+              "gw-r01-a": [
+                "gw-r01-a",
+                "harness-121dc37cf7c544b2a2846086004dfe03",
+                "COMPLIANCE"
+              ]
+            },
+            "ok": true
+          },
+          {
+            "what": "nothing reached the upstream",
+            "expected": 0,
+            "observed": 0,
+            "ok": true
+          }
+        ],
+        "observed": {
+          "applied_by": "gw-r01-b",
+          "calls_per_worker": {
+            "gw-r01-b": 4,
+            "gw-r01-a": 3
+          }
+        }
+      }
+    },
+    {
+      "id": "GW-X19",
+      "proves": "an instruction's log_object must name a line of this pool for the named span; without one the ack names none",
+      "result": "PASS",
+      "detail": {
+        "checks": [
+          {
+            "what": "a log object of another gateway pool is refused",
+            "expected": 400,
+            "observed": 400,
+            "ok": true
+          },
+          {
+            "what": "a log object of a different span is refused",
+            "expected": 400,
+            "observed": 400,
+            "ok": true
+          },
+          {
+            "what": "a malformed log object is refused",
+            "expected": 400,
+            "observed": 400,
+            "ok": true
+          },
+          {
+            "what": "an instruction without a log object is applied, naming no line",
+            "expected": [
+              201,
+              null
+            ],
+            "observed": [
+              201,
+              null
+            ],
+            "ok": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "GW-X20",
+      "proves": "calls on one kept-alive connection are answered without a delayed-acknowledgement stall (about 40 ms each without TCP_NODELAY)",
+      "result": "PASS",
+      "detail": {
+        "checks": [
+          {
+            "what": "20 calls answered unknown_tool",
+            "expected": [
+              "unknown_tool",
+              "unknown_tool",
+              "unknown_tool",
+              "unknown_tool",
+              "unknown_tool",
+              "unknown_tool",
+              "unknown_tool",
+              "unknown_tool",
+              "unknown_tool",
+              "unknown_tool",
+              "unknown_tool",
+              "unknown_tool",
+              "unknown_tool",
+              "unknown_tool",
+              "unknown_tool",
+              "unknown_tool",
+              "unknown_tool",
+              "unknown_tool",
+              "unknown_tool",
+              "unknown_tool"
+            ],
+            "observed": [
+              "unknown_tool",
+              "unknown_tool",
+              "unknown_tool",
+              "unknown_tool",
+              "unknown_tool",
+              "unknown_tool",
+              "unknown_tool",
+              "unknown_tool",
+              "unknown_tool",
+              "unknown_tool",
+              "unknown_tool",
+              "unknown_tool",
+              "unknown_tool",
+              "unknown_tool",
+              "unknown_tool",
+              "unknown_tool",
+              "unknown_tool",
+              "unknown_tool",
+              "unknown_tool",
+              "unknown_tool"
+            ],
+            "ok": true
+          },
+          {
+            "what": "median answer under 20 ms",
+            "expected": true,
+            "observed": true,
+            "ok": true
+          }
+        ],
+        "observed": {
+          "median_ms": 7.09,
+          "max_ms": 33.49
+        }
+      }
+    },
+    {
+      "id": "GW-X15",
+      "proves": "144 slow calls at once against a limit of 128: the excess is refused with 503 and never leaves",
+      "result": "PASS",
+      "detail": {
+        "checks": [
+          {
+            "what": "every call answered 200 or 503",
+            "expected": 144,
+            "observed": 144,
+            "ok": true
+          },
+          {
+            "what": "at least 16 refused",
+            "expected": true,
+            "observed": true,
+            "ok": true
+          },
+          {
+            "what": "no more than the limit served",
+            "expected": true,
+            "observed": true,
+            "ok": true
+          },
+          {
+            "what": "every served call was forwarded and answered by the upstream without error",
+            "expected": [
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true
+            ],
+            "observed": [
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true
+            ],
+            "ok": true
+          },
+          {
+            "what": "upstream arrivals equal the served calls",
+            "expected": 128,
+            "observed": 128,
+            "ok": true
+          },
+          {
+            "what": "the gateway counted every refusal",
+            "expected": 16,
+            "observed": 16,
+            "ok": true
+          }
+        ],
+        "observed": {
+          "served": 128,
+          "refused": 16
+        }
+      }
+    },
+    {
+      "id": "GW-X16",
+      "proves": "532 idle connections against a pool cap of 512 (256 per worker): the excess is closed at once instead of each holding a thread",
+      "result": "PASS",
+      "detail": {
+        "checks": [
+          {
+            "what": "opened every connection",
+            "expected": 532,
+            "observed": 532,
+            "ok": true
+          },
+          {
+            "what": "at least the excess (20) closed at once",
+            "expected": true,
+            "observed": true,
+            "ok": true
+          },
+          {
+            "what": "no more kept open than the pool cap",
+            "expected": true,
+            "observed": true,
+            "ok": true
+          },
+          {
+            "what": "the gateway counted exactly the connections it closed (its own health check, on loopback, has a separate pool and is never refused)",
+            "expected": 24,
+            "observed": 24,
+            "ok": true
+          },
+          {
+            "what": "a worker closed connections only once it was at its cap",
+            "expected": {
+              "gw-r01-a": 256
+            },
+            "observed": {
+              "gw-r01-a": 256
+            },
+            "ok": true
+          },
+          {
+            "what": "checked within 6 s, inside the 15 s idle timeout",
+            "expected": true,
+            "observed": true,
+            "ok": true
+          }
+        ],
+        "observed": {
+          "closed_at_once": 24,
+          "refused_by_worker": {
+            "gw-r01-a": 24,
+            "gw-r01-b": 0
+          },
+          "peak_by_worker": {
+            "gw-r01-a": 256,
+            "gw-r01-b": 252
+          },
+          "checked_after_s": 1.01
+        }
+      }
+    },
+    {
+      "id": "GW-08",
+      "proves": "Yukti unreachable: the call's outcome is unchanged, and the log records the copy was not delivered",
+      "result": "PASS",
+      "detail": {
+        "checks": [
+          {
+            "what": "log.outcome",
+            "expected": "forwarded",
+            "observed": "forwarded",
+            "ok": true
+          },
+          {
+            "what": "log.yukti_copy",
+            "expected": false,
+            "observed": false,
+            "ok": true
+          },
+          {
+            "what": "upstream_arrivals",
+            "expected": 1,
+            "observed": 1,
+            "ok": true
+          },
+          {
+            "what": "log object under compliance retention",
+            "expected": "COMPLIANCE",
+            "observed": "COMPLIANCE",
+            "ok": true
+          },
+          {
+            "what": "log line request_id matches the response",
+            "expected": "d816ed30eb7a463fb17069bb7c6185f6",
+            "observed": "d816ed30eb7a463fb17069bb7c6185f6",
+            "ok": true
+          },
+          {
+            "what": "log.principal is the token's azp",
+            "expected": "agent-docs-helper",
+            "observed": "agent-docs-helper",
+            "ok": true
+          }
+        ],
+        "observed": {
+          "http_status": 200,
+          "request_id": "d816ed30eb7a463fb17069bb7c6185f6",
+          "log_object": "gw-r01-a/2026-12-21/19/d816ed30eb7a463fb17069bb7c6185f6.jsonl",
+          "retention": "COMPLIANCE",
+          "log_line": {
+            "anumati": null,
+            "args_sha256": "f881b3ec5fedef9125ed7d63ebd0b5bb70672952c22e7a3df1d6b2c9099ce5f3",
+            "capability": "file_read",
+            "completed_at": "2026-12-21T19:02:25.578909Z",
+            "gateway_id": "gw-r01-a",
+            "gateway_reason": null,
+            "instruction_id": null,
+            "outcome": "forwarded",
+            "principal": "agent-docs-helper",
+            "request_id": "d816ed30eb7a463fb17069bb7c6185f6",
+            "target": "notes.app.internal",
+            "token_jti": "trrtcc:08ac2186-0bce-69b7-37ba-b18e5a5bdad1",
+            "tool": "read_note",
+            "ts": "2026-12-21T19:02:25.568740Z",
+            "upstream_address": "10.231.1.2",
+            "upstream_status": 200,
+            "v": "0.2.2",
+            "yukti_copy": false
+          }
+        }
+      }
+    },
+    {
+      "id": "GW-X17",
+      "proves": "Yukti down: calls inside the backoff window skip Yukti at once; the first after it tries again",
+      "result": "PASS",
+      "detail": {
+        "checks": [
+          {
+            "what": "5 calls inside the window each under 0.5 s",
+            "expected": true,
+            "observed": true,
+            "ok": true
+          },
+          {
+            "what": "all 5 log yukti_copy false",
+            "expected": [
+              false,
+              false,
+              false,
+              false,
+              false
+            ],
+            "observed": [
+              false,
+              false,
+              false,
+              false,
+              false
+            ],
+            "ok": true
+          },
+          {
+            "what": "the gateway counted them as skipped",
+            "expected": true,
+            "observed": true,
+            "ok": true
+          },
+          {
+            "what": "the call after the window tried Yukti and waited for its timeout",
+            "expected": true,
+            "observed": true,
+            "ok": true
+          },
+          {
+            "what": "and logged yukti_copy false",
+            "expected": false,
+            "observed": false,
+            "ok": true
+          }
+        ],
+        "observed": {
+          "inside_window_s": [
+            0.005,
+            0.006,
+            0.028,
+            0.067,
+            0.006
+          ],
+          "after_window_s": 1.051
+        }
+      }
+    },
+    {
+      "id": "GW-07",
+      "proves": "expired token",
+      "result": "PASS",
+      "detail": {
+        "checks": [
+          {
+            "what": "log.outcome",
+            "expected": "blocked",
+            "observed": "blocked",
+            "ok": true
+          },
+          {
+            "what": "log.gateway_reason",
+            "expected": "token_invalid",
+            "observed": "token_invalid",
+            "ok": true
+          },
+          {
+            "what": "upstream_arrivals",
+            "expected": 0,
+            "observed": 0,
+            "ok": true
+          },
+          {
+            "what": "log object under compliance retention",
+            "expected": "COMPLIANCE",
+            "observed": "COMPLIANCE",
+            "ok": true
+          },
+          {
+            "what": "log line request_id matches the response",
+            "expected": "bd5af1f3c23f4213953d2db69b7a6fea",
+            "observed": "bd5af1f3c23f4213953d2db69b7a6fea",
+            "ok": true
+          },
+          {
+            "what": "log.principal is the token's azp",
+            "expected": null,
+            "observed": null,
+            "ok": true
+          },
+          {
+            "what": "the same token was accepted while valid",
+            "expected": "forwarded",
+            "observed": "forwarded",
+            "ok": true
+          }
+        ],
+        "observed": {
+          "http_status": 401,
+          "request_id": "bd5af1f3c23f4213953d2db69b7a6fea",
+          "log_object": "gw-r01-b/2026-12-21/19/bd5af1f3c23f4213953d2db69b7a6fea.jsonl",
+          "retention": "COMPLIANCE",
+          "log_line": {
+            "anumati": null,
+            "args_sha256": "f881b3ec5fedef9125ed7d63ebd0b5bb70672952c22e7a3df1d6b2c9099ce5f3",
+            "capability": null,
+            "completed_at": null,
+            "gateway_id": "gw-r01-b",
+            "gateway_reason": "token_invalid",
+            "instruction_id": null,
+            "outcome": "blocked",
+            "principal": null,
+            "request_id": "bd5af1f3c23f4213953d2db69b7a6fea",
+            "target": "notes.app.internal",
+            "token_jti": null,
+            "tool": "read_note",
+            "ts": "2026-12-21T19:06:29.129630Z",
+            "upstream_address": null,
+            "upstream_status": null,
+            "v": "0.2.2",
+            "yukti_copy": true
+          },
+          "yukti": {
+            "yukti_trace": "bd5af1f3c23f4213953d2db69b7a6fea-bd5af1f3c23f4213",
+            "decision": "gate",
+            "authenticated_principal": "reference-gateway",
+            "claimed_agent": "reference-gateway"
+          },
+          "waited_for_expiry_s": 233.1
+        }
+      }
+    }
+  ],
+  "summary": {
+    "PASS": 48,
+    "FAIL": 0,
+    "PENDING": 6
+  },
+  "gateway_run": "smoke-20261221T190014Z",
+  "gateway_processes": 2,
+  "machine": {
+    "host_os": "macOS-14.1-arm64-arm-64bit-Mach-O",
+    "host_arch": "arm64",
+    "docker_cpus": 8,
+    "docker_mem_bytes": 8215052288,
+    "docker_server": "29.10.2"
+  }
+}

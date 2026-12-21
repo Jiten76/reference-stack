@@ -14,8 +14,8 @@ rerunning `scripts/smoke.sh`.
 | Python (Yukti and tools base) | python:3.13-slim | sha256:608ead88b4be5e5f73e861b3fc7cc07076c9565a907051140a252e4d7be36534 | 3.13 | 2026-12-20 |
 | Yukti | built from github.com/Jiten76/yukti | commit 2fb1b5cf0efd66be329c25b3ee93046b8dfaa8aa (signed tag v0.6.5) | 0.6.5 | 2026-12-20 |
 
-Built in this repo, not pulled: the gateway (`refstack-gateway:0.2.1`, from `gateway/`,
-interface v0.2.1) and the recording upstream (`refstack-upstream:local`, from
+Built in this repo, not pulled: the gateway (`refstack-gateway:0.2.2`, from `gateway/`,
+interface v0.2.2) and the recording upstream (`refstack-upstream:local`, from
 `gateway/upstream/`), both on the Python base above.
 
 MinIO images: on 2026-12-20 the `minio/minio` and `minio/mc` images on Docker Hub and

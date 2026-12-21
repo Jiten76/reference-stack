@@ -18,6 +18,14 @@ LOCK = threading.Lock()
 
 
 class Upstream(BaseHTTPRequestHandler):
+    # Keep-alive, as real HTTPS services offer: the gateway reuses its connections. Every
+    # answer carries Content-Length. An idle connection is closed after 30 s.
+    protocol_version = "HTTP/1.1"
+    timeout = 30
+    # Without TCP_NODELAY the body waits for the client's delayed acknowledgement of the
+    # headers: about 40 ms per kept-alive answer (measured 2026-12-21).
+    disable_nagle_algorithm = True
+
     def log_message(self, *a):
         pass
 

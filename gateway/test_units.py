@@ -5,12 +5,16 @@ Standard library only: `python3 -I gateway/test_units.py` (no stack needed).
 
 from __future__ import annotations
 
+import http.server
 import importlib.util
 import json
 import os
+import socket
 import ssl
+import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from unittest import mock
@@ -18,7 +22,7 @@ from unittest import mock
 HERE = os.path.dirname(os.path.abspath(__file__))
 STATE = tempfile.mkdtemp(prefix="gw-units-")
 os.environ.update({
-    "GATEWAY_ID": "gw-test", "GATEWAY_REGION": "r01", "GATEWAY_ISSUER": "http://issuer",
+    "GATEWAY_POOL_ID": "gw-test", "GATEWAY_REGION": "r01", "GATEWAY_ISSUER": "http://issuer",
     "GATEWAY_JWKS_URL": "http://issuer/certs", "GATEWAY_PRINCIPAL_MAP": '{"a":"agent:a"}',
     "GATEWAY_TOOLS": os.path.join(HERE, "tools.json"), "GATEWAY_STATE_DIR": STATE,
     "GATEWAY_YUKTI_URL": "http://127.0.0.1:9", "GATEWAY_YUKTI_TOKEN": "t",
@@ -30,53 +34,16 @@ gw = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(gw)
 
 
-class SpanIndexBounds(unittest.TestCase):
-    def test_entries_older_than_window_are_evicted(self):
-        d = tempfile.mkdtemp()
-        idx = gw.SpanIndex(d, hours=1)
-        t0 = 1_800_000_000.0
-        with mock.patch.object(gw.time, "time", return_value=t0):
-            idx.add("old", "k/old")
-        with mock.patch.object(gw.time, "time", return_value=t0 + 3601):
-            idx.add("new", "k/new")
-        self.assertIsNone(idx.get("old"))
-        self.assertEqual(idx.get("new"), "k/new")
-        self.assertEqual(len(idx), 1)
-
-    def test_memory_stays_bounded_over_many_hours(self):
-        d = tempfile.mkdtemp()
-        idx = gw.SpanIndex(d, hours=1)
-        t0 = 1_800_000_000.0
-        for i in range(10 * 60):  # one entry a minute for 10 hours
-            with mock.patch.object(gw.time, "time", return_value=t0 + i * 60):
-                idx.add(f"s{i}", f"k/{i}")
-        self.assertLessEqual(len(idx), 61)
-
-    def test_expired_hour_files_are_removed_and_reload_keeps_recent(self):
-        d = tempfile.mkdtemp()
-        idx = gw.SpanIndex(d, hours=1)
-        t0 = 1_800_000_000.0
-        for h in range(5):
-            with mock.patch.object(gw.time, "time", return_value=t0 + h * 3600):
-                idx.add(f"s{h}", f"k/{h}")
-        files = sorted(os.listdir(d))
-        self.assertLessEqual(len(files), 3, files)
-        with mock.patch.object(gw.time, "time", return_value=t0 + 4 * 3600 + 10):
-            again = gw.SpanIndex(d, hours=1)
-        self.assertEqual(again.get("s4"), "k/4")
-        self.assertIsNone(again.get("s0"))
-
-
 class InstructionIndex(unittest.TestCase):
     def instr(self, i, principal="a", target="host.example"):
-        return {"v": "0.2.1", "instruction_id": f"i{i}", "span_id": f"{i:016x}", "principal": principal,
+        return {"v": "0.2.2", "instruction_id": f"i{i}", "span_id": f"{i:016x}", "principal": principal,
                 "target": target, "issued_at": "2026-12-21T00:00:00Z", "reason": "test"}
 
     def test_match_is_a_lookup_and_survives_restart(self):
         path = os.path.join(tempfile.mkdtemp(), "instructions.jsonl")
         store = gw.Instructions(path)
         for i in range(2000):
-            store.apply(self.instr(i, principal=f"p{i}"), "yukti", None)
+            store.apply(self.instr(i, principal=f"p{i}"), "yukti")
         self.assertEqual(store.match("p1999", "HOST.example")["instruction"]["instruction_id"], "i1999")
         self.assertIsNone(store.match("p1999", "other.example"))
         reloaded = gw.Instructions(path)
@@ -84,9 +51,127 @@ class InstructionIndex(unittest.TestCase):
 
     def test_reused_id_with_different_content_is_refused(self):
         store = gw.Instructions(os.path.join(tempfile.mkdtemp(), "i.jsonl"))
-        self.assertEqual(store.apply(self.instr(1), "yukti", None)[0], 201)
-        self.assertEqual(store.apply(self.instr(1), "yukti", None)[0], 200)
-        self.assertEqual(store.apply({**self.instr(1), "reason": "x"}, "yukti", None)[0], 409)
+        self.assertEqual(store.apply(self.instr(1), "yukti")[0], 201)
+        self.assertEqual(store.apply(self.instr(1), "yukti")[0], 200)
+        self.assertEqual(store.apply({**self.instr(1), "reason": "x"}, "yukti")[0], 409)
+
+
+class SharedInstructions(unittest.TestCase):
+    """Two Instructions objects on one file stand for two workers of one pool."""
+
+    def instr(self, i, **kw):
+        return {"v": "0.2.2", "instruction_id": f"s{i}", "span_id": f"{i:016x}", "principal": "a",
+                "target": f"t{i}.example", "issued_at": "2026-12-21T00:00:00Z", "reason": "test", **kw}
+
+    def test_applied_by_one_is_matched_by_the_other_at_once(self):
+        path = os.path.join(tempfile.mkdtemp(), "i.jsonl")
+        a, b = gw.Instructions(path), gw.Instructions(path)
+        self.assertIsNone(b.match("a", "t1.example"))
+        self.assertEqual(a.apply(self.instr(1), "yukti")[0], 201)
+        self.assertEqual(b.match("a", "t1.example")["instruction"]["instruction_id"], "s1")
+
+    def test_duplicate_and_conflict_are_judged_across_workers(self):
+        path = os.path.join(tempfile.mkdtemp(), "i.jsonl")
+        a, b = gw.Instructions(path), gw.Instructions(path)
+        self.assertEqual(a.apply(self.instr(2), "yukti")[0], 201)
+        status, doc = b.apply(self.instr(2), "yukti")
+        self.assertEqual((status, doc["duplicate"]), (200, True))
+        self.assertEqual(b.apply({**self.instr(2), "reason": "changed"}, "yukti")[0], 409)
+        with open(path) as f:
+            self.assertEqual(len([ln for ln in f if ln.strip()]), 1)
+
+    def test_only_the_applying_worker_acks_and_ack_state_is_shared(self):
+        path = os.path.join(tempfile.mkdtemp(), "i.jsonl")
+        a = gw.Instructions(path)
+        with mock.patch.object(gw, "GATEWAY_ID", "gw-test-b"):
+            b = gw.Instructions(path)
+            self.assertEqual(b.apply(self.instr(3), "yukti")[0], 201)
+            self.assertEqual([e["instruction"]["instruction_id"] for e in b.unacked_mine()], ["s3"])
+        self.assertEqual(a.unacked_mine(), [])  # gw-test-a did not apply it
+        with mock.patch.object(gw, "GATEWAY_ID", "gw-test-b"):
+            self.assertEqual(b.note_failed_ack("s3", 404), 1)
+            b.mark_acked("s3", 202)
+        seen = a.snapshot()[0]
+        self.assertEqual((seen["ack_attempts"], seen["last_ack_status"], seen["ack_status"]), (1, 404, 202))
+
+    def test_entry_from_a_single_process_gateway_belongs_to_worker_a(self):
+        path = os.path.join(tempfile.mkdtemp(), "i.jsonl")
+        old = {"event": "applied", "entry": {"instruction": {**self.instr(4), "v": "0.2.1"}, "issued_by": "yukti",
+               "applied_at": "x", "log_object": None, "acked_at": None, "ack_status": None, "ack_attempts": 0}}
+        with open(path, "w") as f:
+            f.write(json.dumps(old) + "\n")
+        self.assertEqual(gw.Instructions(path).snapshot()[0]["gateway_id"], "gw-test-a")
+
+    def test_a_line_still_being_written_is_read_next_time(self):
+        path = os.path.join(tempfile.mkdtemp(), "i.jsonl")
+        a = gw.Instructions(path)
+        ev = json.dumps({"event": "applied", "entry": {"instruction": self.instr(5), "issued_by": "y", "applied_at": "x",
+                         "gateway_id": "gw-test-b", "log_object": None, "acked_at": None, "ack_status": None}})
+        with open(path, "a") as f:
+            f.write(ev[:40])
+        self.assertIsNone(a.match("a", "t5.example"))
+        with open(path, "a") as f:
+            f.write(ev[40:] + "\n")
+        self.assertEqual(a.match("a", "t5.example")["instruction"]["instruction_id"], "s5")
+
+    def test_a_real_second_process_sees_and_respects_the_first(self):
+        path = os.path.join(tempfile.mkdtemp(), "i.jsonl")
+        a = gw.Instructions(path)
+        self.assertEqual(a.apply(self.instr(6), "yukti")[0], 201)
+        child = f"""
+import importlib.util, json, sys
+spec = importlib.util.spec_from_file_location("gateway", {os.path.join(HERE, "gateway.py")!r})
+gw = importlib.util.module_from_spec(spec); spec.loader.exec_module(gw)
+st = gw.Instructions({path!r})
+hit = st.match("a", "t6.example")
+dup = st.apply({json.dumps(self.instr(6))}, "yukti")[0]
+new = st.apply({json.dumps(self.instr(7))}, "yukti")[0]
+print(json.dumps([hit["instruction"]["instruction_id"] if hit else None, dup, new]))
+"""
+        stats = os.path.join(tempfile.mkdtemp(), "stats.bin")
+        gw.PoolStats(stats, 2, create=True)  # the supervisor's job before it starts workers
+        out = subprocess.run([sys.executable, "-I", "-c", child], capture_output=True, text=True,
+                             env={**os.environ, "GATEWAY_WORKER": "1", "GATEWAY_PROCESSES": "2",
+                                  "GATEWAY_POOL_STATS": stats}, timeout=60)
+        self.assertEqual(out.returncode, 0, out.stderr[-600:])
+        self.assertEqual(json.loads(out.stdout.strip().splitlines()[-1]), ["s6", 200, 201])
+        hit = a.match("a", "t7.example")
+        self.assertEqual((hit["instruction"]["instruction_id"], hit["gateway_id"]), ("s7", "gw-test-b"))
+
+
+class LogObjectRules(unittest.TestCase):
+    def setUp(self):
+        self.store = gw.Instructions(os.path.join(tempfile.mkdtemp(), "i.jsonl"))
+        self.rid = "ab" * 16
+
+    def instr(self, **kw):
+        return {"v": "0.2.2", "instruction_id": gw.uuid.uuid4().hex, "span_id": self.rid[:16], "principal": "a",
+                "target": "x.example", "issued_at": "t", "reason": "r", **kw}
+
+    def test_line_of_this_pool_and_span_is_accepted_and_kept(self):
+        key = f"gw-test-b/2026-12-21/17/{self.rid}.jsonl"
+        status, doc = self.store.apply(self.instr(log_object=key), "yukti")
+        self.assertEqual((status, doc["applied"]["log_object"]), (201, key))
+
+    def test_other_pool_wrong_span_and_malformed_are_refused(self):
+        for key, span in ((f"gw-other-a/2026-12-21/17/{self.rid}.jsonl", None),
+                          (f"gw-test-a/2026-12-21/17/{self.rid}.jsonl", "0" * 16),
+                          ("../../etc/passwd", None), (17, None)):
+            kw = {"log_object": key}
+            if span:
+                kw["span_id"] = span
+            self.assertEqual(self.store.apply(self.instr(**kw), "yukti")[0], 400, key)
+
+    def test_span_copy_names_the_line_the_log_write_will_use(self):
+        rec = {"v": gw.V, "ts": gw.now_rfc3339(), "request_id": self.rid, "tool": "read_note", "capability": "file_read",
+               "target": "notes.app.internal", "outcome": "forwarded", "gateway_reason": None, "anumati": None,
+               "principal": "agent-docs-helper"}
+        sent = []
+        with mock.patch.object(gw.YUKTI, "send", lambda body: sent.append(json.loads(body)) or True):
+            gw.span_copy(rec, "tool_call")
+        attrs = {a["key"]: a["value"]["stringValue"] for a in sent[0]["resourceSpans"][0]["scopeSpans"][0]["spans"][0]["attributes"]}
+        self.assertEqual(attrs["gateway.log_object"], gw.GatewayLog.key_for(rec))
+        self.assertTrue(gw.LOG_OBJECT_RE.fullmatch(attrs["gateway.log_object"]))
 
 
 class Egress(unittest.TestCase):
@@ -140,33 +225,163 @@ class ConnectionPools(unittest.TestCase):
 
 
 class YuktiBackoff(unittest.TestCase):
+    def setUp(self):
+        gw.POOL.set_header("yukti_down_until", 0.0)
+
     def test_one_attempt_per_window_while_down(self):
         y = gw.YuktiCopy()
         attempts = []
-
-        def refuse(*a, **k):
-            attempts.append(1)
-            raise OSError("down")
-        with mock.patch.object(gw.urllib.request, "urlopen", refuse):
+        f0, s0 = y.failed, y.skipped
+        with mock.patch.object(gw.YuktiCopy, "_post", lambda self, body: attempts.append(1) or False):
             results = [y.send(b"{}") for _ in range(50)]
         self.assertEqual(results, [False] * 50)
         self.assertEqual(len(attempts), 1)
-        self.assertEqual((y.failed, y.skipped), (1, 49))
+        self.assertEqual((y.failed - f0, y.skipped - s0), (1, 49))
+
+    def test_the_window_is_shared_by_the_pool(self):
+        # a second YuktiCopy stands for another worker: it sees the first one's deadline
+        with mock.patch.object(gw.YuktiCopy, "_post", lambda self, body: False):
+            gw.YuktiCopy().send(b"{}")
+        attempts = []
+        with mock.patch.object(gw.YuktiCopy, "_post", lambda self, body: attempts.append(1) or True):
+            self.assertFalse(gw.YuktiCopy().send(b"{}"))
+        self.assertEqual(attempts, [])
 
     def test_retries_after_window_and_recovers(self):
         y = gw.YuktiCopy()
-
-        class Ok:
-            status = 200
-            def __enter__(self): return self
-            def __exit__(self, *a): return False
-        with mock.patch.object(gw.urllib.request, "urlopen", side_effect=OSError("down")):
+        with mock.patch.object(gw.YuktiCopy, "_post", lambda self, body: False):
             y.send(b"{}")
         later = time.time() + 6
         with mock.patch.object(gw.time, "time", return_value=later), \
-             mock.patch.object(gw.urllib.request, "urlopen", return_value=Ok()):
+             mock.patch.object(gw.YuktiCopy, "_post", lambda self, body: True):
             self.assertTrue(y.send(b"{}"))
-        self.assertEqual(y.down_until, 0.0)
+        self.assertEqual(gw.POOL.header("yukti_down_until"), 0.0)
+
+
+class SharedCounters(unittest.TestCase):
+    def test_workers_see_each_others_slots_through_the_file(self):
+        path = os.path.join(tempfile.mkdtemp(), "stats.bin")
+        sup = gw.PoolStats(path, 3, create=True)
+        w0, w2 = gw.PoolStats(path, 3), gw.PoolStats(path, 3)
+        for _ in range(5):
+            w0.add(0, "calls")
+        w2.add(2, "refused_capacity", 2)
+        w2.set_header("yukti_down_until", 123.5)
+        sup.add(2, "restarts")
+        slots = gw.PoolStats(path, 3).slots()
+        self.assertEqual([s["calls"] for s in slots], [5, 0, 0])
+        self.assertEqual((slots[2]["refused_capacity"], slots[2]["restarts"]), (2, 1))
+        self.assertEqual((sup.header("processes"), w0.header("yukti_down_until")), (3, 123.5))
+
+
+class KeepAlive(http.server.BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    timeout = 5
+    close_next = False
+
+    def log_message(self, *a):
+        pass
+
+    def do_GET(self):
+        body = b"ok"
+        self.send_response(200)
+        self.send_header("Content-Length", "2")
+        if KeepAlive.close_next:
+            self.send_header("Connection", "close")
+        self.end_headers()
+        self.wfile.write(body)
+
+    do_PUT = do_GET
+
+
+class Reuse(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), KeepAlive)
+        cls.srv.daemon_threads = True
+        cls.port = cls.srv.server_address[1]
+        threading.Thread(target=cls.srv.serve_forever, daemon=True).start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.srv.shutdown()
+        cls.srv.server_close()
+
+    def pool(self):
+        pool = gw.ConnPool()
+        self.addCleanup(lambda: [c.close() for stack in pool.idle.values() for c, _ in stack])
+        return pool
+
+    def roundtrip(self, pool, key):
+        conn, reused = pool.take(key, lambda: gw.http.client.HTTPConnection("127.0.0.1", self.port, timeout=5))
+        conn.request("GET", "/")
+        r = conn.getresponse(); r.read()
+        pool.give(key, conn, r)
+        return conn, reused
+
+    def test_reused_for_the_same_key_only(self):
+        pool = self.pool()
+        c1, r1 = self.roundtrip(pool, "k")
+        c2, r2 = self.roundtrip(pool, "k")
+        c3, r3 = self.roundtrip(pool, "other")
+        self.assertEqual((r1, r2, r3), (False, True, False))
+        self.assertIs(c1, c2)
+        self.assertIsNot(c2, c3)
+
+    def test_closed_by_server_or_idle_too_long_is_not_reused(self):
+        pool = self.pool()
+        conn, _ = self.roundtrip(pool, "k")
+        conn.sock.shutdown(socket.SHUT_RD)  # what a server's close looks like: readable, end of file
+        self.assertFalse(self.roundtrip(pool, "k")[1])
+        self.roundtrip(pool, "k")
+        with mock.patch.object(gw, "POOL_IDLE_S", 0.0):
+            self.assertFalse(self.roundtrip(pool, "k")[1])
+
+    def test_server_asking_to_close_is_not_pooled(self):
+        pool = self.pool()
+        KeepAlive.close_next = True
+        try:
+            self.roundtrip(pool, "k")
+        finally:
+            KeepAlive.close_next = False
+        self.assertEqual(pool.idle.get("k", []), [])
+
+    def test_log_write_retries_a_stale_reused_connection_once(self):
+        calls = []
+
+        class Stale:
+            sock = None
+            def request(self, *a, **k):
+                calls.append("stale")
+                raise gw.http.client.RemoteDisconnected("closed")
+            def close(self): pass
+
+        real_take = gw.ConnPool.take
+        state = {"first": True}
+
+        def take(self, key, make):
+            if state["first"]:
+                state["first"] = False
+                return Stale(), True
+            return real_take(self, key, lambda: gw.http.client.HTTPConnection("127.0.0.1", self_port, timeout=5))
+        self_port = self.port
+        with mock.patch.object(gw.ConnPool, "take", take):
+            status, _ = gw.s3_request("PUT", "k", b"x")
+        for stack in gw.CONNS.idle.values():
+            for c, _ in stack:
+                c.close()
+        gw.CONNS.idle.clear()
+        self.assertEqual((status, calls), (200, ["stale"]))
+
+    def test_log_write_does_not_retry_a_fresh_connection(self):
+        class Fresh:
+            sock = None
+            def request(self, *a, **k):
+                raise gw.http.client.RemoteDisconnected("closed")
+            def close(self): pass
+        with mock.patch.object(gw.ConnPool, "take", lambda self, key, make: (Fresh(), False)):
+            with self.assertRaises(gw.http.client.RemoteDisconnected):
+                gw.s3_request("PUT", "k", b"x")
 
 
 if __name__ == "__main__":
