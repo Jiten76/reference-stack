@@ -263,7 +263,11 @@ awaits its own owner sign-off.
    after its receipt is flushed to the region's decision log (one flush shared by all
    waiting decisions). Measured on the owner's laptop, idle: 2.9 ms median, 5.1 ms p99,
    far more under load. The gateway needs a `check()` timeout; on timeout the call is
-   blocked (`check_unavailable`), never forwarded.
+   blocked (`check_unavailable`), never forwarded. Anumati decision 0006 (owner,
+   2026-12-21) splits its latency target: 5 ms p99 applies to the decision, not the
+   durable answer. Its published durable commit curve on the owner's laptop: answer p50
+   7.7 to 37.5 ms and p99 23 to 146 ms at 200 to 2,000 decisions/s offered (Anumati
+   `docs/benchmarks.md`). The timeout is sized from that curve, not from 5 ms.
 2. **One `action_id` per money-moving call, for its whole life.**
    - On a timeout or a lost answer, block; never forward.
    - A retry must reuse the same `action_id`. If the first attempt reached Anumati's log,
@@ -279,7 +283,11 @@ awaits its own owner sign-off.
      money-moving call with no key is blocked.
    - `action_id` = 64 lowercase hex: SHA-256 over the domain-separation prefix
      `anumati.action-id/0`, a 0x00 byte, then the canonical JSON of
-     `{"principal": <mapped agent principal>, "key": <agent's key>}`. Required, not
+     `{"key": <agent's key>, "principal": <mapped agent principal>}`, where canonical
+     means Anumati's encoding: keys sorted, no spaces, ASCII only (every non-ASCII
+     character as a `\u` escape). The ASCII rule matters: for the key `klé-一` the
+     unescaped form gives a different id, so two implementations would disagree on
+     whether a retry is a retry. The contract's vectors include that key. Required, not
      cosmetic: `action_id` is written into every receipt the second line reads, and
      receipts carry only a salted `principal_ref`, so neither the raw principal nor the
      raw key may appear in `action_id`. Deriving from the authenticated principal also
@@ -299,6 +307,24 @@ awaits its own owner sign-off.
    decider, fits Anumati's region shares (SPEC B4). How Yukti instructions reach every
    gateway instance stays reference-stack's to design. The proposed design is
    `docs/gateway-scale-design.md` (not built, owner review pending).
+
+### Anumati's gateway contract (pinned)
+
+Anumati publishes `contract/gateway-contract.json` (schema
+`anumati.gateway-contract/0`): 17 ordered cases run through its real `check()` and
+durable log, each with the exact action, the expected verdict and reason, and the
+sealed receipt, plus the action_id vectors. reference-stack pins its SHA-256 in
+`docs/anumati-contract.pin` (Anumati commit 50cd5c6); smoke check CONTRACT-1 reads the
+file from the Anumati checkout, fails on any change, and recomputes the vectors with
+its own implementation. A new hash is reviewed by both sides. Not yet checked: that the
+gateway builds each case's action, because the gateway has no action builder until
+`check()` is wired.
+
+Where the contract differs from section 2 as written (it follows the proposals above,
+so these change only if the owner approves them):
+- `action_id` is the derived id of item 3, not the per-call `request_id`.
+- The time field is `client_ts_us`, integer microseconds, not `client_ts`.
+- `region` is not a field of the action; it selects which region's decider receives it.
 
 ## 10. Changing this file
 

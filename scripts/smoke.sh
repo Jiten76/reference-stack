@@ -50,6 +50,8 @@ if [ -z "$NET_UP" ] && [ "$NET_GW" = "postgres,keycloak,minio,yukti" ]; then net
 # second process), log-object rules, shared counters, connection reuse, egress address
 # rules, TLS context reuse, pool-wide Yukti backoff.
 if python3 -I gateway/test_units.py >/dev/null 2>"$tmp/units.err"; then unit1=PASS; else unit1=FAIL; fi
+# CONTRACT-1: Anumati's gateway contract is the pinned one (read from the Anumati checkout).
+python3 -I scripts/check_contract.py > "$tmp/contract1.json" 2>"$tmp/contract1.err" || true
 UNIT1=$(grep -E "^(Ran|OK|FAILED)" "$tmp/units.err" | tr '\n' ' ')
 
 set +e
@@ -126,6 +128,9 @@ d["checks"][0:0] = [
     {"id": "UNIT-1", "proves": "gateway unit tests: instruction store shared by workers (incl. a real second process), log-object rules, shared counters, connection reuse, egress rules, TLS context reuse, pool-wide Yukti backoff",
      "result": unit1, "detail": unit1d.strip()},
 ]
+c1 = load("contract1.json")
+d["checks"].append({"id": "CONTRACT-1", "proves": c1.get("about", "Anumati contract pin"), "result": c1.get("result", "FAIL"),
+                    "detail": {k: c1[k] for k in ("checks", "observed", "detail", "error") if c1.get(k)}})
 p1 = load("pool1.json")
 d["checks"].append({"id": "POOL-1", "proves": p1.get("about", "worker restart"), "result": p1.get("result", "FAIL"),
                     "detail": {k: p1[k] for k in ("checks", "observed", "error") if p1.get(k)}})

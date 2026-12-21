@@ -1,0 +1,7 @@
+# Anumati's gateway contract, pinned. scripts/check_contract.py (smoke check CONTRACT-1)
+# reads the file from the Anumati checkout and fails if its SHA-256 differs from this.
+# A new hash is reviewed by both sides before this line changes.
+path=../anumati/contract/gateway-contract.json
+sha256=73936d04d0f1955235d85d54a23dfeb8513fc14579f613843f42e4f9f74277d8
+anumati_commit=50cd5c6
+pinned=2026-12-21
