@@ -323,7 +323,7 @@ Anumati publishes `contract/gateway-contract.json` (schema
 `anumati.gateway-contract/0`): 17 ordered cases run through its real `check()` and
 durable log, each with the exact action, the expected verdict and reason, and the
 sealed receipt, plus the action_id vectors. reference-stack pins its SHA-256 in
-`docs/anumati-contract.pin` (Anumati commit 50cd5c6); smoke check CONTRACT-1 reads the
+`docs/anumati-contract.pin` (Anumati commit 4edb61f); smoke check CONTRACT-1 reads the
 file from the Anumati checkout, fails on any change, and recomputes the vectors with
 its own implementation. A new hash is reviewed by both sides. Not yet checked: that the
 gateway builds each case's action, because the gateway has no action builder until
