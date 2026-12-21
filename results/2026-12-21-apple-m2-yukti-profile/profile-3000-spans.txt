@@ -1,0 +1,90 @@
+3000 spans: wall 4.45 ms/span, cpu 4.40 ms/span (includes the test client)
+         15168127 function calls (15102126 primitive calls) in 13.315 seconds
+
+   Ordered by: cumulative time
+   List reduced from 606 to 45 due to restriction <45>
+
+   ncalls  tottime  percall  cumtime  percall filename:lineno(function)
+3001/3000    0.014    0.000   13.351    0.004 /usr/local/lib/python3.13/site-packages/httpx/_client.py:1123(post)
+     3000    0.010    0.000   13.346    0.004 /usr/local/lib/python3.13/site-packages/starlette/testclient.py:493(request)
+     3000    0.007    0.000   12.918    0.004 /usr/local/lib/python3.13/site-packages/httpx/_client.py:771(request)
+     3000    0.012    0.000   12.454    0.004 /usr/local/lib/python3.13/site-packages/httpx/_client.py:879(send)
+    24000    0.046    0.000   11.376    0.000 /usr/local/lib/python3.13/site-packages/anyio/from_thread.py:459(start_task_soon)
+    24000    0.084    0.000   11.097    0.000 /usr/local/lib/python3.13/site-packages/anyio/from_thread.py:291(_spawn_task_from_thread)
+    21000    0.052    0.000   10.830    0.001 /usr/local/lib/python3.13/site-packages/anyio/from_thread.py:332(call)
+    24000    0.116    0.000   10.666    0.000 /usr/local/lib/python3.13/site-packages/anyio/from_thread.py:96(run_sync)
+     3000    0.007    0.000   10.018    0.003 /usr/local/lib/python3.13/site-packages/httpx/_client.py:930(_send_handling_auth)
+     3000    0.007    0.000    9.998    0.003 /usr/local/lib/python3.13/site-packages/httpx/_client.py:964(_send_handling_redirects)
+     3000    0.057    0.000    9.987    0.003 /usr/local/lib/python3.13/site-packages/httpx/_client.py:1001(_send_single_request)
+    79387    0.291    0.000    9.974    0.000 /usr/local/lib/python3.13/asyncio/base_events.py:1981(_run_once)
+     3000    0.097    0.000    9.566    0.003 /usr/local/lib/python3.13/site-packages/starlette/testclient.py:234(handle_request)
+   110021    0.084    0.000    9.402    0.000 /usr/local/lib/python3.13/asyncio/events.py:87(_run)
+    24000    0.104    0.000    9.343    0.000 /usr/local/lib/python3.13/site-packages/anyio/_backends/_asyncio.py:2828(run_sync_from_thread)
+   110021    0.128    0.000    8.179    0.000 {method 'run' of '_contextvars.Context' objects}
+    39000    0.076    0.000    6.113    0.000 /usr/local/lib/python3.13/site-packages/anyio/_core/_tasks.py:322(_run_coro)
+    39000    0.118    0.000    5.785    0.000 /usr/local/lib/python3.13/site-packages/anyio/from_thread.py:242(_call_func)
+     9000    0.018    0.000    5.004    0.001 /usr/local/lib/python3.13/site-packages/starlette/testclient.py:362(run_app)
+     9000    0.010    0.000    4.917    0.001 /usr/local/lib/python3.13/site-packages/fastapi/applications.py:1203(__call__)
+     9000    0.007    0.000    4.879    0.001 /usr/local/lib/python3.13/site-packages/starlette/applications.py:92(__call__)
+     9000    0.006    0.000    4.872    0.001 /usr/local/lib/python3.13/site-packages/starlette/middleware/errors.py:149(__call__)
+     9000    0.006    0.000    4.866    0.001 /usr/local/lib/python3.13/site-packages/fastapi/telemetry/_asgi.py:162(__call__)
+     9000    0.010    0.000    4.860    0.001 /usr/local/lib/python3.13/site-packages/fastapi/_body_limit.py:78(__call__)
+     9000    0.010    0.000    4.847    0.001 /usr/local/lib/python3.13/site-packages/starlette/middleware/exceptions.py:47(__call__)
+18000/9000    0.023    0.000    4.833    0.001 /usr/local/lib/python3.13/site-packages/starlette/_exception_handler.py:31(wrapped_app)
+     9000    0.011    0.000    4.822    0.001 /usr/local/lib/python3.13/site-packages/fastapi/middleware/asyncexitstack.py:15(__call__)
+     9000    0.022    0.000    4.807    0.001 /usr/local/lib/python3.13/site-packages/starlette/routing.py:693(__call__)
+     9000    0.022    0.000    4.715    0.001 /usr/local/lib/python3.13/site-packages/fastapi/routing.py:2944(app)
+     9000    0.006    0.000    4.624    0.001 /usr/local/lib/python3.13/site-packages/fastapi/routing.py:1365(handle)
+     9000    0.023    0.000    4.617    0.001 /usr/local/lib/python3.13/site-packages/starlette/routing.py:294(handle)
+     9000    0.008    0.000    4.555    0.001 /usr/local/lib/python3.13/site-packages/fastapi/routing.py:155(app)
+     9000    0.035    0.000    3.655    0.000 /usr/local/lib/python3.13/site-packages/fastapi/routing.py:158(app)
+     3000    0.047    0.000    3.018    0.001 /usr/local/lib/python3.13/site-packages/fastapi/routing.py:445(app)
+     3000    0.012    0.000    2.788    0.001 /usr/local/lib/python3.13/site-packages/fastapi/routing.py:379(run_endpoint_function)
+     3000    0.035    0.000    2.768    0.001 /usr/local/lib/python3.13/site-packages/yukti/serve/api.py:1741(ingest_traces)
+     3000    0.059    0.000    2.455    0.001 /usr/local/lib/python3.13/site-packages/yukti/serve/api.py:1090(judge_span)
+     9000    0.011    0.000    2.409    0.000 {method 'join' of 'bytes' objects}
+     3000    0.004    0.000    2.406    0.001 /usr/local/lib/python3.13/site-packages/httpx/_models.py:876(read)
+     6000    0.024    0.000    2.396    0.000 /usr/local/lib/python3.13/site-packages/httpx/_models.py:884(iter_bytes)
+     6000    0.021    0.000    2.332    0.000 /usr/local/lib/python3.13/site-packages/httpx/_models.py:935(iter_raw)
+     6000    0.005    0.000    2.242    0.000 /usr/local/lib/python3.13/site-packages/httpx/_client.py:152(__iter__)
+     6000    0.010    0.000    2.236    0.000 /usr/local/lib/python3.13/site-packages/starlette/testclient.py:376(iter_body)
+     9000    0.089    0.000    1.764    0.000 /usr/local/lib/python3.13/site-packages/yukti/core/evidence/chain_file.py:240(write)
+    24000    0.056    0.000    1.422    0.000 /usr/local/lib/python3.13/site-packages/anyio/_backends/_asyncio.py:2835(wrapper)
+
+
+
+         15168127 function calls (15102126 primitive calls) in 13.315 seconds
+
+   Ordered by: internal time
+   List reduced from 606 to 25 due to restriction <25>
+
+   ncalls  tottime  percall  cumtime  percall filename:lineno(function)
+    79387    0.594    0.000    0.594    0.000 {method 'poll' of 'select.epoll' objects}
+    66044    0.575    0.000    0.577    0.000 {method 'acquire' of '_thread.lock' objects}
+45000/15000    0.333    0.000    0.904    0.000 /usr/local/lib/python3.13/site-packages/yukti/core/evidence/redaction.py:530(walk)
+    30000    0.294    0.000    0.294    0.000 /usr/local/lib/python3.13/json/encoder.py:207(iterencode)
+    79387    0.291    0.000    9.974    0.000 /usr/local/lib/python3.13/asyncio/base_events.py:1981(_run_once)
+    46948    0.253    0.000    0.253    0.000 {method 'recv' of '_socket.socket' objects}
+    14999    0.253    0.000    0.253    0.000 {method 'search' of 're.Pattern' objects}
+    24000    0.195    0.000    0.197    0.000 {method 'send' of '_socket.socket' objects}
+    33022    0.179    0.000    0.179    0.000 {method 'release' of '_thread.lock' objects}
+990000/984000    0.171    0.000    0.247    0.000 {built-in method builtins.isinstance}
+     9000    0.163    0.000    0.174    0.000 {built-in method _io.open}
+    79387    0.151    0.000    0.796    0.000 /usr/local/lib/python3.13/selectors.py:435(select)
+    24000    0.148    0.000    0.789    0.000 /usr/local/lib/python3.13/site-packages/anyio/_backends/_asyncio.py:886(_spawn)
+    45000    0.137    0.000    0.499    0.000 /usr/local/lib/python3.13/concurrent/futures/_base.py:542(set_result)
+    45000    0.132    0.000    1.306    0.000 /usr/local/lib/python3.13/concurrent/futures/_base.py:430(result)
+   110021    0.128    0.000    8.179    0.000 {method 'run' of '_contextvars.Context' objects}
+    24000    0.127    0.000    0.127    0.000 /usr/local/lib/python3.13/json/decoder.py:351(raw_decode)
+     3000    0.125    0.000    0.156    0.000 /usr/local/lib/python3.13/site-packages/starlette/requests.py:255(body)
+    39000    0.118    0.000    5.785    0.000 /usr/local/lib/python3.13/site-packages/anyio/from_thread.py:242(_call_func)
+    24000    0.116    0.000   10.666    0.000 /usr/local/lib/python3.13/site-packages/anyio/from_thread.py:96(run_sync)
+     9000    0.113    0.000    0.113    0.000 {method '__exit__' of '_io._IOBase' objects}
+   306000    0.110    0.000    0.112    0.000 {built-in method builtins.getattr}
+   541965    0.110    0.000    0.110    0.000 {method 'get' of 'dict' objects}
+    39000    0.107    0.000    0.183    0.000 /usr/local/lib/python3.13/site-packages/anyio/_backends/_asyncio.py:428(__enter__)
+    24000    0.104    0.000    9.343    0.000 /usr/local/lib/python3.13/site-packages/anyio/_backends/_asyncio.py:2828(run_sync_from_thread)
+
+
+
+ledger lines: 9601
