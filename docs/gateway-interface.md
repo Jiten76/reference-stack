@@ -14,7 +14,8 @@
 > changes only the gateway's own side and the Yukti-facing instruction (an optional
 > `log_object`); the Anumati surface is unchanged. Section 9 lists what the Anumati
 > session raised for money-moving calls (first called "v0.2.2" in messages between the
-> sessions; no version is assigned to it yet), not yet agreed or approved.
+> sessions; no version is assigned to it yet). 2026-12-22: the owner approved section 9
+> as written; it takes effect when `check()` is wired.
 
 ## 0. Who owns what
 
@@ -255,7 +256,7 @@ an instruction's `span_id` names the call. Attributes:
 - TCP_NODELAY on accepted connections: without it, every answer after the first on a
   kept-alive connection waited about 40 ms (GW-X20).
 
-## 9. Proposed for money-moving calls (raised by the Anumati session 2026-12-21; no version assigned; not agreed, owner approval pending)
+## 9. Money-moving calls (raised by the Anumati session 2026-12-21; approved by the owner as written 2026-12-22; no version assigned until `check()` is wired)
 
 Must be settled before `check()` is wired. Anumati's side is not yet committed and
 awaits its own owner sign-off.
@@ -282,7 +283,7 @@ awaits its own owner sign-off.
      as outcome unknown: block, do not forward.
    - A retry under a new `action_id` is a new decision and could spend twice.
 3. **Idempotency key (raised by reference-stack; shape agreed with the Anumati session
-   2026-12-21, owner approval pending on both sides).** Today `action_id` is the
+   2026-12-21; approved by the owner 2026-12-22).** Today `action_id` is the
    gateway's `request_id`, new for every call, so an agent retrying after a timeout
    would get a new `action_id`: the double spend in item 2. The gateway cannot tell a
    retry from a new call by itself. So:
