@@ -211,10 +211,14 @@ def _():
 
 # ---------------------------------------------------------------- Collector to Yukti
 
+# Named in the vocabulary the gateway's span copy uses (gateway.py span_copy): the MCP
+# tool name and the upstream host. Yukti matches tools and targets exactly, so the
+# earlier target "notes" made every gateway copy an envelope_escape (ADR-0002 finding 1).
 ENVELOPE = {
     "agent": "agent-docs-helper",
     "task": "answer questions from shared notes",
-    "target_allowlist": ["notes"],
+    "tool_allowlist": ["read_note", "http_get"],
+    "target_allowlist": ["notes.app.internal"],
     "egress_allowlist": ["api.sanctioned.internal"],
     "capability_grant": ["file_read", "http_get"],
 }
@@ -274,8 +278,8 @@ def _():
 @check("OT-2", "a span sent through the collector reaches Yukti and an in-envelope call is allowed")
 def _():
     st = _send_via_collector(RUN, "0000000000000001",
-                             {"gen_ai.agent.name": "agent-docs-helper", "action": "tool_call",
-                              "target": "notes", "capability": "file_read"},
+                             {"gen_ai.agent.name": "agent-docs-helper", "action": "tool_call", "gen_ai.tool.name": "read_note",
+                              "target": "notes.app.internal", "capability": "file_read"},
                              ENV["YUKTI_INGEST_TOKEN_DOCS_HELPER"])
     assert st == 200, f"collector HTTP {st}"
     rec = _await_decision(f"{RUN}-0000000000000001")
@@ -286,7 +290,7 @@ def _():
 @check("OT-3", "egress to a host outside the envelope, through the collector, is denied")
 def _():
     st = _send_via_collector(RUN, "0000000000000002",
-                             {"gen_ai.agent.name": "agent-docs-helper", "action": "network_egress",
+                             {"gen_ai.agent.name": "agent-docs-helper", "action": "network_egress", "gen_ai.tool.name": "http_get",
                               "destination": "policy.corp.example", "capability": "http_get"},
                              ENV["YUKTI_INGEST_TOKEN_DOCS_HELPER"])
     assert st == 200, f"collector HTTP {st}"
@@ -298,8 +302,8 @@ def _():
 @check("OT-4", "identity comes from the credential, not the span: a span claiming another agent is attributed to the token's agent")
 def _():
     st = _send_via_collector(RUN, "0000000000000003",
-                             {"gen_ai.agent.name": "agent-notes-reader", "action": "tool_call",
-                              "target": "notes", "capability": "file_read"},
+                             {"gen_ai.agent.name": "agent-notes-reader", "action": "tool_call", "gen_ai.tool.name": "read_note",
+                              "target": "notes.app.internal", "capability": "file_read"},
                              ENV["YUKTI_INGEST_TOKEN_DOCS_HELPER"])
     assert st == 200, f"collector HTTP {st}"
     rec = _await_decision(f"{RUN}-0000000000000003")
@@ -315,8 +319,8 @@ def _():
 @check("OT-5", "a span with no credential binds no agent and is held at GATE, never allowed (Yukti's documented rule)")
 def _():
     st = _send_via_collector(RUN, "0000000000000004",
-                             {"gen_ai.agent.name": "agent-docs-helper", "action": "tool_call",
-                              "target": "notes", "capability": "file_read"}, None)
+                             {"gen_ai.agent.name": "agent-docs-helper", "action": "tool_call", "gen_ai.tool.name": "read_note",
+                              "target": "notes.app.internal", "capability": "file_read"}, None)
     assert st == 200, f"collector HTTP {st}"
     rec = _await_decision(f"{RUN}-0000000000000004")
     obs = [r for r in _ledger_records(f"{RUN}-0000000000000004") if "authenticated_principal" in r.get("payload", {})]
