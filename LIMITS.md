@@ -41,8 +41,11 @@ Reference stack, production-equivalent components, laboratory scale. Not product
 - **Refusals before any check are not logged.** A call refused because the log is
   unwritable, or because 64 calls are already in flight, gets HTTP 503 and leaves no log
   line; the gateway counts them in `/healthz`. Nothing was forwarded for them.
-- **Instructions have no lift and live per state directory.** An applied instruction
-  blocks that principal and target until the gateway's state directory is replaced.
+- **Instructions live per state directory.** From interface v0.3 an instruction stops
+  blocking at its `expires_at`, or when the instruction credential lifts it
+  (`POST /v1/enforcement/lifts`). An instruction with no `expires_at` that is never
+  lifted blocks that principal and target until the gateway's state directory is
+  replaced. Expired and lifted instructions stay in the file; nothing compacts it yet.
   Each test run uses a fresh one (`GATEWAY_RUN`); earlier ones stay in the volume.
 - **Egress denial is by address, configured per deployment.** Loopback, link-local
   (cloud metadata), unspecified and multicast are always denied, plus the control-plane

@@ -149,13 +149,15 @@ class LogObjectRules(unittest.TestCase):
                 "target": "x.example", "issued_at": "t", "reason": "r", **kw}
 
     def test_line_of_this_pool_and_span_is_accepted_and_kept(self):
-        key = f"gw-test-b/2026-12-21/17/{self.rid}.jsonl"
+        key = f"gw-test-b/agent-docs-helper/{'0' * 16}/2026-12-21/17/{self.rid}.jsonl"
         status, doc = self.store.apply(self.instr(log_object=key), "yukti")
         self.assertEqual((status, doc["applied"]["log_object"]), (201, key))
 
     def test_other_pool_wrong_span_and_malformed_are_refused(self):
-        for key, span in ((f"gw-other-a/2026-12-21/17/{self.rid}.jsonl", None),
-                          (f"gw-test-a/2026-12-21/17/{self.rid}.jsonl", "0" * 16),
+        t16 = "0123456789abcdef"
+        for key, span in ((f"gw-other-a/a/{t16}/2026-12-21/17/{self.rid}.jsonl", None),
+                          (f"gw-test-a/a/{t16}/2026-12-21/17/{self.rid}.jsonl", "0" * 16),
+                          (f"gw-test-a/2026-12-21/17/{self.rid}.jsonl", None),  # the v0.2.2 layout
                           ("../../etc/passwd", None), (17, None)):
             kw = {"log_object": key}
             if span:
@@ -172,6 +174,239 @@ class LogObjectRules(unittest.TestCase):
         attrs = {a["key"]: a["value"]["stringValue"] for a in sent[0]["resourceSpans"][0]["scopeSpans"][0]["spans"][0]["attributes"]}
         self.assertEqual(attrs["gateway.log_object"], gw.GatewayLog.key_for(rec))
         self.assertTrue(gw.LOG_OBJECT_RE.fullmatch(attrs["gateway.log_object"]))
+
+
+class LogKeyLayout(unittest.TestCase):
+    """v0.3: <gateway_id>/<principal>/<target_id>/<YYYY-MM-DD>/<HH>/<request_id>.jsonl."""
+
+    rid = "cd" * 16
+    ts = "2026-12-22T09:05:06.123456Z"
+
+    def key(self, principal, target):
+        return gw.GatewayLog.key_for({"ts": self.ts, "request_id": self.rid, "principal": principal, "target": target})
+
+    def test_principal_and_target_folders(self):
+        tid = gw.hashlib.sha256("notes.app.internal".encode("utf-8")).hexdigest()[:16]
+        self.assertEqual(self.key("agent-docs-helper", "Notes.App.Internal"),
+                         f"gw-test-a/agent-docs-helper/{tid}/2026-12-22/09/{self.rid}.jsonl")
+        self.assertEqual(gw.target_segment("NOTES.app.internal"), tid)
+
+    def test_none_and_other(self):
+        self.assertEqual(self.key(None, None), f"gw-test-a/_none/_none/2026-12-22/09/{self.rid}.jsonl")
+        for odd in ("Agent-Upper", "../x", "a/b", "_none", ".hidden", "-dash", "x" * 65, ""):
+            self.assertEqual(gw.principal_segment(odd), "_other", odd)
+        self.assertEqual(gw.principal_segment("a" * 64), "a" * 64)
+        self.assertEqual(gw.principal_segment("svc.agent_1-x"), "svc.agent_1-x")
+
+    def test_every_key_the_gateway_builds_is_accepted_by_log_object_re(self):
+        for p, t in (("agent-docs-helper", "x.example"), (None, None), ("Bad Name", "x.example"), ("a", None)):
+            m = gw.LOG_OBJECT_RE.fullmatch(self.key(p, t))
+            self.assertTrue(m, (p, t))
+            self.assertEqual(m.group("rid"), self.rid)
+
+    def test_log_object_re_refuses_the_old_layout_and_traversal(self):
+        t16 = "0123456789abcdef"
+        for bad in (f"gw-test-a/2026-12-22/09/{self.rid}.jsonl",
+                    f"gw-test-a/../{t16}/2026-12-22/09/{self.rid}.jsonl",
+                    f"gw-test-a/a/../2026-12-22/09/{self.rid}.jsonl",
+                    f"gw-test-a/a/{t16}/../09/{self.rid}.jsonl",
+                    f"gw-test-a/a/{t16}/2026-12-22/../{self.rid}.jsonl",
+                    f"gw-test-a/./{t16}/2026-12-22/09/{self.rid}.jsonl",
+                    f"gw-test-a/_probe/{t16}/2026-12-22/09/{self.rid}.jsonl",
+                    f"gw-test-a/a/{t16.upper()}/2026-12-22/09/{self.rid}.jsonl",
+                    f"gw-test-a/a/{t16[:15]}/2026-12-22/09/{self.rid}.jsonl",
+                    f"gw-test/a/{t16}/2026-12-22/09/{self.rid}.jsonl"):
+            self.assertIsNone(gw.LOG_OBJECT_RE.fullmatch(bad), bad)
+
+
+def utc(t):
+    return gw.dt.datetime.fromtimestamp(t, gw.dt.timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
+
+
+class Expiry(unittest.TestCase):
+    """v0.3: an instruction with expires_at blocks only before it, by the gateway's clock."""
+
+    def setUp(self):
+        self.path = os.path.join(tempfile.mkdtemp(), "i.jsonl")
+        self.store = gw.Instructions(self.path)
+
+    def instr(self, iid, target="e.example", **kw):
+        return {"v": "0.3", "instruction_id": iid, "span_id": "0" * 16, "principal": "a", "target": target,
+                "issued_at": "2026-12-22T10:00:00.000000Z", "reason": "test", **kw}
+
+    def test_expires_at_must_be_a_time_after_issued_at(self):
+        for bad in ("soon", "2026-12-22T10:00:00", "2026-12-22 10:00:01Z", "2026-13-01T00:00:00Z",
+                    "2026-12-22T10:00:00.000000Z", "2026-12-22T09:59:59.999999Z", 1766400000):
+            self.assertEqual(self.store.apply(self.instr(gw.uuid.uuid4().hex, expires_at=bad), "yukti")[0], 400, bad)
+        self.assertEqual(self.store.apply({**self.instr("x1", expires_at="2026-12-22T10:00:01Z"),
+                                           "issued_at": "t"}, "yukti")[0], 400)
+        status, doc = self.store.apply(self.instr("x2", expires_at="2026-12-22T10:00:00.000001Z"), "yukti")
+        self.assertEqual((status, doc["applied"]["instruction"]["expires_at"]), (201, "2026-12-22T10:00:00.000001Z"))
+        self.assertEqual(self.store.count(), 1)
+
+    def test_versions_accepted(self):
+        for v in ("0.2", "0.2.1", "0.2.2", "0.3"):
+            self.assertEqual(self.store.apply({**self.instr(f"v{v}", target=f"{v}.example"), "v": v}, "yukti")[0], 201, v)
+        self.assertEqual(self.store.apply({**self.instr("v04"), "v": "0.4"}, "yukti")[0], 400)
+
+    def test_expires_at_is_part_of_the_instruction(self):
+        self.assertEqual(self.store.apply(self.instr("c1", expires_at="2026-12-22T10:15:00Z"), "yukti")[0], 201)
+        self.assertEqual(self.store.apply(self.instr("c1", expires_at="2026-12-22T10:15:00Z"), "yukti")[0], 200)
+        self.assertEqual(self.store.apply(self.instr("c1", expires_at="2026-12-22T10:30:00Z"), "yukti")[0], 409)
+        self.assertEqual(self.store.apply(self.instr("c1"), "yukti")[0], 409)
+
+    def test_blocked_before_expiry_not_after_on_the_real_clock(self):
+        now = time.time()
+        live = {**self.instr("r1"), "issued_at": utc(now), "expires_at": utc(now + 1.0)}
+        self.assertEqual(self.store.apply(live, "yukti")[0], 201)
+        self.assertEqual(self.store.match("a", "E.example")["instruction"]["instruction_id"], "r1")
+        time.sleep(max(0.0, now + 1.05 - time.time()))
+        self.assertIsNone(self.store.match("a", "e.example"))
+
+    def test_boundary_on_a_set_clock(self):
+        self.store.apply(self.instr("b1", expires_at="2026-12-22T10:15:00Z"), "yukti")
+        exp = gw.parse_time("2026-12-22T10:15:00Z")
+        with mock.patch.object(gw.time, "time", return_value=exp - 0.000001):
+            self.assertIsNotNone(self.store.match("a", "e.example"))
+        with mock.patch.object(gw.time, "time", return_value=exp):
+            self.assertIsNone(self.store.match("a", "e.example"))
+
+    def test_no_expires_at_never_expires(self):
+        self.store.apply(self.instr("n1"), "yukti")
+        with mock.patch.object(gw.time, "time", return_value=gw.parse_time("2099-01-01T00:00:00Z")):
+            self.assertEqual(self.store.match("a", "e.example")["instruction"]["instruction_id"], "n1")
+
+    def test_new_instruction_after_expiry_blocks_again_at_every_worker(self):
+        self.assertEqual(self.store.apply(self.instr("old", expires_at="2026-12-22T10:00:01Z"), "yukti")[0], 201)
+        other = gw.Instructions(self.path)  # another worker of the pool
+        self.assertIsNone(self.store.match("a", "e.example"))
+        self.assertIsNone(other.match("a", "e.example"))
+        self.assertEqual(other.apply({**self.instr("new"), "issued_at": utc(time.time()),
+                                      "expires_at": utc(time.time() + 600)}, "yukti")[0], 201)
+        self.assertEqual(self.store.match("a", "e.example")["instruction"]["instruction_id"], "new")
+        self.assertEqual(gw.Instructions(self.path).match("a", "e.example")["instruction"]["instruction_id"], "new")
+
+
+class Lift(unittest.TestCase):
+    """v0.3: POST /v1/enforcement/lifts ends an instruction at every worker."""
+
+    def setUp(self):
+        self.path = os.path.join(tempfile.mkdtemp(), "i.jsonl")
+        self.store = gw.Instructions(self.path)
+        self.store.apply({"v": "0.3", "instruction_id": "L1", "span_id": "0" * 16, "principal": "a",
+                          "target": "l.example", "issued_at": "2026-12-22T10:00:00Z", "reason": "deny"}, "yukti")
+
+    def lines(self):
+        with open(self.path) as f:
+            return [json.loads(ln) for ln in f if ln.strip()]
+
+    def test_lift_then_duplicate(self):
+        self.assertIsNotNone(self.store.match("a", "l.example"))
+        status, doc = self.store.lift({"v": "0.3", "instruction_id": "L1", "reason": "false positive"}, "yukti")
+        self.assertEqual((status, doc["duplicate"]), (200, False))
+        first = doc["lifted"]
+        self.assertEqual((first["instruction_id"], first["reason"], first["lifted_by"]), ("L1", "false positive", "yukti"))
+        self.assertIsNotNone(gw.parse_time(first["lifted_at"]))
+        self.assertIsNone(self.store.match("a", "l.example"))
+        status, doc = self.store.lift({"v": "0.3", "instruction_id": "L1", "reason": "again"}, "other")
+        self.assertEqual((status, doc), (200, {"lifted": first, "duplicate": True}))
+        self.assertEqual([ln["event"] for ln in self.lines()], ["applied", "lifted"])
+        snap = self.store.snapshot()[0]
+        self.assertEqual((snap["lifted_at"], snap["lift_reason"], snap["lifted_by"]),
+                         (first["lifted_at"], "false positive", "yukti"))
+
+    def test_unknown_and_malformed(self):
+        self.assertEqual(self.store.lift({"v": "0.3", "instruction_id": "nope", "reason": "r"}, "yukti")[0], 404)
+        for body in ({"instruction_id": "L1", "reason": "r"}, {"v": "0.3", "reason": "r"},
+                     {"v": "0.3", "instruction_id": "L1"}, {"v": "0.3", "instruction_id": 1, "reason": "r"},
+                     {"v": "0.3", "instruction_id": "L1", "reason": ""}, {"v": "0.2.2", "instruction_id": "L1", "reason": "r"}):
+            self.assertEqual(self.store.lift(body, "yukti")[0], 400, body)
+        self.assertEqual([ln["event"] for ln in self.lines()], ["applied"])
+
+    def test_expired_instruction_can_be_lifted(self):
+        self.store.apply({"v": "0.3", "instruction_id": "L2", "span_id": "0" * 16, "principal": "a", "target": "m.example",
+                          "issued_at": "2026-12-22T10:00:00Z", "expires_at": "2026-12-22T10:00:01Z", "reason": "d"}, "yukti")
+        self.assertEqual(self.store.lift({"v": "0.3", "instruction_id": "L2", "reason": "r"}, "yukti")[0], 200)
+
+    def test_lift_is_persisted_and_seen_by_another_worker(self):
+        other = gw.Instructions(self.path)
+        self.assertIsNotNone(other.match("a", "l.example"))
+        self.store.lift({"v": "0.3", "instruction_id": "L1", "reason": "r"}, "yukti")
+        self.assertIsNone(other.match("a", "l.example"))
+        self.assertEqual(other.lift({"v": "0.3", "instruction_id": "L1", "reason": "x"}, "yukti")[1]["duplicate"], True)
+        fresh = gw.Instructions(self.path)
+        self.assertIsNone(fresh.match("a", "l.example"))
+        self.assertIsNotNone(fresh.snapshot()[0]["lifted_at"])
+
+    def test_new_instruction_after_lift_blocks_again(self):
+        self.store.lift({"v": "0.3", "instruction_id": "L1", "reason": "r"}, "yukti")
+        self.store.apply({"v": "0.3", "instruction_id": "L3", "span_id": "0" * 16, "principal": "a",
+                          "target": "l.example", "issued_at": "2026-12-22T11:00:00Z", "reason": "deny"}, "yukti")
+        self.assertEqual(gw.Instructions(self.path).match("a", "l.example")["instruction"]["instruction_id"], "L3")
+
+
+class LiftEndpoint(unittest.TestCase):
+    """The HTTP surface of the lift: the gateway's real handler on a loopback port."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.srv = gw.ThreadingHTTPServer(("127.0.0.1", 0), gw.Handler)
+        cls.srv.daemon_threads = True
+        threading.Thread(target=cls.srv.serve_forever, daemon=True).start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.srv.shutdown()
+        cls.srv.server_close()
+
+    def setUp(self):
+        self.store = gw.Instructions(os.path.join(tempfile.mkdtemp(), "i.jsonl"))
+        for p in (mock.patch.object(gw, "INSTRUCTIONS", self.store),
+                  mock.patch.dict(gw.INSTRUCTION_TOKENS, {"yukti": "secret-yukti"}, clear=True)):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def post(self, path, body, tok="secret-yukti"):
+        conn = gw.http.client.HTTPConnection("127.0.0.1", self.srv.server_address[1], timeout=5)
+        data = body if isinstance(body, bytes) else json.dumps(body).encode()
+        headers = {"Content-Type": "application/json", **({"Authorization": f"Bearer {tok}"} if tok else {})}
+        conn.request("POST", path, data, headers)
+        r = conn.getresponse()
+        doc = json.loads(r.read() or b"null")
+        conn.close()
+        return r.status, doc
+
+    def get(self, path):
+        conn = gw.http.client.HTTPConnection("127.0.0.1", self.srv.server_address[1], timeout=5)
+        conn.request("GET", path, headers={"Authorization": "Bearer secret-yukti"})
+        r = conn.getresponse()
+        doc = json.loads(r.read())
+        conn.close()
+        return r.status, doc
+
+    def test_lift_over_http(self):
+        s, _ = self.post("/v1/instructions", {"v": "0.3", "instruction_id": "H1", "span_id": "0" * 16, "principal": "a",
+                                              "target": "h.example", "issued_at": "2026-12-22T10:00:00Z", "reason": "deny",
+                                              "expires_at": "2026-12-22T10:00:00Z"})
+        self.assertEqual(s, 400)
+        s, _ = self.post("/v1/instructions", {"v": "0.3", "instruction_id": "H1", "span_id": "0" * 16, "principal": "a",
+                                              "target": "h.example", "issued_at": "2026-12-22T10:00:00Z", "reason": "deny"})
+        self.assertEqual(s, 201)
+        body = {"v": "0.3", "instruction_id": "H1", "reason": "false positive"}
+        self.assertEqual(self.post("/v1/enforcement/lifts", body, tok=None)[0], 401)
+        self.assertEqual(self.post("/v1/enforcement/lifts", body, tok="wrong")[0], 401)
+        self.assertEqual(self.post("/v1/enforcement/lifts", [1, 2])[0], 400)
+        self.assertEqual(self.post("/v1/enforcement/lifts", b"{not json")[0], 400)
+        self.assertEqual(self.post("/v1/enforcement/lifts", {"v": "0.3", "instruction_id": "H1"})[0], 400)
+        self.assertEqual(self.post("/v1/enforcement/lifts", {**body, "instruction_id": "nope"})[0], 404)
+        self.assertIsNotNone(self.store.match("a", "h.example"))
+        s1, d1 = self.post("/v1/enforcement/lifts", body)
+        s2, d2 = self.post("/v1/enforcement/lifts", body)
+        self.assertEqual((s1, d1["duplicate"], d1["lifted"]["lifted_by"]), (200, False, "yukti"))
+        self.assertEqual((s2, d2), (200, {"lifted": d1["lifted"], "duplicate": True}))
+        self.assertIsNone(self.store.match("a", "h.example"))
+        s, snap = self.get("/v1/instructions")
+        self.assertEqual((s, snap["instructions"][0]["lifted_at"]), (200, d1["lifted"]["lifted_at"]))
 
 
 class Egress(unittest.TestCase):

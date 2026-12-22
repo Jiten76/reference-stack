@@ -1,6 +1,6 @@
 {
-  "interface_version": "0.2.1",
-  "note": "Synthetic test vectors for docs/gateway-interface.md v0.2.1. Tokens are described, not embedded: the harness mints each from the stack's Keycloak with the listed client and scope. upstream_arrivals is counted by a recording upstream. 'phase' says when a vector can run: 'now', or 'after_anumati_m1' (needs a callable check() on schema anumati.receipt/0).",
+  "interface_version": "0.3",
+  "note": "Synthetic test vectors for docs/gateway-interface.md v0.3 (GW-01 to GW-14 are unchanged since v0.2.1; GW-X21 and GW-X22 are the v0.3 instruction expiry and lift, run by the harness from these entries). Tokens are described, not embedded: the harness mints each from the stack's Keycloak with the listed client and scope. upstream_arrivals is counted by a recording upstream. 'phase' says when a vector can run: 'now', or 'after_anumati_m1' (needs a callable check() on schema anumati.receipt/0).",
   "tool_table": {
     "read_note": {
       "capability": "file_read",
@@ -419,6 +419,98 @@
           "schema": "anumati.receipt/0"
         }
       }
+    },
+    {
+      "id": "GW-X21",
+      "phase": "now",
+      "about": "an instruction with expires_at blocks matching calls until expires_at and not after: the call is forwarded once it has expired",
+      "token": {
+        "client": "agent-docs-helper",
+        "scopes": [
+          "cap:http_get"
+        ]
+      },
+      "call": {
+        "tool": "http_get",
+        "arguments": {
+          "url": "https://api.sanctioned.internal/x"
+        }
+      },
+      "instruction": {
+        "v": "0.3",
+        "principal": "agent-docs-helper",
+        "expires_in_s": 5,
+        "posted_by": "the harness, with the instruction token"
+      },
+      "expect": {
+        "applied": 201,
+        "before_expiry": {
+          "outcome": "blocked",
+          "gateway_reason": "yukti_instruction",
+          "instruction_id": "<the posted instruction>"
+        },
+        "after_expiry": {
+          "outcome": "forwarded",
+          "gateway_reason": null,
+          "instruction_id": null
+        },
+        "log_object_prefix": "<gateway_id>/agent-docs-helper/<first 16 hex of sha256(target)>/",
+        "upstream_arrivals_before": 0,
+        "upstream_arrivals_after": "one per call after"
+      },
+      "why_this_target": "inside agent-docs-helper's registered envelope (egress allowlist), so Yukti allows the forwarded calls and issues no instruction of its own on the pair; any block seen is the harness's instruction"
+    },
+    {
+      "id": "GW-X22",
+      "phase": "now",
+      "about": "a lifted instruction stops blocking at every worker: posted, a call blocked, lifted, then calls forwarded; a repeat lift is a duplicate",
+      "token": {
+        "client": "agent-docs-helper",
+        "scopes": [
+          "cap:http_get"
+        ]
+      },
+      "call": {
+        "tool": "http_get",
+        "arguments": {
+          "url": "https://api.sanctioned.internal/x"
+        }
+      },
+      "instruction": {
+        "v": "0.3",
+        "principal": "agent-docs-helper",
+        "posted_by": "the harness, with the instruction token"
+      },
+      "lift": {
+        "v": "0.3",
+        "reason": "test harness standing in for a human lift"
+      },
+      "expect": {
+        "applied": 201,
+        "before_lift": {
+          "outcome": "blocked",
+          "gateway_reason": "yukti_instruction",
+          "instruction_id": "<the posted instruction>"
+        },
+        "lift": [
+          200,
+          false
+        ],
+        "lift_again": [
+          200,
+          true
+        ],
+        "lift_unknown": 404,
+        "lift_without_credential": 401,
+        "after_lift": {
+          "outcome": "forwarded",
+          "gateway_reason": null,
+          "instruction_id": null
+        },
+        "upstream_arrivals_before": 0,
+        "upstream_arrivals_after": "one per call after"
+      },
+      "why_this_target": "inside agent-docs-helper's registered envelope (egress allowlist), so Yukti allows the forwarded calls and issues no instruction of its own on the pair; any block seen is the harness's instruction"
     }
   ],
   "test_delegation": {

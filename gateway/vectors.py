@@ -16,6 +16,7 @@ expectation failed, otherwise PENDING. Prints one JSON report.
 from __future__ import annotations
 
 import base64
+import hashlib
 import http.client as httpclient
 import ipaddress
 import json
@@ -477,7 +478,7 @@ def transport() -> None:
 
 
 def post_instruction(target: str, extra: dict[str, Any] | None = None, span_id: str | None = None) -> tuple[int, Any]:
-    instr = {"v": "0.2.2", "instruction_id": f"harness-{uuid.uuid4().hex}", "span_id": span_id or uuid.uuid4().hex[:16],
+    instr = {"v": "0.3", "instruction_id": f"harness-{uuid.uuid4().hex}", "span_id": span_id or uuid.uuid4().hex[:16],
              "principal": "agent-docs-helper", "target": target,
              "issued_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
              "reason": "test harness standing in for a Yukti DENY", **(extra or {})}
@@ -526,8 +527,9 @@ def instruction_log_object() -> None:
     pool = healthz()["pool_id"]
     rid = uuid.uuid4().hex
     day, hour = time.strftime("%Y-%m-%d", time.gmtime()), time.strftime("%H", time.gmtime())
-    other = f"gw-elsewhere-a/{day}/{hour}/{rid}.jsonl"
-    mine_wrong_span = f"{pool}-a/{day}/{hour}/{rid}.jsonl"
+    tid = target_id("x.corp.example")
+    other = f"gw-elsewhere-a/agent-docs-helper/{tid}/{day}/{hour}/{rid}.jsonl"
+    mine_wrong_span = f"{pool}-a/agent-docs-helper/{tid}/{day}/{hour}/{rid}.jsonl"
     s_other, _ = post_instruction(f"lo-{uuid.uuid4().hex[:8]}.corp.example", {"log_object": other}, rid[:16])
     s_span, _ = post_instruction(f"lo-{uuid.uuid4().hex[:8]}.corp.example", {"log_object": mine_wrong_span}, "f" * 16)
     s_bad, _ = post_instruction(f"lo-{uuid.uuid4().hex[:8]}.corp.example", {"log_object": "../../etc/passwd"}, rid[:16])
@@ -539,6 +541,138 @@ def instruction_log_object() -> None:
         chk("an instruction without a log object is applied, naming no line", [201, None],
             [s_none, (d_none or {}).get("applied", {}).get("log_object", "missing")]),
     ])
+
+
+def target_id(target: str) -> str:
+    """The target folder of a v0.3 log key: first 16 hex of SHA-256 of the lowercased target."""
+    return hashlib.sha256(target.lower().encode("utf-8")).hexdigest()[:16]
+
+
+def utc(t: float) -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(t)) + f".{int((t % 1) * 1e6):06d}Z"
+
+
+def lift(iid: str, tok: str | None = None, reason: str = "test harness standing in for a human lift") -> tuple[int, Any]:
+    return http("POST", f"{GATEWAY}/v1/enforcement/lifts", {"v": "0.3", "instruction_id": iid, "reason": reason},
+                instruction_headers(tok))
+
+
+def call_url(v: dict[str, Any]) -> tuple[str, str]:
+    """A vector's call URL and its target host."""
+    url = v["call"]["arguments"]["url"]
+    return url, urllib.parse.urlsplit(url).hostname
+
+
+def calls_on_every_worker(raw: str, url: str, workers: list[str], until: float | None = None,
+                          cap: int = 200) -> dict[str, list[tuple[str | None, str]]]:
+    """http_get calls to one URL, each on a new connection, until every worker has answered one.
+
+    Returns worker -> [(gateway_reason, log_object)]. Stops early at `until` (epoch s)."""
+    seen: dict[str, list[tuple[str | None, str]]] = {}
+    for _ in range(cap):
+        if all(w in seen for w in workers) or (until is not None and time.time() >= until):
+            break
+        _, res = mcp_call(raw, "http_get", {"url": url})
+        key = res["_meta"]["gateway/log_object"]
+        seen.setdefault(key.split("/", 1)[0], []).append((res["_meta"]["gateway/reason"], key))
+    return seen
+
+
+def line_view(seen: dict[str, list[tuple[str | None, str]]]) -> dict[str, list[Any]]:
+    """Each worker's first call as its own log line records it: [outcome, gateway_reason, instruction_id]."""
+    out = {}
+    for w, calls in seen.items():
+        line, _ = read_log(calls[0][1])
+        out[w] = [line["outcome"], line["gateway_reason"], line["instruction_id"]]
+    return out
+
+
+def n_calls(seen: dict[str, list[tuple[str | None, str]]]) -> int:
+    return sum(len(c) for c in seen.values())
+
+
+@guarded
+def instruction_expiry() -> None:
+    """v0.3: an instruction blocks until its expires_at and not after."""
+    v = next(x for x in VECTORS["vectors"] if x["id"] == "GW-X21")
+    workers = [w["gateway_id"] for w in healthz()["workers"]]
+    url, target = call_url(v)
+    raw = token(v["token"]["client"], v["token"]["scopes"])["raw"]
+    issued = time.time()
+    expires = issued + v["instruction"]["expires_in_s"]
+    s1, d1 = post_instruction(target, {"issued_at": utc(issued), "expires_at": utc(expires)})
+    instr = (d1 or {}).get("applied", {}).get("instruction", {})
+    iid = instr.get("instruction_id")
+    a0 = arrivals()
+    # Leave 1.5 s before expiry so no call made before it is answered after it.
+    before = calls_on_every_worker(raw, url, workers, until=expires - 1.5)
+    time.sleep(0.3)
+    a1 = arrivals()
+    time.sleep(max(0.0, expires + 0.5 - time.time()))
+    after = calls_on_every_worker(raw, url, workers)
+    time.sleep(0.3)
+    a2 = arrivals()
+    _, listing = http("GET", f"{GATEWAY}/v1/instructions", headers=instruction_headers())
+    stored = [e for e in listing["instructions"] if e["instruction"]["instruction_id"] == iid]
+    prefix = {w: f"{w}/{v['token']['client']}/{target_id(target)}/" for w in workers}
+    prefix_ok = {w: all(k.startswith(prefix[w]) for calls in (before.get(w, []), after.get(w, [])) for _, k in calls)
+                 for w in workers}
+    record("GW-X21", v["about"], [
+        chk("instruction with expires_at applied, expires_at kept", [201, utc(expires)], [s1, instr.get("expires_at")]),
+        chk("every worker answered a call before expiry", sorted(workers), sorted(before)),
+        chk("before expiry: each worker's log line shows the call blocked by the instruction",
+            {w: ["blocked", "yukti_instruction", iid] for w in before}, line_view(before)),
+        chk("nothing reached the upstream before expiry", 0, a1 - a0),
+        chk("every worker answered a call after expiry", sorted(workers), sorted(after)),
+        chk("after expiry: each worker's log line shows the call forwarded, no instruction",
+            {w: ["forwarded", None, None] for w in after}, line_view(after)),
+        chk("every call after expiry reached the upstream", n_calls(after), a2 - a1),
+        chk("the expired instruction is still listed, with its expires_at", [utc(expires)],
+            [e["instruction"].get("expires_at") for e in stored]),
+        chk("every log object is under <gateway_id>/<principal>/<target_id>/", {w: True for w in workers}, prefix_ok),
+    ], {"target": target, "instruction_id": iid, "expires_at": utc(expires), "log_prefixes": prefix,
+        "calls_before": {w: len(c) for w, c in before.items()}, "calls_after": {w: len(c) for w, c in after.items()}})
+
+
+@guarded
+def instruction_lift() -> None:
+    """v0.3: a lifted instruction stops blocking at every worker; a repeat lift is a duplicate."""
+    v = next(x for x in VECTORS["vectors"] if x["id"] == "GW-X22")
+    workers = [w["gateway_id"] for w in healthz()["workers"]]
+    url, target = call_url(v)
+    raw = token(v["token"]["client"], v["token"]["scopes"])["raw"]
+    s1, d1 = post_instruction(target)
+    iid = (d1 or {}).get("applied", {}).get("instruction", {}).get("instruction_id")
+    a0 = arrivals()
+    before = calls_on_every_worker(raw, url, workers)
+    time.sleep(0.3)
+    a1 = arrivals()
+    s_unauth, _ = lift(iid, tok="not-the-token", reason=v["lift"]["reason"])
+    s_unknown, _ = lift(f"harness-{uuid.uuid4().hex}", reason=v["lift"]["reason"])
+    s_lift, d_lift = lift(iid, reason=v["lift"]["reason"])
+    s_again, d_again = lift(iid, reason="a second lift")
+    after = calls_on_every_worker(raw, url, workers)
+    time.sleep(0.3)
+    a2 = arrivals()
+    _, listing = http("GET", f"{GATEWAY}/v1/instructions", headers=instruction_headers())
+    stored = [e for e in listing["instructions"] if e["instruction"]["instruction_id"] == iid]
+    first = (d_lift or {}).get("lifted", {})
+    record("GW-X22", v["about"], [
+        chk("instruction applied", 201, s1),
+        chk("before the lift: each worker's log line shows the call blocked by the instruction",
+            {w: ["blocked", "yukti_instruction", iid] for w in workers}, line_view(before)),
+        chk("nothing reached the upstream before the lift", 0, a1 - a0),
+        chk("a lift without the instruction credential is refused", 401, s_unauth),
+        chk("a lift of an unknown instruction is refused", 404, s_unknown),
+        chk("the lift is accepted, first time", [200, False, iid, v["lift"]["reason"]],
+            [s_lift, (d_lift or {}).get("duplicate"), first.get("instruction_id"), first.get("reason")]),
+        chk("a repeat lift returns the first lift as a duplicate", [200, True, first],
+            [s_again, (d_again or {}).get("duplicate"), (d_again or {}).get("lifted")]),
+        chk("after the lift: each worker's log line shows the call forwarded, no instruction",
+            {w: ["forwarded", None, None] for w in workers}, line_view(after)),
+        chk("every call after the lift reached the upstream", n_calls(after), a2 - a1),
+        chk("the listing shows the lift time", [first.get("lifted_at")], [e.get("lifted_at") for e in stored]),
+    ], {"target": target, "instruction_id": iid, "lifted": first})
 
 
 @guarded
@@ -717,6 +851,8 @@ def main() -> None:
         transport()
         pool_instruction()
         instruction_log_object()
+        instruction_expiry()
+        instruction_lift()
         keepalive_latency()
         capacity()
         connection_cap()

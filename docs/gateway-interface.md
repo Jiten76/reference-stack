@@ -1,4 +1,4 @@
-# Gateway interface (v0.2.2)
+# Gateway interface (v0.3)
 
 > Status 2026-12-21: built in `gateway/` to this version, local only. v0.2 (2026-12-20)
 > was checked by the Anumati session against Anumati's SPEC.md, its addendum and
@@ -16,6 +16,10 @@
 > session raised for money-moving calls (first called "v0.2.2" in messages between the
 > sessions; no version is assigned to it yet). 2026-12-22: the owner approved section 9
 > as written; it takes effect when `check()` is wired.
+> v0.3 (2026-12-22) is Yukti ADR-0002 Stage 4, approved by the owner. It changes only
+> the Yukti-facing side: an instruction can carry `expires_at`, an instruction can be
+> lifted, and the log key gains the principal and a target id (section 8c). The Anumati
+> surface is unchanged.
 
 ## 0. Who owns what
 
@@ -43,8 +47,8 @@ never leaves.
    `capability_ambiguous`), and it must equal the tool's required capability in the
    tool table (else `capability_mismatch`). This is the gateway's check. It never stands
    in for a delegation in Anumati's check.
-3. **Standing instructions.** If a Yukti enforcement instruction (section 3) covers this
-   principal and target, block: `yukti_instruction`. Anumati is not consulted for a
+3. **Standing instructions.** If an active Yukti enforcement instruction (section 3)
+   covers this principal and target, block: `yukti_instruction`. Anumati is not consulted for a
    call blocked here, so that call has no Anumati receipt.
    **Egress.** The target is resolved once. If any address it resolves to is in a
    denied network, block: `egress_denied`. Denied always: loopback, link-local
@@ -122,15 +126,28 @@ identity only through the signed chain (Anumati SPEC A1 to A7).
    never changes the call's outcome; the log line records `yukti_copy: false`.
 2. When Yukti decides DENY, it issues an enforcement instruction to the gateway (endpoint
    `POST /v1/instructions` on the gateway, Yukti's credential):
-   `{"v": "0.2", "instruction_id", "span_id", "principal", "target", "issued_at", "reason"}`,
-   and from v0.2.2 optionally `log_object`, the triggering call's log object as the span
-   copy named it (`gateway.log_object`, section 5). A `log_object` must name a log
-   object of this gateway's pool whose request id starts with `span_id`, or the
-   instruction is refused (400). It covers later calls by that principal to that target,
-   at every worker of the pool from the moment the gateway answers 201.
+   `{"v": "0.3", "instruction_id", "span_id", "principal", "target", "issued_at", "reason"}`
+   (`v` may be `"0.2"`, `"0.2.1"`, `"0.2.2"` or `"0.3"`).
+   - From v0.2.2, optionally `log_object`: the triggering call's log object as the span
+     copy named it (`gateway.log_object`, section 5). It must name a log object of this
+     gateway's pool whose request id starts with `span_id`, or the instruction is
+     refused (400).
+   - From v0.3, optionally `expires_at`: an RFC 3339 UTC time in the same format as
+     `issued_at`, for example `2026-12-22T10:15:00.000000Z`. It must be later than
+     `issued_at`, or the instruction is refused (400). It is part of the instruction, so
+     a resend with a different `expires_at` is refused (409) like any other change.
+
+   The instruction covers later calls by that principal to that target, at every worker
+   of the pool from the moment the gateway answers 201. It is **active** until it is
+   lifted (see "Lifting an instruction" below) or, if it has `expires_at`, until the
+   gateway's clock reaches `expires_at`. Without `expires_at` and without a lift it never ends (the v0.2
+   behaviour). A gateway that ignores `expires_at` keeps blocking: more friction, never
+   less protection. After an instruction ends, a new instruction for the same principal
+   and target blocks again. Ended instructions stay listed in `GET /v1/instructions`.
 3. The gateway applies it, then acknowledges it once (idempotent by `instruction_id`) to
    Yukti at `POST /v1/enforcement/acks` (Yukti milestone Y1):
-   `{"v": "0.2", "instruction_id", "gateway_id", "applied_at", "log_object"}`.
+   `{"v", "instruction_id", "gateway_id", "applied_at", "log_object"}`, where `v` is
+   the gateway's interface version (`"0.3"`).
    `gateway_id` is the worker that applied it; only that worker sends the ack.
    `log_object` is the one the instruction named, or null. (Up to v0.2.1 the gateway
    looked the span up in an index of its own; a pool's workers share no such index.)
@@ -146,21 +163,52 @@ identity only through the signed chain (Anumati SPEC A1 to A7).
    Anumati's revocation state. Anumati revocations come only from the delegation's own
    chain (Anumati SPEC A4, decision 0002).
 
+### Lifting an instruction (v0.3)
+
+`POST /v1/enforcement/lifts` on the gateway, with the same credential as
+`POST /v1/instructions` (401 otherwise): `{"v": "0.3", "instruction_id", "reason"}`.
+- Missing, empty or non-string fields, a `v` other than `"0.3"`, or a body that is not
+  a JSON object: 400.
+- Unknown `instruction_id`: 404.
+- The first lift answers 200
+  `{"lifted": {"instruction_id", "lifted_at", "reason", "lifted_by"}, "duplicate": false}`.
+  `lifted_at` is the gateway's time; `lifted_by` is the name of the credential used.
+- A repeat lift answers 200 with the first lift and `"duplicate": true`, and changes
+  nothing.
+- Lifting an expired instruction is allowed.
+
+The lift is written to the shared instruction file (file lock, fsync) before the
+answer, so from then on matching calls are forwarded at every worker.
+`GET /v1/instructions` shows `lifted_at`.
+
 ## 4. Gateway log (independent record, note C)
 
 One JSON object per call, written under an identity the agent cannot assume, to the
 compliance-locked bucket `gateway-logs`, before the agent gets its answer:
-`gateway-logs/<gateway_id>/<YYYY-MM-DD>/<HH>/<request_id>.jsonl`, where `gateway_id` is
-the worker that handled the call (`<pool id>-a`, `-b`, ...). (v0.2 said one object per
-hour; S3 objects cannot be appended to, so v0.2.1 writes one per call.) The bucket's
-default compliance retention covers every object. If a write fails, the gateway refuses
+`gateway-logs/<gateway_id>/<principal>/<target_id>/<YYYY-MM-DD>/<HH>/<request_id>.jsonl`
+(v0.3), where:
+- `gateway_id` is the worker that handled the call (`<pool id>-a`, `-b`, ...);
+- `principal` is the token's `azp` if it matches `^[a-z0-9][a-z0-9._-]{0,63}$`, `_none`
+  when the call has no principal (no valid token), and `_other` when it does not match;
+- `target_id` is the first 16 lowercase hex characters of SHA-256 over the lowercased
+  target (UTF-8), or `_none` when the call has no target.
+
+So a reader can list one principal and target's calls for an hour under
+`<gateway_id>/<principal>/<target_id>/<YYYY-MM-DD>/<HH>/`, and find the pool's workers
+by listing the bucket root with delimiter `/`. The gateway writes only under its
+gateway-id folders. In this lab the smoke run's bucket test also writes one object
+under `smoke/` at the root, so a reader keeps only root names of the form
+`<pool id>-<letter>`. (v0.2 said one object per hour; S3 objects cannot be appended
+to, so v0.2.1 writes one per call. Up to v0.2.2 the key was
+`<gateway_id>/<YYYY-MM-DD>/<HH>/<request_id>.jsonl`.) The bucket's default compliance
+retention covers every object. If a write fails, the gateway refuses
 every call until a real test write succeeds; test writes go under
 `<gateway_id>/_probe/`. A read-only identity (`logreader`) can read objects, their
 retention and the bucket's lock setting, and cannot write or delete.
 
 | Field | Meaning |
 |---|---|
-| `v` | `"0.2.2"` |
+| `v` | `"0.3"` |
 | `ts` | when the gateway received the call (RFC 3339, microseconds) |
 | `request_id`, `gateway_id` | gateway-assigned ids |
 | `principal` | token `azp` |
@@ -222,9 +270,13 @@ an instruction's `span_id` names the call. Attributes:
 - **Instructions reach every worker on one host only.** The workers of a pool share the
   instruction file on one host (v0.2.2). A pool spread over several hosts needs the
   per-pool instruction store of `docs/gateway-scale-design.md` stage 2. Not built.
-- **Instructions have no lift.** Once applied, an instruction blocks that principal and
-  target for the life of the gateway's state directory. Each test run uses a fresh one
-  (`GATEWAY_RUN`).
+- **An instruction without `expires_at` lasts until lifted.** If Yukti sends none and
+  nobody lifts it, it blocks that principal and target for the life of the gateway's
+  state directory. Each test run uses a fresh one (`GATEWAY_RUN`). Ended instructions
+  stay in the file; nothing compacts it yet.
+- **Calls the gateway never copied to Yukti.** The v0.3 log key lets Yukti list one
+  principal and target's calls directly from the log. Yukti's use of it (ADR-0002 4e)
+  is Yukti's side and needs a Yukti release after 0.7.0.
 
 ## 8. Changes in v0.2.1 (gateway side only)
 
@@ -255,6 +307,19 @@ an instruction's `span_id` names the call. Attributes:
 - The Yukti backoff window is shared by the pool.
 - TCP_NODELAY on accepted connections: without it, every answer after the first on a
   kept-alive connection waited about 40 ms (GW-X20).
+
+## 8c. Changes in v0.3 (Yukti-facing only)
+
+- Instructions may carry `expires_at`; the gateway stops applying an instruction at
+  that time (section 3, item 2). Instructions with `v` `"0.3"` are accepted, as are the
+  earlier versions.
+- `POST /v1/enforcement/lifts` ends an instruction early (section 3, "Lifting an instruction").
+- The log key gains the principal and a target id:
+  `<gateway_id>/<principal>/<target_id>/<YYYY-MM-DD>/<HH>/<request_id>.jsonl`
+  (section 4). A `log_object` in an instruction must use this layout.
+- The log line, span copy and ack carry `v` `"0.3"`.
+- Anumati's surface (section 2, the call into `check()`, `receipt_id`, the schema) is
+  unchanged.
 
 ## 9. Money-moving calls (raised by the Anumati session 2026-12-21; approved by the owner as written 2026-12-22; no version assigned until `check()` is wired)
 

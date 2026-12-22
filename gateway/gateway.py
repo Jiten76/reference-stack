@@ -1,9 +1,9 @@
 """Reference-stack gateway: the first-line inline check on every MCP tool call.
 
-Implements docs/gateway-interface.md v0.2.2. Standard library only.
+Implements docs/gateway-interface.md v0.3. Standard library only.
 
 For each tools/call, in order, the first failing step blocks the call and it never
-leaves: token, tool and arguments, capability, standing Yukti instruction, egress
+leaves: token, tool and arguments, capability, active Yukti instruction, egress
 (the target must not resolve into a denied network), then (for money-moving tools)
 principal mapping and Anumati's check(). Anumati's check() is not
 wired yet (interface section 6), so every money-moving call is blocked with
@@ -50,7 +50,9 @@ import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
-V = "0.2.2"
+V = "0.3"
+# Instruction versions accepted on POST /v1/instructions.
+INSTRUCTION_VERSIONS = ("0.2", "0.2.1", "0.2.2", V)
 ENV = os.environ
 
 # The pool: every worker process of one gateway shares the pool id and the region; each
@@ -129,6 +131,25 @@ def log(msg: str) -> None:
 
 def now_rfc3339() -> str:
     return dt.datetime.now(dt.timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
+
+
+# RFC 3339 in UTC with a Z, as issued_at and expires_at are written (fraction optional,
+# up to microseconds).
+_TIME_RE = re.compile(r"(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,6}))?Z")
+
+
+def parse_time(s: Any) -> float | None:
+    """Seconds since the epoch for an RFC 3339 UTC time, or None if it is not one."""
+    m = _TIME_RE.fullmatch(s) if isinstance(s, str) else None
+    if m is None:
+        return None
+    y, mo, d, h, mi, se, frac = m.groups()
+    try:
+        t = dt.datetime(int(y), int(mo), int(d), int(h), int(mi), int(se),
+                        int((frac or "0").ljust(6, "0")), tzinfo=dt.timezone.utc)
+    except ValueError:
+        return None
+    return t.timestamp()
 
 
 def b64url(s: str) -> bytes:
@@ -390,8 +411,32 @@ def s3_request(method: str, key: str, body: bytes = b"", extra: dict[str, str] |
     raise AssertionError("unreachable")
 
 
+# The principal folder of a log key: the token's azp when it is a safe name, else _none
+# (no principal, e.g. no valid token) or _other (an azp that is not a safe name). The
+# reserved names start with "_", which no safe name does, so they cannot collide.
+PRINCIPAL_SEGMENT_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
+
+
+def principal_segment(principal: Any) -> str:
+    if principal is None:
+        return "_none"
+    return principal if isinstance(principal, str) and PRINCIPAL_SEGMENT_RE.fullmatch(principal) else "_other"
+
+
+def target_segment(target: Any) -> str:
+    """First 16 hex of SHA-256 of the lowercased target, or _none when there is none."""
+    if target is None:
+        return "_none"
+    return hashlib.sha256(str(target).lower().encode("utf-8")).hexdigest()[:16]
+
+
 class GatewayLog:
-    """One object per call: gateway-logs/<gateway_id>/<YYYY-MM-DD>/<HH>/<request_id>.jsonl.
+    """One object per call:
+    gateway-logs/<gateway_id>/<principal>/<target_id>/<YYYY-MM-DD>/<HH>/<request_id>.jsonl.
+
+    The principal and target folders (v0.3) let a reader list one pair's calls in an
+    hour without listing every call of the pool. The gateway writes only under its own
+    gateway-id folder, so a listing of the bucket root finds the pool's workers.
 
     S3 objects cannot be appended to, so each call's line is its own object, written
     before the agent gets its answer. The bucket's default compliance retention applies
@@ -408,7 +453,8 @@ class GatewayLog:
     @staticmethod
     def key_for(rec: dict[str, Any]) -> str:
         ts = rec["ts"]
-        return f"{GATEWAY_ID}/{ts[:10]}/{ts[11:13]}/{rec['request_id']}.jsonl"
+        return (f"{GATEWAY_ID}/{principal_segment(rec['principal'])}/{target_segment(rec['target'])}/"
+                f"{ts[:10]}/{ts[11:13]}/{rec['request_id']}.jsonl")
 
     def write(self, rec: dict[str, Any]) -> str:
         body = (json.dumps(rec, separators=(",", ":"), sort_keys=True) + "\n").encode()
@@ -447,26 +493,35 @@ GLOG = GatewayLog()
 class Instructions:
     """Enforcement instructions from Yukti, in one file shared by every worker of the pool.
 
-    The file is the store: append-only events (applied, ack_attempt, acked), written
-    under an exclusive lock and fsynced before the caller is answered. Each worker keeps
-    an index in memory and, before every lookup, compares the file's size with what it
-    has read; if the file grew, it reads the new events under a shared lock. So an
-    instruction applied by one worker blocks matching calls at every worker from the
-    moment the applying worker answers 201. A restart re-reads the whole file.
+    The file is the store: append-only events (applied, ack_attempt, acked, lifted),
+    written under an exclusive lock and fsynced before the caller is answered. Each
+    worker keeps an index in memory and, before every lookup, compares the file's size
+    with what it has read; if the file grew, it reads the new events under a shared lock.
+    So an instruction applied or lifted by one worker holds at every worker from the
+    moment that worker answers. A restart re-reads the whole file.
+
+    An instruction blocks only while it is active: not lifted, and either without
+    expires_at or before it by the gateway's clock (v0.3). Every worker reads the same
+    events and the same clock source, so all reach the same answer.
 
     Only the worker that applied an instruction acknowledges it (its gateway_id is in
     the entry), so Yukti gets one ack per instruction, not one per worker.
     """
 
     FIELDS = ("v", "instruction_id", "span_id", "principal", "target", "issued_at", "reason")
+    LIFT_FIELDS = ("v", "instruction_id", "reason")
 
     def __init__(self, path: str) -> None:
         self.path = path
         self.lock = threading.Lock()
         self.by_id: dict[str, dict[str, Any]] = {}
-        # (principal, target) -> instruction, so the per-call check is one lookup however
-        # many instructions are standing.
-        self.by_pair: dict[tuple[str, str], dict[str, Any]] = {}
+        # (principal, target) -> that pair's instructions in the order applied. A pair
+        # can hold several (one expired or lifted, a later one active); the per-call
+        # check is one lookup and a walk over that pair's few entries.
+        self.by_pair: dict[tuple[str, str], list[dict[str, Any]]] = {}
+        # instruction_id -> expires_at in epoch seconds (None: never expires), parsed
+        # once when the event is read, so matching compares numbers.
+        self.expiry: dict[str, float | None] = {}
         self.offset = 0
         with self.lock:
             self._refresh_locked()
@@ -477,9 +532,13 @@ class Instructions:
             # v0.2.1 entries carry no gateway_id: that gateway was the pool's worker a
             entry.setdefault("gateway_id", f"{POOL_ID}-a")
             entry.setdefault("ack_attempts", 0)
+            # entries written before v0.3 carry no lift fields
+            for f in ("lifted_at", "lift_reason", "lifted_by"):
+                entry.setdefault(f, None)
             i = entry["instruction"]
             self.by_id[i["instruction_id"]] = entry
-            self.by_pair.setdefault((i["principal"], i["target"]), entry)
+            self.expiry[i["instruction_id"]] = parse_time(i["expires_at"]) if "expires_at" in i else None
+            self.by_pair.setdefault((i["principal"], i["target"]), []).append(entry)
             return
         e = self.by_id.get(ev.get("instruction_id", ""))
         if e is None:
@@ -488,6 +547,8 @@ class Instructions:
             e.update(acked_at=ev["acked_at"], ack_status=ev["ack_status"])
         elif ev["event"] == "ack_attempt":
             e.update(ack_attempts=e.get("ack_attempts", 0) + 1, last_ack_status=ev["status"])
+        elif ev["event"] == "lifted" and e["lifted_at"] is None:
+            e.update(lifted_at=ev["lifted_at"], lift_reason=ev["reason"], lifted_by=ev["lifted_by"])
 
     def _consume(self, f: Any) -> None:
         f.seek(self.offset)
@@ -535,7 +596,7 @@ class Instructions:
         missing = [f for f in self.FIELDS if not isinstance(instr.get(f), str) or not instr[f]]
         if missing:
             return 400, {"error": "missing or non-string fields", "fields": missing}
-        if instr["v"] not in ("0.2", "0.2.1", V):
+        if instr["v"] not in INSTRUCTION_VERSIONS:
             return 400, {"error": f"unsupported instruction version {instr['v']!r}"}
         log_object = instr.get("log_object")
         if log_object is not None:
@@ -547,10 +608,24 @@ class Instructions:
                 return 400, {"error": "log_object must name a log object of this gateway pool"}
             if m.group("rid")[:16] != instr["span_id"]:
                 return 400, {"error": "log_object is not the line of span_id"}
+        expires_at = instr.get("expires_at")
+        if expires_at is not None:
+            # v0.3: the instruction stops blocking at expires_at. It must be a time after
+            # issued_at, so issued_at must be a time too when expires_at is given.
+            exp = parse_time(expires_at)
+            if exp is None:
+                return 400, {"error": "expires_at must be an RFC 3339 UTC time like 2026-12-22T10:00:00.000000Z"}
+            issued = parse_time(instr["issued_at"])
+            if issued is None:
+                return 400, {"error": "issued_at must be an RFC 3339 UTC time when expires_at is given"}
+            if exp <= issued:
+                return 400, {"error": "expires_at must be later than issued_at"}
         clean = {f: instr[f] for f in self.FIELDS}
         clean["target"] = clean["target"].lower()
         if log_object is not None:
             clean["log_object"] = log_object
+        if expires_at is not None:
+            clean["expires_at"] = expires_at
 
         def decide() -> tuple[dict[str, Any] | None, tuple[int, dict[str, Any]]]:
             prior = self.by_id.get(clean["instruction_id"])
@@ -560,18 +635,60 @@ class Instructions:
                 return None, (200, {"applied": json.loads(json.dumps(prior)), "duplicate": True})
             entry = {"instruction": clean, "issued_by": issued_by, "applied_at": now_rfc3339(),
                      "gateway_id": GATEWAY_ID, "log_object": log_object,
-                     "acked_at": None, "ack_status": None, "ack_attempts": 0}
+                     "acked_at": None, "ack_status": None, "ack_attempts": 0,
+                     "lifted_at": None, "lift_reason": None, "lifted_by": None}
             return {"event": "applied", "entry": entry}, (201, {"applied": entry, "duplicate": False})
 
         with self.lock:
             return self._write_locked(decide)
 
+    def lift(self, body: dict[str, Any], lifted_by: str) -> tuple[int, dict[str, Any]]:
+        """End an instruction early (v0.3). Idempotent: a repeat returns the first lift."""
+        missing = [f for f in self.LIFT_FIELDS if not isinstance(body.get(f), str) or not body[f]]
+        if missing:
+            return 400, {"error": "missing or non-string fields", "fields": missing}
+        if body["v"] != V:
+            return 400, {"error": f"unsupported lift version {body['v']!r}"}
+        iid = body["instruction_id"]
+
+        def view(e: dict[str, Any]) -> dict[str, Any]:
+            return {"instruction_id": iid, "lifted_at": e["lifted_at"], "reason": e["lift_reason"],
+                    "lifted_by": e["lifted_by"]}
+
+        def decide() -> tuple[dict[str, Any] | None, tuple[int, dict[str, Any]]]:
+            e = self.by_id.get(iid)
+            if e is None:
+                return None, (404, {"error": "unknown instruction_id"})
+            if e["lifted_at"] is not None:
+                return None, (200, {"lifted": view(e), "duplicate": True})
+            ev = {"event": "lifted", "instruction_id": iid, "lifted_at": now_rfc3339(),
+                  "reason": body["reason"], "lifted_by": lifted_by}
+            lifted = {k: ev[k] for k in ("instruction_id", "lifted_at", "reason", "lifted_by")}
+            return ev, (200, {"lifted": lifted, "duplicate": False})
+
+        with self.lock:
+            return self._write_locked(decide)
+
+    def _active(self, e: dict[str, Any], now: float) -> bool:
+        if e["lifted_at"] is not None:
+            return False
+        exp = self.expiry.get(e["instruction"]["instruction_id"])
+        return exp is None or now < exp
+
     def match(self, principal: str, target: str | None) -> dict[str, Any] | None:
+        """The first active instruction for this principal and target, or None."""
         if not target:
             return None
         with self.lock:
             self._refresh_locked()
-            return self.by_pair.get((principal, target.lower()))
+            entries = self.by_pair.get((principal, target.lower()))
+            if not entries:
+                return None
+            now = time.time()
+            for e in entries:
+                if self._active(e, now):
+                    return e
+            return None
 
     def unacked_mine(self) -> list[dict[str, Any]]:
         with self.lock:
@@ -600,7 +717,8 @@ class Instructions:
             return json.loads(json.dumps(list(self.by_id.values())))
 
 
-LOG_OBJECT_RE = re.compile(re.escape(POOL_ID) + r"-[a-z]/\d{4}-\d{2}-\d{2}/\d{2}/(?P<rid>[0-9a-f]{32})\.jsonl")
+LOG_OBJECT_RE = re.compile(re.escape(POOL_ID) + r"-[a-z]/(?:[a-z0-9][a-z0-9._-]{0,63}|_none|_other)/(?:[0-9a-f]{16}|_none)"
+                           r"/\d{4}-\d{2}-\d{2}/\d{2}/(?P<rid>[0-9a-f]{32})\.jsonl")
 os.makedirs(STATE_DIR, exist_ok=True)
 INSTRUCTIONS = Instructions(os.path.join(STATE_DIR, "instructions.jsonl"))
 
@@ -882,7 +1000,7 @@ def tools_call(auth: str | None, params: dict[str, Any]) -> tuple[int, dict[str,
         block("capability_ambiguous")
     elif rec["gateway_reason"] is None and caps[0] != spec["capability"]:
         block("capability_mismatch")
-    # 3. standing Yukti instruction
+    # 3. active Yukti instruction (not lifted, not past expires_at)
     if rec["gateway_reason"] is None:
         hit = INSTRUCTIONS.match(rec["principal"], rec["target"])
         if hit is not None:
@@ -1034,6 +1152,14 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(body, dict):
                 return self._send(400, {"error": "instruction must be a JSON object"})
             status, doc = INSTRUCTIONS.apply(body, caller)
+            return self._send(status, doc)
+        if self.path == "/v1/enforcement/lifts":
+            caller = self._instruction_caller()
+            if caller is None:
+                return self._send(401, {"error": "unauthorized"})
+            if not isinstance(body, dict):
+                return self._send(400, {"error": "lift must be a JSON object"})
+            status, doc = INSTRUCTIONS.lift(body, caller)
             return self._send(status, doc)
         if self.path != "/mcp":
             return self._send(404, {"error": "not found"})
