@@ -85,7 +85,7 @@ services:
 
   yukti:
     build: {context: ./yukti, args: {PYTHON_IMAGE: *python_image}}
-    image: refstack-yukti:0.6.6
+    image: refstack-yukti:0.7.1
     environment:
       YUKTI_INGEST_TOKENS: ${YUKTI_INGEST_TOKENS:?set in .env}
       YUKTI_OPERATOR_TOKENS: ${YUKTI_OPERATOR_TOKENS:?set in .env}
@@ -150,7 +150,7 @@ services:
 
   gateway:
     build: {context: ./gateway, args: {PYTHON_IMAGE: *python_image}}
-    image: refstack-gateway:0.2.2
+    image: refstack-gateway:0.3.0
     environment:
       # One pool: a supervisor and GATEWAY_PROCESSES workers sharing port 8090, with ids
       # gw-r01-a, gw-r01-b, ... The smoke run uses 2 so every check runs against a pool.

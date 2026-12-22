@@ -14,7 +14,7 @@ One command brings up the stack, and a smoke test proves each component does its
 | Postgres | postgres:17 | Yukti's evidence tables accept and return a decision (backend lands in Yukti Y3; step 1 only provisions it) |
 | MinIO | minio/minio | bucket created with Object Lock, compliance mode; an object written under retention; delete and overwrite from the agent's identity are refused |
 | OpenTelemetry collector | otel/opentelemetry-collector-contrib | an OTLP span sent to the collector reaches Yukti and gets a decision |
-| Yukti | built from the public v0.6.6 tag | authenticated ingest from the collector, decision recorded |
+| Yukti | built from the public v0.7.1 tag | authenticated ingest from the collector, decision recorded |
 | MCP gateway | built in this repo to docs/gateway-interface.md v0.2.2, as a pool of worker processes; Anumati's check for money-moving tools is not wired yet, so those calls fail closed | the gateway vectors: each call's outcome, upstream arrivals and the gateway's own locked log line |
 | Load generator | reuses Yukti's committed benchmark workload, pointed at the collector | step 3 (Yukti Y4) runs it; step 1 only checks it can reach the collector |
 
