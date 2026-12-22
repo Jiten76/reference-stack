@@ -209,6 +209,23 @@ services:
     depends_on:
       gateway: {condition: service_healthy}
 
+  fault:
+    image: refstack-tools:local
+    profiles: ["smoke"]
+    entrypoint: ["python", "-I", "/work/gateway/fault_uncopied.py"]
+    # FAULT-1 plays one faulty gateway worker, so it holds the log-writer credential the
+    # gateway holds, and reads Yukti's ledger. No agent, admin or Yukti credentials.
+    environment:
+      MINIO_LOGWRITER_ACCESS_KEY: ${MINIO_LOGWRITER_ACCESS_KEY}
+      MINIO_LOGWRITER_SECRET_KEY: ${MINIO_LOGWRITER_SECRET_KEY}
+      YUKTI_LEDGER: /yukti-data/${YUKTI_RUN:+${YUKTI_RUN}/}ledger.jsonl
+    networks: [control]
+    volumes:
+      - ./gateway:/work/gateway:ro
+      - yuktidata:/yukti-data:ro
+    depends_on:
+      gateway: {condition: service_healthy}
+
   bench:
     image: refstack-tools:local
     profiles: ["bench"]

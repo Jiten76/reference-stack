@@ -25,6 +25,7 @@ what it proves:
 | NET-1 | the stand-in for the outside world cannot reach the control plane; the gateway can |
 | GW-00 to GW-14 | the agreed gateway vectors (`gateway/test-vectors.json`); GW-02 to GW-04 run on Yukti's own instruction loop (Yukti 0.7.0); four are PENDING on Anumati work, see LIMITS.md |
 | GW-X1 to GW-X22 | further gateway checks: bad tokens, unknown tools, bad arguments, egress into the control plane or cloud metadata, keep-alive and its latency, malformed requests, idle and excess connections, concurrency limit, Yukti backoff, an instruction reaching every worker, log-object rules, an instruction ending at its expiry (GW-X21) and when lifted (GW-X22) |
+| FAULT-1 | a faulty worker forwards a call on Yukti's live block and sends no copy; Yukti finds it by listing the gateway's log and records one bypass (Yukti ADR-0002 stage 4e). Injected with the log-writer identity, the only credential the runner holds |
 
 Load benchmark (separate, not part of the smoke run):
 
