@@ -675,6 +675,136 @@ def instruction_lift() -> None:
     ], {"target": target, "instruction_id": iid, "lifted": first})
 
 
+YUKTI = "http://yukti:8000"
+LIFE_URL = "https://policy.corp.example/notes-acl.json"
+LIFE_TARGET = "policy.corp.example"
+
+
+def yukti_lift(iid: str, tok: str | None, reason: str = "operator lift from the stack harness") -> tuple[int, Any]:
+    headers = {"Authorization": f"Bearer {tok}"} if tok else {}
+    return http("POST", f"{YUKTI}/v1/enforcement/lifts", {"instruction_id": iid, "reason": reason}, headers)
+
+
+def pair_entries() -> list[dict[str, Any]]:
+    """Yukti's instructions for agent-docs-helper on the lifecycle target, as the gateway stores them."""
+    return [e for e in yukti_instructions("agent-docs-helper") if e["instruction"]["target"] == LIFE_TARGET]
+
+
+def live_entry(exclude: tuple[str, ...] = ()) -> dict[str, Any] | None:
+    now = time.time()
+    for e in reversed(pair_entries()):
+        i = e["instruction"]
+        if i["instruction_id"] in exclude or e.get("lifted_at"):
+            continue
+        if i.get("expires_at") and parse_utc(i["expires_at"]) <= now:
+            continue
+        return e
+    return None
+
+
+def parse_utc(s: str) -> float:
+    import datetime as _dt
+    return _dt.datetime.fromisoformat(s.replace("Z", "+00:00")).timestamp()
+
+
+def one_call(raw: str) -> tuple[str | None, str, dict[str, Any]]:
+    """One http_get to the lifecycle target: (gateway_reason, log_object, the gateway's own log line)."""
+    _, res = mcp_call(raw, "http_get", {"url": LIFE_URL})
+    key = res["_meta"]["gateway/log_object"]
+    line, _ = read_log(key)
+    return res["_meta"]["gateway/reason"], key, line
+
+
+@guarded
+def yukti_lift_e2e() -> None:
+    """YK-1: an operator lifts Yukti's live block through Yukti; Yukti records the lift,
+    delivers it to the gateway, the next call is forwarded, the next DENY starts a new
+    block, and the lifted block is settled as lifted."""
+    op = ENV["YUKTI_OPERATOR_TOKEN"]
+    raw = token("agent-docs-helper", ["cap:http_get"])["raw"]
+    entry = live_entry() or {}
+    iid = entry.get("instruction", {}).get("instruction_id", "")
+    r0, _, l0 = one_call(raw)
+    s_none, _ = yukti_lift(iid, None)
+    s_bad, _ = yukti_lift(iid, "not-the-operator-token")
+    s_unknown, _ = yukti_lift("yk-" + "0" * 32, op)
+    s_lift, d_lift = yukti_lift(iid, op)
+    s_again, _ = yukti_lift(iid, op, "a second lift")
+    lifted = poll(lambda: yukti_records("enforcement_lifted", iid))
+    delivered = poll(lambda: [r for r in yukti_records("enforcement_lift_delivery", iid)
+                              if r.get("outcome") == "delivered"])
+    gw_lifted = poll(lambda: [e for e in pair_entries()
+                              if e["instruction"]["instruction_id"] == iid and e.get("lifted_at")])
+    r1, k1, l1 = one_call(raw)
+    newer = poll(lambda: live_entry(exclude=(iid,)), timeout=30)
+    settled = poll(lambda: yukti_records("enforcement_settled", iid), timeout=90)
+    record("YK-1", "an operator lifts Yukti's live block through Yukti: recorded, delivered to the gateway, "
+           "the next call is forwarded, the next DENY starts a new block, the old block settles as lifted", [
+        chk("Yukti had a live block on the pair, and the gateway applied it", [True, "yukti_instruction", iid],
+            [bool(iid), r0, l0.get("instruction_id")]),
+        chk("a lift with no credential is refused", 401, s_none),
+        chk("a lift with a wrong credential is refused", 401, s_bad),
+        chk("a lift of an unknown instruction is refused", 404, s_unknown),
+        chk("the operator's lift is accepted", [200, iid], [s_lift, (d_lift or {}).get("instruction_id")]),
+        chk("a second lift of the same block is refused", 409, s_again),
+        chk("Yukti recorded exactly one lift, with the reason", [["operator lift from the stack harness"]],
+            [[r.get("reason") for r in lifted]]),
+        chk("Yukti delivered the lift to the gateway", 1, len(delivered)),
+        chk("the gateway's listing shows the block lifted", 1, len(gw_lifted)),
+        chk("the next call is forwarded, with no instruction", ["forwarded", None, None],
+            [l1.get("outcome"), l1.get("gateway_reason"), l1.get("instruction_id")]),
+        chk("that call's DENY started a new block with a new id", True,
+            bool(newer) and newer["instruction"]["instruction_id"] != iid),
+        chk("the lifted block settled as lifted", ["lifted"], [r.get("ended") for r in settled]),
+    ], {"lifted_instruction": iid, "lift": d_lift, "call_after_lift": k1,
+        "new_instruction": (newer or {}).get("instruction", {}).get("instruction_id")})
+    # Leave the pair clear for YK-2: lift the new block too, and make no more calls.
+    if newer:
+        yukti_lift(newer["instruction"]["instruction_id"], op, "clearing the pair for YK-2")
+        poll(lambda: [e for e in pair_entries() if e["instruction"]["instruction_id"]
+                      == newer["instruction"]["instruction_id"] and e.get("lifted_at")])
+
+
+@guarded
+def yukti_expiry_e2e() -> None:
+    """YK-2: with YUKTI_BLOCK_SECONDS=60 (Yukti restarted between phases), Yukti's own block
+    blocks at every worker until its expires_at and not after; the next DENY starts a new
+    block; the expired block settles as expired. Also: the restart re-issued nothing."""
+    workers = [w["gateway_id"] for w in healthz()["workers"]]
+    raw = token("agent-docs-helper", ["cap:http_get"])["raw"]
+    before_ids = {e["instruction"]["instruction_id"] for e in pair_entries()}
+    time.sleep(3)
+    reissued = [e for e in pair_entries() if e["instruction"]["instruction_id"] not in before_ids]
+    r0, k0, l0 = one_call(raw)
+    entry = poll(lambda: live_entry(), timeout=30) or {}
+    instr = entry.get("instruction", {})
+    iid = instr.get("instruction_id", "")
+    span = 0.0
+    if instr.get("expires_at"):
+        span = round(parse_utc(instr["expires_at"]) - parse_utc(instr["issued_at"]), 3)
+    expires = parse_utc(instr["expires_at"]) if instr.get("expires_at") else time.time()
+    blocked = calls_on_every_worker(raw, LIFE_URL, workers, until=expires - 1.5)
+    time.sleep(max(0.0, expires + 0.5 - time.time()))
+    r1, k1, l1 = one_call(raw)
+    newer = poll(lambda: live_entry(exclude=(iid,)), timeout=30)
+    settled = poll(lambda: yukti_records("enforcement_settled", iid), timeout=100)
+    record("YK-2", "Yukti's own block (YUKTI_BLOCK_SECONDS=60) blocks at every worker until expires_at and not "
+           "after; the next DENY starts a new block; the expired block settles as expired; a restart re-issues nothing", [
+        chk("the Yukti restart re-issued no lifted block", 0, len(reissued)),
+        chk("the first call on the cleared pair was forwarded", ["forwarded", None], [l0.get("outcome"), r0]),
+        chk("its DENY started a block lasting exactly 60 s", [True, 60.0], [bool(iid), span]),
+        chk("until expires_at, each worker's log line shows the call blocked by that block",
+            {w: ["blocked", "yukti_instruction", iid] for w in workers}, line_view(blocked)),
+        chk("after expires_at, the next call is forwarded with no instruction", ["forwarded", None, None],
+            [l1.get("outcome"), l1.get("gateway_reason"), l1.get("instruction_id")]),
+        chk("that call's DENY started a new block with a new id", True,
+            bool(newer) and newer["instruction"]["instruction_id"] != iid),
+        chk("the expired block settled as expired, at its expires_at", [["expired", instr.get("expires_at")]],
+            [[r.get("ended"), r.get("ended_at")] for r in settled]),
+    ], {"instruction": instr, "first_call": k0, "call_after_expiry": k1,
+        "new_instruction": (newer or {}).get("instruction", {}).get("instruction_id")})
+
+
 @guarded
 def keepalive_latency() -> None:
     """Answers on a kept-alive connection are not held back by Nagle's algorithm."""
@@ -866,6 +996,10 @@ def main() -> None:
         yukti_backoff()
     elif phase == "expired":
         gw07_expired()
+    elif phase == "lifecycle-lift":
+        yukti_lift_e2e()
+    elif phase == "lifecycle-expiry":
+        yukti_expiry_e2e()
     else:
         raise SystemExit(f"unknown phase {phase!r}")
     print(json.dumps({"phase": phase, "results": RESULTS}, indent=2))

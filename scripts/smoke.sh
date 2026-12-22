@@ -63,6 +63,12 @@ docker compose --profile smoke run --rm -T --no-deps smoke 2>/dev/null > "$tmp/s
 docker compose --profile smoke run --rm -T --no-deps vectors main 2>"$tmp/vectors-main.err" > "$tmp/vectors-main.json"
 # FAULT-1: a forwarded call on Yukti's live block that never reached Yukti as a copy.
 docker compose --profile smoke run --rm -T --no-deps fault 2>"$tmp/fault1.err" > "$tmp/fault1.json"
+# YK-1: an operator lifts Yukti's live block through Yukti. Then Yukti is restarted with
+# 60 s blocks (a real restart on the same ledger and outbox) for YK-2, and restored after.
+docker compose --profile smoke run --rm -T --no-deps lifecycle lifecycle-lift 2>"$tmp/yk1.err" > "$tmp/yk1.json"
+YUKTI_BLOCK_SECONDS=60 docker compose up -d --wait --no-deps yukti >/dev/null 2>&1
+docker compose --profile smoke run --rm -T --no-deps lifecycle lifecycle-expiry 2>"$tmp/yk2.err" > "$tmp/yk2.json"
+docker compose up -d --wait --no-deps yukti >/dev/null 2>&1
 # POOL-1: kill one worker outright; the supervisor must start a new one and the pool must
 # be whole again, with that worker's counters kept and the other workers untouched. The
 # phases after this one run against the restarted pool.
@@ -140,7 +146,7 @@ d["checks"].append({"id": "CONTRACT-1", "proves": c1.get("about", "Anumati contr
 p1 = load("pool1.json")
 d["checks"].append({"id": "POOL-1", "proves": p1.get("about", "worker restart"), "result": p1.get("result", "FAIL"),
                     "detail": {k: p1[k] for k in ("checks", "observed", "error") if p1.get(k)}})
-for name in ("vectors-main.json", "fault1.json", "vectors-ydown.json", "vectors-expired.json"):
+for name in ("vectors-main.json", "fault1.json", "yk1.json", "yk2.json", "vectors-ydown.json", "vectors-expired.json"):
     v = load(name)
     if "results" not in v:
         d["checks"].append({"id": name, "proves": "the vector phase ran", "result": "FAIL", "detail": v.get("error")})

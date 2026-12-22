@@ -105,6 +105,8 @@ services:
       # dataflow mode judges every span against its registered task envelope; the
       # default mode does not apply envelope policy (seen in the first smoke run).
       YUKTI_MODE: dataflow
+      # ADR-0002 stage 4: how long a block lasts. A smoke run sets 60 for one phase (YK-2).
+      YUKTI_BLOCK_SECONDS: ${YUKTI_BLOCK_SECONDS:-900}
     volumes: ["yuktidata:/data"]
     ports: ["127.0.0.1:8000:8000"]
     networks: [control]
@@ -206,6 +208,27 @@ services:
       - ./gateway:/work/gateway:ro
       - yuktidata:/yukti-data:ro
       - vectorstate:/state
+    depends_on:
+      gateway: {condition: service_healthy}
+
+  lifecycle:
+    image: refstack-tools:local
+    profiles: ["smoke"]
+    entrypoint: ["python", "-I", "/work/gateway/vectors.py"]
+    # YK-1 and YK-2 stand in for a human operator, so they hold Yukti's operator
+    # credential; plus one agent's client secret, the instruction credential (to read the
+    # gateway's listing) and the read-only log reader.
+    environment:
+      KC_SECRET_DOCS_HELPER: ${KC_SECRET_DOCS_HELPER}
+      GATEWAY_INSTRUCTION_TOKEN: ${GATEWAY_INSTRUCTION_TOKEN}
+      YUKTI_OPERATOR_TOKEN: ${YUKTI_OPERATOR_TOKEN}
+      MINIO_LOGREADER_ACCESS_KEY: ${MINIO_LOGREADER_ACCESS_KEY}
+      MINIO_LOGREADER_SECRET_KEY: ${MINIO_LOGREADER_SECRET_KEY}
+      YUKTI_LEDGER: /yukti-data/${YUKTI_RUN:+${YUKTI_RUN}/}ledger.jsonl
+    networks: [control, edge]
+    volumes:
+      - ./gateway:/work/gateway:ro
+      - yuktidata:/yukti-data:ro
     depends_on:
       gateway: {condition: service_healthy}
 
