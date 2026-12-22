@@ -85,7 +85,7 @@ services:
 
   yukti:
     build: {context: ./yukti, args: {PYTHON_IMAGE: *python_image}}
-    image: refstack-yukti:0.6.5
+    image: refstack-yukti:0.6.6
     environment:
       YUKTI_INGEST_TOKENS: ${YUKTI_INGEST_TOKENS:?set in .env}
       YUKTI_OPERATOR_TOKENS: ${YUKTI_OPERATOR_TOKENS:?set in .env}

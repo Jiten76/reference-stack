@@ -45,10 +45,10 @@ SECRETS = {"agent-docs-helper": "KC_SECRET_DOCS_HELPER", "agent-notes-reader": "
            "agent-trader": "KC_SECRET_TRADER", "agent-unmapped": "KC_SECRET_UNMAPPED"}
 GATEWAY_FIELDS = ("outcome", "gateway_reason", "anumati", "upstream_status", "completed_at", "yukti_copy")
 
-WHY_RELAY = ("Yukti 0.6.5 binds a span to the credential that sent it, so the gateway's copy is judged as "
+WHY_RELAY = ("Yukti 0.6.6 binds a span to the credential that sent it, so the gateway's copy is judged as "
              "'reference-gateway' (no envelope, identity mismatch with the agent named in the span), not as the "
              "agent. Needs a Yukti change: a trusted-relay binding for a gateway that authenticated the agent.")
-WHY_Y1 = ("Yukti 0.6.5 issues no enforcement instructions and has no /v1/enforcement/acks endpoint "
+WHY_Y1 = ("Yukti 0.6.6 issues no enforcement instructions and has no /v1/enforcement/acks endpoint "
           "(Yukti milestone Y1).")
 WHY_ANUMATI = "Anumati's check() is not wired: interface section 6 step 2, after Anumati M1."
 
@@ -253,7 +253,7 @@ def gw02_gw03() -> None:
              "log_object": key2,
              "principal": "agent-docs-helper", "target": "policy.corp.example",
              "issued_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-             "reason": "test harness standing in for a Yukti DENY (Yukti 0.6.5 issues no instructions)"}
+             "reason": "test harness standing in for a Yukti DENY (Yukti 0.6.6 issues no instructions)"}
     s_unauth, _ = http("POST", f"{GATEWAY}/v1/instructions", instr, instruction_headers("not-the-token"))
     s1, d1 = http("POST", f"{GATEWAY}/v1/instructions", instr, instruction_headers())
     s2, d2 = http("POST", f"{GATEWAY}/v1/instructions", instr, instruction_headers())
@@ -277,7 +277,7 @@ def gw02_gw03() -> None:
     v3 = gateway_vector("GW-03")
     v3.expect("log.instruction_id is the applied instruction", instr["instruction_id"],
               v3.observed["log_line"].get("instruction_id"))
-    v3.observed["instruction_source"] = "test harness standing in for Yukti (Yukti 0.6.5 issues no instructions)"
+    v3.observed["instruction_source"] = "test harness standing in for Yukti (Yukti 0.6.6 issues no instructions)"
     v3.result()
 
 

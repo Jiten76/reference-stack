@@ -14,7 +14,7 @@ One command brings up the stack, and a smoke test proves each component does its
 | Postgres | postgres:17 | Yukti's evidence tables accept and return a decision (backend lands in Yukti Y3; step 1 only provisions it) |
 | MinIO | minio/minio | bucket created with Object Lock, compliance mode; an object written under retention; delete and overwrite from the agent's identity are refused |
 | OpenTelemetry collector | otel/opentelemetry-collector-contrib | an OTLP span sent to the collector reaches Yukti and gets a decision |
-| Yukti | built from the public v0.6.5 tag | authenticated ingest from the collector, decision recorded |
+| Yukti | built from the public v0.6.6 tag | authenticated ingest from the collector, decision recorded |
 | MCP gateway | built in this repo to docs/gateway-interface.md v0.2.2, as a pool of worker processes; Anumati's check for money-moving tools is not wired yet, so those calls fail closed | the gateway vectors: each call's outcome, upstream arrivals and the gateway's own locked log line |
 | Load generator | reuses Yukti's committed benchmark workload, pointed at the collector | step 3 (Yukti Y4) runs it; step 1 only checks it can reach the collector |
 
@@ -95,8 +95,8 @@ built to stay correct under load or abuse. Each fix has a test:
 See LIMITS.md, `results/2026-12-21-apple-m2-gateway-pool/README.md` and
 `results/2026-12-21-apple-m2-yukti-ledger-size/README.md`. With a fresh Yukti ledger a
 pool of 2 forwarded 687 to 781 calls per second on this laptop (single runs, wide
-spread). The earlier 295 to 404 was Yukti 0.6.5 slowed by a 455 MB ledger, fixed on the
-Yukti branch `perf/ledger-append-bounded-index` (unreleased). The owner chose more Yukti
+spread). The earlier 295 to 404 was Yukti 0.6.5 slowed by a 455 MB ledger, fixed in Yukti
+0.6.6, which the stack now runs. The owner chose more Yukti
 capacity over sending the copy off the call's path, so every call still waits for its
 copy. The single MinIO is the next shared limit.
 

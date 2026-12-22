@@ -23,7 +23,7 @@ Reference stack, production-equivalent components, laboratory scale. Not product
   hash-chained file on a volume. The database backend is a later Yukti milestone.
 - **The gateway is built; the closed loop is not.** Six vectors stay PENDING, and
   PENDING never counts as a pass:
-  - GW-02 and GW-04 need Yukti to judge the gateway's copy as the agent. Yukti 0.6.5
+  - GW-02 and GW-04 need Yukti to judge the gateway's copy as the agent. Yukti 0.6.6
     binds a span to the credential that sent it, so the copy is judged as
     `reference-gateway`. Yukti also issues no instructions yet (milestone Y1). The test
     runner stands in for Yukti to exercise the gateway's side of the instruction path.
@@ -63,10 +63,11 @@ Reference stack, production-equivalent components, laboratory scale. Not product
   the stack's own Yukti ledger, which reached 455 MB that day. On a fresh ledger Yukti
   0.6.5 kept up with a pool of 2 at 748 forwarded calls/s; on a copy of the 455 MB ledger
   it needed 1.36 GiB to start (killed at its 512 MiB limit), answered no copies in the
-  first run after starting, then ran at about 520 calls/s. The Yukti fix on branch
-  `perf/ledger-append-bounded-index` (e767038, unreleased) starts on that ledger in 22 s
-  using 58 MiB and is not slowed by it (750 forwarded/s). Until a Yukti release carries
-  it, the stack's Yukti cannot restart on a large ledger without a higher memory limit.
+  first run after starting, then ran at about 520 calls/s. The fix, released in Yukti
+  0.6.6 (signed tag v0.6.6, public commit c0a60f0), started on that ledger in 22 s using
+  58 MiB and was not slowed by it (750 forwarded/s, measured on the same code before
+  release). The stack now runs 0.6.6: on its own 455 MB ledger, under the 512 MiB limit,
+  it was healthy 23 s after a restart at about 61 MiB.
   Runs: `results/2026-12-21-apple-m2-yukti-ledger-size/`. The next shared limit is the
   single MinIO, writing one locked object per call, at 1 to 2 CPUs.
 - **The pool shares state through files on one host.** Workers share the instruction

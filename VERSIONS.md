@@ -12,7 +12,7 @@ rerunning `scripts/smoke.sh`.
 | MinIO client | cgr.dev/chainguard/minio-client:latest | sha256:42e12600bb3c827e81f6d65edd19d1f627f781963c614061b8b00d4453b02a86 | reports DEVELOPMENT.GOGET | 2026-12-20 |
 | OpenTelemetry collector | otel/opentelemetry-collector-contrib:0.115.1 | sha256:d2da12c4336a79758826700be9e21ecf4a9f7d945b7f8a58ba55ee3fa45427c8 | 0.115.1 | 2026-12-20 |
 | Python (Yukti and tools base) | python:3.13-slim | sha256:608ead88b4be5e5f73e861b3fc7cc07076c9565a907051140a252e4d7be36534 | 3.13 | 2026-12-20 |
-| Yukti | built from github.com/Jiten76/yukti | commit 2fb1b5cf0efd66be329c25b3ee93046b8dfaa8aa (signed tag v0.6.5) | 0.6.5 | 2026-12-20 |
+| Yukti | built from github.com/Jiten76/yukti | commit c0a60f04bbef14ed213e65a4926894eb2d523714 (signed tag v0.6.6) | 0.6.6 | 2026-12-21 |
 
 Built in this repo, not pulled: the gateway (`refstack-gateway:0.2.2`, from `gateway/`,
 interface v0.2.2) and the recording upstream (`refstack-upstream:local`, from

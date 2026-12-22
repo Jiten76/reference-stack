@@ -209,13 +209,13 @@ an instruction's `span_id` names the call. Attributes:
 
 ## 7. What is not yet true end to end
 
-- **Yukti judges the gateway's copy as the gateway.** Yukti 0.6.5 binds a span to the
+- **Yukti judges the gateway's copy as the gateway.** Yukti 0.6.6 binds a span to the
   credential that sent it, so a copy is judged as `reference-gateway` (no envelope,
   identity mismatch with the agent named in the span), not as the agent the gateway
   authenticated. Needs a Yukti change: a trusted-relay binding for a gateway.
 - **Yukti issues no instructions and has no acknowledgement endpoint** (milestone Y1).
   The gateway's instruction endpoint, store, matching and ack retries are built and
-  tested with the test runner standing in for Yukti; acks to Yukti 0.6.5 get 404 and are
+  tested with the test runner standing in for Yukti; acks to Yukti 0.6.6 get 404 and are
   retried with backoff.
 - **Instructions reach every worker on one host only.** The workers of a pool share the
   instruction file on one host (v0.2.2). A pool spread over several hosts needs the

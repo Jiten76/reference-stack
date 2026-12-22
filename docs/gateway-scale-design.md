@@ -5,8 +5,8 @@
 > file directly (file lock, re-read when it grows), so an instruction blocks matching
 > calls at every worker from the moment it is applied; the store with heartbeats in
 > section 4 is stage 2, for pools across hosts. Stage 1's benchmark first put the
-> limit at Yukti; a later check found that was Yukti 0.6.5 slowed by a 455 MB ledger, now
-> fixed on a Yukti branch (LIMITS.md). The owner chose more Yukti capacity, so every call
+> limit at Yukti; a later check found that was Yukti 0.6.5 slowed by a 455 MB ledger, fixed
+> in Yukti 0.6.6, which the stack now runs (LIMITS.md). The owner chose more Yukti capacity, so every call
 > keeps waiting for its span copy. Stages 2 to 4 are not built.
 > Original status: design only. It rests on the measured limit
 > of the v0.2.1 gateway (LIMITS.md) and on what the Anumati session stated on
