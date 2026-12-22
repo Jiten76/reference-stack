@@ -209,14 +209,15 @@ an instruction's `span_id` names the call. Attributes:
 
 ## 7. What is not yet true end to end
 
-- **Yukti judges the gateway's copy as the gateway.** Yukti 0.6.6 binds a span to the
-  credential that sent it, so a copy is judged as `reference-gateway` (no envelope,
-  identity mismatch with the agent named in the span), not as the agent the gateway
-  authenticated. Needs a Yukti change: a trusted-relay binding for a gateway.
-- **Yukti issues no instructions and has no acknowledgement endpoint** (milestone Y1).
-  The gateway's instruction endpoint, store, matching and ack retries are built and
-  tested with the test runner standing in for Yukti; acks to Yukti 0.6.6 get 404 and are
-  retried with backoff.
+- **The Yukti side needs Yukti 0.7.0, not yet released.** Yukti ADR-0002 adds the
+  trusted-relay binding, instructions with acknowledgements (milestone Y1) and the log
+  check of section 3 item 4. With a local build of it, GW-02 to GW-04 pass on the
+  stack branch `feat/yukti-enforcement`. Yukti 0.6.6, which the stack still pins, judges
+  a copy as `reference-gateway` and issues no instructions.
+- **An instruction outlives Yukti's knowledge of it only per run.** Each smoke run gives
+  the gateway a fresh state directory and Yukti a fresh ledger and outbox (`GATEWAY_RUN`,
+  `YUKTI_RUN`). If a gateway loses an instruction while Yukti keeps it, Yukti records the
+  next forwarded call on that pair as `enforcement_bypassed` and does not reissue it.
 - **Instructions reach every worker on one host only.** The workers of a pool share the
   instruction file on one host (v0.2.2). A pool spread over several hosts needs the
   per-pool instruction store of `docs/gateway-scale-design.md` stage 2. Not built.

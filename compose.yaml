@@ -4,7 +4,7 @@
 name: refstack
 
 x-python: &python_image python@sha256:608ead88b4be5e5f73e861b3fc7cc07076c9565a907051140a252e4d7be36534
-x-principal-map: &principal_map '{"agent-docs-helper":"agent:docs-helper","agent-trader":"agent:trader"}'
+x-principal-map: &principal_map '{"agent-docs-helper":"agent:docs-helper","agent-notes-reader":"agent:notes-reader","agent-trader":"agent:trader"}'
 x-mc: &mc_image cgr.dev/chainguard/minio-client@sha256:42e12600bb3c827e81f6d65edd19d1f627f781963c614061b8b00d4453b02a86
 
 services:
@@ -89,7 +89,19 @@ services:
     environment:
       YUKTI_INGEST_TOKENS: ${YUKTI_INGEST_TOKENS:?set in .env}
       YUKTI_OPERATOR_TOKENS: ${YUKTI_OPERATOR_TOKENS:?set in .env}
-      YUKTI_EVIDENCE_PATH: /data/ledger.jsonl
+      # A smoke run sets YUKTI_RUN, as it sets GATEWAY_RUN: Yukti then starts on a fresh
+      # ledger and outbox, so its standing instructions match the gateway's fresh state.
+      # Unset, the ledger is /data/ledger.jsonl as before.
+      YUKTI_EVIDENCE_PATH: /data/${YUKTI_RUN:+${YUKTI_RUN}/}ledger.jsonl
+      # ADR-0002 (Yukti 0.7.0): the gateway is a trusted relay for the mapped agents; a
+      # DENY on its span copy instructs it, and each instruction is checked against the
+      # gateway's own log with the read-only logreader identity.
+      YUKTI_RELAYS: reference-gateway=agent-docs-helper|agent-notes-reader|agent-trader
+      YUKTI_INSTRUCTION_TARGETS: reference-gateway=http://gateway:8090
+      YUKTI_INSTRUCTION_TOKEN_REFERENCE_GATEWAY: ${GATEWAY_INSTRUCTION_TOKEN:?set in .env}
+      YUKTI_GATEWAY_LOGS: reference-gateway=http://minio:9000/gateway-logs
+      YUKTI_GATEWAY_LOG_ACCESS_KEY_REFERENCE_GATEWAY: ${MINIO_LOGREADER_ACCESS_KEY:?set in .env}
+      YUKTI_GATEWAY_LOG_SECRET_KEY_REFERENCE_GATEWAY: ${MINIO_LOGREADER_SECRET_KEY:?set in .env}
       # dataflow mode judges every span against its registered task envelope; the
       # default mode does not apply envelope policy (seen in the first smoke run).
       YUKTI_MODE: dataflow
@@ -188,6 +200,7 @@ services:
       GATEWAY_INSTRUCTION_TOKEN: ${GATEWAY_INSTRUCTION_TOKEN}
       MINIO_LOGREADER_ACCESS_KEY: ${MINIO_LOGREADER_ACCESS_KEY}
       MINIO_LOGREADER_SECRET_KEY: ${MINIO_LOGREADER_SECRET_KEY}
+      YUKTI_LEDGER: /yukti-data/${YUKTI_RUN:+${YUKTI_RUN}/}ledger.jsonl
     networks: [control, edge]
     volumes:
       - ./gateway:/work/gateway:ro
@@ -228,6 +241,7 @@ services:
       MINIO_LOGREADER_SECRET_KEY: ${MINIO_LOGREADER_SECRET_KEY}
       MINIO_AGENT_ACCESS_KEY: ${MINIO_AGENT_ACCESS_KEY}
       MINIO_AGENT_SECRET_KEY: ${MINIO_AGENT_SECRET_KEY}
+      YUKTI_LEDGER: /yukti-data/${YUKTI_RUN:+${YUKTI_RUN}/}ledger.jsonl
     networks: [control]
     volumes:
       - ./smoke:/work/smoke:ro

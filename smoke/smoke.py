@@ -24,7 +24,7 @@ REALM = f"{KC}/realms/reference"
 TOKEN_URL = f"{REALM}/protocol/openid-connect/token"
 YUKTI = "http://yukti:8000"
 COLLECTOR = "http://collector:4318"
-LEDGER = "/yukti-data/ledger.jsonl"
+LEDGER = os.environ.get("YUKTI_LEDGER", "/yukti-data/ledger.jsonl")
 ENV = os.environ
 RESULTS: list[dict[str, Any]] = []
 
@@ -222,6 +222,15 @@ ENVELOPE = {
     "egress_allowlist": ["api.sanctioned.internal"],
     "capability_grant": ["file_read", "http_get"],
 }
+# GW-04's agent (ADR-0002 decision D2): it may read files, but not from the notes
+# service, so its read_note through the gateway is outside its envelope: a GATE.
+NOTES_READER_ENVELOPE = {
+    "agent": "agent-notes-reader",
+    "task": "summarise the reports archive",
+    "tool_allowlist": ["read_note"],
+    "target_allowlist": ["reports.app.internal"],
+    "capability_grant": ["file_read"],
+}
 
 
 def _span(trace: str, span: str, attrs: dict[str, str]) -> bytes:
@@ -266,13 +275,16 @@ def _await_decision(trace_id: str, timeout: float = 20.0) -> dict[str, Any]:
 RUN = uuid.uuid4().hex
 
 
-@check("OT-1", "an operator registers the agent's envelope with Yukti out of band")
+@check("OT-1", "an operator registers the agents' envelopes with Yukti out of band")
 def _():
-    status, body = http("POST", f"{YUKTI}/v1/envelopes", json.dumps(ENVELOPE).encode(),
-                        {"Authorization": f"Bearer {ENV['YUKTI_OPERATOR_TOKEN']}", "Content-Type": "application/json"})
-    assert status == 200, f"HTTP {status} {body[:200]!r}"
-    doc = json.loads(body)
-    return {"agent": doc["agent"], "declared_by": doc["declared_by"], "envelope_sha256": doc["envelope_sha256"]}
+    out = []
+    for env in (ENVELOPE, NOTES_READER_ENVELOPE):
+        status, body = http("POST", f"{YUKTI}/v1/envelopes", json.dumps(env).encode(),
+                            {"Authorization": f"Bearer {ENV['YUKTI_OPERATOR_TOKEN']}", "Content-Type": "application/json"})
+        assert status == 200, f"HTTP {status} {body[:200]!r}"
+        doc = json.loads(body)
+        out.append({"agent": doc["agent"], "declared_by": doc["declared_by"], "envelope_sha256": doc["envelope_sha256"]})
+    return {"envelopes": out}
 
 
 @check("OT-2", "a span sent through the collector reaches Yukti and an in-envelope call is allowed")

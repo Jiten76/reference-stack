@@ -23,7 +23,7 @@ what it proves:
 | POOL-1 | a killed gateway worker is restarted and the pool is whole again |
 | CONTRACT-1 | Anumati's gateway contract matches the pinned hash, and its action_id vectors reproduce with an independent implementation (PENDING if the Anumati checkout is absent) |
 | NET-1 | the stand-in for the outside world cannot reach the control plane; the gateway can |
-| GW-00 to GW-14 | the agreed gateway vectors (`gateway/test-vectors.json`); six are PENDING on Yukti and Anumati work, see LIMITS.md |
+| GW-00 to GW-14 | the agreed gateway vectors (`gateway/test-vectors.json`); GW-02 to GW-04 run on Yukti's own instruction loop (Yukti 0.7.0); four are PENDING on Anumati work, see LIMITS.md |
 | GW-X1 to GW-X20 | further gateway checks: bad tokens, unknown tools, bad arguments, egress into the control plane or cloud metadata, keep-alive and its latency, malformed requests, idle and excess connections, concurrency limit, Yukti backoff, an instruction reaching every worker, log-object rules |
 
 Load benchmark (separate, not part of the smoke run):

@@ -10,6 +10,10 @@ sh scripts/gen-env.sh >/dev/null  # adds any keys a newer stack needs; never cha
 # block this run's calls. Earlier directories stay in the volume, untouched.
 GATEWAY_RUN="smoke-$(date -u +%Y%m%dT%H%M%SZ)"
 export GATEWAY_RUN
+# Yukti gets a fresh ledger and outbox for the same run (compose.yaml), so the
+# instructions it believes are standing are the ones this gateway state holds.
+YUKTI_RUN="$GATEWAY_RUN"
+export YUKTI_RUN
 # Two steps. First everything the gateway needs, including the one-shot MinIO setup,
 # run to completion. Then the gateway; a changed GATEWAY_RUN changes its configuration,
 # so compose recreates it. In one step, Compose 5.8.1 recreated the gateway alongside the

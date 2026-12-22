@@ -21,12 +21,14 @@ Reference stack, production-equivalent components, laboratory scale. Not product
   allowed an egress outside the envelope until the stack set `YUKTI_MODE=dataflow`.
 - **Postgres is provisioned, not yet used by Yukti.** Yukti writes its evidence to a
   hash-chained file on a volume. The database backend is a later Yukti milestone.
-- **The gateway is built; the closed loop is not.** Six vectors stay PENDING, and
-  PENDING never counts as a pass:
-  - GW-02 and GW-04 need Yukti to judge the gateway's copy as the agent. Yukti 0.6.6
-    binds a span to the credential that sent it, so the copy is judged as
-    `reference-gateway`. Yukti also issues no instructions yet (milestone Y1). The test
-    runner stands in for Yukti to exercise the gateway's side of the instruction path.
+- **The closed loop needs Yukti 0.7.0, which is not yet released.** On branch
+  `feat/yukti-enforcement` the stack configures Yukti as ADR-0002 describes: the gateway
+  is a trusted relay, a DENY on its copy instructs it, and Yukti checks each instruction
+  against the gateway's own log. GW-02 to GW-04 pass only with Yukti 0.7.0 (tested with
+  a local build of Yukti commit de971f8); the image pin moves when 0.7.0 is published.
+  Yukti finds later calls through the gateway's span copies, so a call the gateway did
+  not copy to Yukti is not checked against an instruction.
+- **Four vectors stay PENDING, and PENDING never counts as a pass:**
   - GW-11 to GW-14 need Anumati's `check()` wired. Until then every money-moving call
     is blocked with `check_unavailable` and never leaves; the vectors check that.
 - **One call can be forwarded and not logged.** The gateway refuses calls once a log

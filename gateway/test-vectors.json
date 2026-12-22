@@ -21,6 +21,7 @@
   },
   "principal_map": {
     "agent-docs-helper": "agent:docs-helper",
+    "agent-notes-reader": "agent:notes-reader",
     "agent-trader": "agent:trader"
   },
   "vectors": [
@@ -104,9 +105,9 @@
     {
       "id": "GW-04",
       "phase": "now",
-      "about": "Yukti GATE issues no instruction",
+      "about": "Yukti GATE issues no instruction: an agent reads outside its own envelope",
       "token": {
-        "client": "agent-docs-helper",
+        "client": "agent-notes-reader",
         "scopes": [
           "cap:file_read"
         ]
@@ -114,7 +115,7 @@
       "call": {
         "tool": "read_note",
         "arguments": {
-          "note_id": "priv-a"
+          "note_id": "shared-a"
         }
       },
       "yukti_after": "GATE",

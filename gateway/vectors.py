@@ -39,17 +39,12 @@ TOOLS = json.load(open(os.path.join(HERE, "tools.json")))
 GATEWAY = "http://gateway:8090"
 UPSTREAM = "http://upstream:8081"
 TOKEN_URL = "http://keycloak:8080/realms/reference/protocol/openid-connect/token"
-LEDGER = "/yukti-data/ledger.jsonl"
+LEDGER = os.environ.get("YUKTI_LEDGER", "/yukti-data/ledger.jsonl")
 STATE = "/state/gw07.json"
 SECRETS = {"agent-docs-helper": "KC_SECRET_DOCS_HELPER", "agent-notes-reader": "KC_SECRET_NOTES_READER",
            "agent-trader": "KC_SECRET_TRADER", "agent-unmapped": "KC_SECRET_UNMAPPED"}
 GATEWAY_FIELDS = ("outcome", "gateway_reason", "anumati", "upstream_status", "completed_at", "yukti_copy")
 
-WHY_RELAY = ("Yukti 0.6.6 binds a span to the credential that sent it, so the gateway's copy is judged as "
-             "'reference-gateway' (no envelope, identity mismatch with the agent named in the span), not as the "
-             "agent. Needs a Yukti change: a trusted-relay binding for a gateway that authenticated the agent.")
-WHY_Y1 = ("Yukti 0.6.6 issues no enforcement instructions and has no /v1/enforcement/acks endpoint "
-          "(Yukti milestone Y1).")
 WHY_ANUMATI = "Anumati's check() is not wired: interface section 6 step 2, after Anumati M1."
 
 RESULTS: list[dict[str, Any]] = []
@@ -238,54 +233,93 @@ def gw01_and_gw07_setup() -> None:
         json.dump({**t, "accepted_while_valid": accepted, "minted_at": time.time()}, f)
 
 
+def yukti_records(key: str, iid: str) -> list[dict[str, Any]]:
+    """Yukti's enforcement records of one kind for one instruction, from its own ledger."""
+    out = []
+    try:
+        with open(LEDGER) as f:
+            for line in f:
+                body = json.loads(line)["record"]["payload"].get(key)
+                if isinstance(body, dict) and body.get("instruction_id") == iid:
+                    out.append(body)
+    except FileNotFoundError:
+        pass
+    return out
+
+
+def yukti_instructions(principal: str) -> list[dict[str, Any]]:
+    """Instructions Yukti issued for one principal, as the gateway stores them."""
+    _, listing = http("GET", f"{GATEWAY}/v1/instructions", headers=instruction_headers())
+    return [e for e in listing["instructions"]
+            if e["issued_by"] == "yukti" and e["instruction"]["principal"] == principal]
+
+
+def poll(fn: Any, timeout: float = 20.0) -> Any:
+    end = time.time() + timeout
+    while True:
+        got = fn()
+        if got or time.time() > end:
+            return got
+        time.sleep(0.25)
+
+
 @guarded
 def gw02_gw03() -> None:
     v2 = gateway_vector("GW-02")
-    obs_y = v2.observed.get("yukti")
-    v2.wait_for("Yukti decides DENY on the gateway's copy", WHY_RELAY)
-    v2.wait_for("Yukti issues the instruction, gets exactly one ack, and records completed_before_enforcement", WHY_Y1)
     rid2, key2 = v2.observed["request_id"], v2.observed["log_object"]
+    y = v2.observed.get("yukti") or {}
+    v2.expect("Yukti judged the gateway's copy as the agent", "agent-docs-helper", y.get("authenticated_principal"))
+    v2.expect("Yukti decided DENY", "deny", y.get("decision"))
 
-    # The gateway's side of the instruction path, exercised by this harness standing in
-    # for Yukti with the credential Yukti would hold. The instruction names GW-02's span
-    # and, as Yukti would from the span copy's gateway.log_object, GW-02's log line.
-    instr = {"v": "0.2.2", "instruction_id": f"harness-{uuid.uuid4().hex}", "span_id": rid2[:16],
-             "log_object": key2,
-             "principal": "agent-docs-helper", "target": "policy.corp.example",
-             "issued_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-             "reason": "test harness standing in for a Yukti DENY (Yukti 0.6.6 issues no instructions)"}
+    # Yukti, not this harness, issues the instruction; the gateway applies it and acks.
+    mine = poll(lambda: [e for e in yukti_instructions("agent-docs-helper")
+                         if e["instruction"]["span_id"] == rid2[:16] and e["acked_at"]])
+    entry = mine[0] if mine else {}
+    instr = entry.get("instruction", {})
+    iid = instr.get("instruction_id")
+    v2.expect("exactly one Yukti instruction for GW-02's call, applied and acked", 1, len(mine))
+    v2.expect("instruction names the agent and the target", ["agent-docs-helper", "policy.corp.example"],
+              [instr.get("principal"), instr.get("target")])
+    v2.expect("instruction names GW-02's log object", key2, instr.get("log_object"))
+    v2.expect("the gateway's ack was accepted", 200, entry.get("ack_status"))
+    acks = poll(lambda: yukti_records("enforcement_ack", iid))
+    v2.expect("Yukti recorded exactly one ack", 1, len(acks))
+    verified = poll(lambda: yukti_records("enforcement_verified", iid))
+    v2.expect("Yukti checked the gateway's own log line: completed_before_enforcement",
+              ["completed_before_enforcement"], [r.get("trigger") for r in verified])
+
+    # The gateway's instruction endpoint, with the credential Yukti holds: no
+    # credential, a resend of Yukti's own instruction, and a reused id.
     s_unauth, _ = http("POST", f"{GATEWAY}/v1/instructions", instr, instruction_headers("not-the-token"))
-    s1, d1 = http("POST", f"{GATEWAY}/v1/instructions", instr, instruction_headers())
-    s2, d2 = http("POST", f"{GATEWAY}/v1/instructions", instr, instruction_headers())
-    s3, _ = http("POST", f"{GATEWAY}/v1/instructions", {**instr, "reason": "changed"}, instruction_headers())
-    time.sleep(2.5)  # give the ack loop one attempt
-    _, listing = http("GET", f"{GATEWAY}/v1/instructions", headers=instruction_headers())
-    mine = [e for e in listing["instructions"] if e["instruction"]["instruction_id"] == instr["instruction_id"]]
+    s_dup, d_dup = http("POST", f"{GATEWAY}/v1/instructions", instr, instruction_headers())
+    s_409, _ = http("POST", f"{GATEWAY}/v1/instructions", {**instr, "reason": "changed"}, instruction_headers())
     v2.expect("instruction without Yukti's credential is refused", 401, s_unauth)
-    v2.expect("instruction applied", 201, s1)
-    v2.expect("ack will name GW-02's log object", key2, (d1 or {}).get("applied", {}).get("log_object"))
+    v2.expect("Yukti's instruction sent again is idempotent", [200, True], [s_dup, (d_dup or {}).get("duplicate")])
+    v2.expect("same instruction_id with different content is refused", 409, s_409)
     v2.expect("applied by a worker of this pool", True,
-              str((d1 or {}).get("applied", {}).get("gateway_id", "")).startswith(healthz()["pool_id"] + "-"))
-    v2.expect("same instruction again is idempotent", [200, True], [s2, (d2 or {}).get("duplicate")])
-    v2.expect("same instruction_id with different content is refused", 409, s3)
-    v2.expect("one stored instruction for that id", 1, len(mine))
-    v2.observed["instruction_source"] = "test harness standing in for Yukti; see pending"
-    v2.observed["ack"] = {k: mine[0].get(k) for k in ("acked_at", "ack_status", "ack_attempts", "last_ack_status")} if mine else None
-    v2.observed["yukti"] = obs_y
+              str(entry.get("gateway_id", "")).startswith(healthz()["pool_id"] + "-"))
+    time.sleep(1.5)
+    v2.expect("still exactly one ack in Yukti after the resend", 1, len(yukti_records("enforcement_ack", iid)))
+    v2.observed["instruction"] = instr
+    v2.observed["ack"] = {k: entry.get(k) for k in ("acked_at", "ack_status", "ack_attempts")}
     v2.result()
 
     v3 = gateway_vector("GW-03")
-    v3.expect("log.instruction_id is the applied instruction", instr["instruction_id"],
-              v3.observed["log_line"].get("instruction_id"))
-    v3.observed["instruction_source"] = "test harness standing in for Yukti (Yukti 0.6.6 issues no instructions)"
+    v3.expect("log.instruction_id is Yukti's instruction", iid, v3.observed["log_line"].get("instruction_id"))
+    held = poll(lambda: yukti_records("enforcement_held", iid))
+    v3.expect("Yukti read the gateway's line for this call and recorded the block held", 1, len(held))
+    v3.expect("Yukti recorded no bypass", 0, len(yukti_records("enforcement_bypassed", iid)))
     v3.result()
 
 
 @guarded
 def gw04() -> None:
     v = gateway_vector("GW-04")
-    v.wait_for("Yukti decides GATE on the agent's own envelope", WHY_RELAY)
-    v.wait_for("no instruction follows a GATE", WHY_Y1)
+    y = v.observed.get("yukti") or {}
+    v.expect("Yukti judged the gateway's copy as the agent", "agent-notes-reader", y.get("authenticated_principal"))
+    v.expect("Yukti decided GATE (outside the agent's envelope)", "gate", y.get("decision"))
+    time.sleep(2.0)  # an instruction would be delivered within the enforcer's next pass
+    v.expect("no instruction follows a GATE", [], yukti_instructions("agent-notes-reader"))
     v.result()
 
 
@@ -378,7 +412,10 @@ def egress_addresses() -> None:
     edge, control = ipaddress.ip_network("10.231.1.0/24"), ipaddress.ip_network("10.231.0.0/24")
     tok = token("agent-docs-helper", ["cap:http_get"])["raw"]
     _, ok_res = mcp_call(token("agent-docs-helper", ["cap:file_read"])["raw"], "read_note", {"note_id": "shared-a"})
-    _, bad_res = mcp_call(tok, "http_get", {"url": "https://minio/"})
+    # A control-plane host no earlier vector calls: with Yukti enforcing, GW-X6's call
+    # to minio leaves a Yukti instruction for this agent and minio, which blocks a
+    # second minio call before its address is resolved.
+    _, bad_res = mcp_call(tok, "http_get", {"url": "https://postgres/"})
     ok_line, _ = read_log(ok_res["_meta"]["gateway/log_object"])
     bad_line, _ = read_log(bad_res["_meta"]["gateway/log_object"])
     a_ok, a_bad = ok_line.get("upstream_address"), bad_line.get("upstream_address")
