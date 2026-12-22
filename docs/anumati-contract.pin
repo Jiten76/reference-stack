@@ -2,6 +2,10 @@
 # reads the file from the Anumati checkout and fails if its SHA-256 differs from this.
 # A new hash is reviewed by both sides before this line changes.
 path=../anumati/contract/gateway-contract.json
-sha256=b6f14110437b64c924d88391584eaed9cce4cf42295222613823616edb097325
-anumati_commit=4edb61f
-pinned=2026-12-21
+sha256=20b8df23a35a4560a5a2548154c72ec1499596d93451a28e32d8efe83c9e2848
+anumati_commit=71f92ba
+pinned=2026-12-22
+# 2026-12-22: re-pinned after the owner signed off Anumati M6 (receipt schema v1). Reviewed
+# field by field against 4edb61f: only each case's receipt schema (anumati.receipt/0 to
+# anumati.receipt/1), receipt_id and leaf_hash changed; actions, verdicts, reasons and
+# the action_id vectors are identical.

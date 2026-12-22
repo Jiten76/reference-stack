@@ -217,7 +217,7 @@ retention and the bucket's lock setting, and cannot write or delete.
 | `args_sha256` | sha256 of the canonical JSON of the arguments (arguments not logged) |
 | `outcome` | `forwarded` or `blocked` |
 | `gateway_reason` | set when the gateway blocked: one of the gateway vocabulary below |
-| `anumati` | for money-moving calls that reached `check()`: `{"verdict", "reason", "receipt_id", "schema": "anumati.receipt/0"}`; else null |
+| `anumati` | for money-moving calls that reached `check()`, deny included: `{"verdict", "reason", "action_id", "receipt_id", "schema": "anumati.receipt/1"}`; else null. `action_id` is derived, never minted, and is also the rail-facing idempotency key, so the second line can join rail records to receipts |
 | `instruction_id` | set when blocked by a Yukti instruction |
 | `upstream_status`, `completed_at` | upstream HTTP status and completion time when forwarded; null when blocked or unreachable |
 | `upstream_address` | the address the egress step checked: the one connected to, or the denied one; null if not reached |
@@ -251,10 +251,10 @@ an instruction's `span_id` names the call. Attributes:
 
 1. Now: the gateway with steps 1 to 3 and 5, the log, the span copy and the instruction
    path. Every money-moving tool is blocked with `check_unavailable`.
-2. After Anumati's M1 is complete: wire `check()` against schema `anumati.receipt/0`,
-   named here.
-3. Anything a second-line repo ingests from Anumati receipts waits for Anumati's M6
-   freeze (`anumati.receipt/1`).
+2. Wire `check()` against receipt schema `anumati.receipt/1` (frozen in Anumati M6,
+   signed off 2026-12-22). `action.action_id` must be 64 lowercase hex; `check()` refuses
+   anything else before deciding.
+3. A second-line repo may ingest Anumati receipts now that the M6 freeze is signed off.
 
 ## 7. What is not yet true end to end
 
@@ -390,7 +390,7 @@ Anumati publishes `contract/gateway-contract.json` (schema
 `anumati.gateway-contract/0`): 17 ordered cases run through its real `check()` and
 durable log, each with the exact action, the expected verdict and reason, and the
 sealed receipt, plus the action_id vectors. reference-stack pins its SHA-256 in
-`docs/anumati-contract.pin` (Anumati commit 4edb61f); smoke check CONTRACT-1 reads the
+`docs/anumati-contract.pin` (Anumati commit 71f92ba, receipt schema v1); smoke check CONTRACT-1 reads the
 file from the Anumati checkout, fails on any change, and recomputes the vectors with
 its own implementation. A new hash is reviewed by both sides. Not yet checked: that the
 gateway builds each case's action, because the gateway has no action builder until
