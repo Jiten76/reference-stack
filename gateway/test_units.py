@@ -178,9 +178,9 @@ class DataFlow(unittest.TestCase):
         changed, asked = set(), []
 
         def page(since, after):
-            asked.append((since > 0, after))
-            names = [n for n in sorted(there) if n > after and (since <= 0 or n in changed)]
-            return {"v": 1, "as_of": 100.0 + len(asked), "window_seconds": 3600.0, "history_incomplete": False,
+            asked.append((since != "0", after))
+            names = [n for n in sorted(there) if n > after and (since == "0" or n in changed)]
+            return {"v": 1, "as_of": str(100 + len(asked)), "full": since == "0", "window_seconds": 3600.0, "history_incomplete": False,
                     "agents": {n: there[n] for n in names[:10]}, "next": names[9] if len(names) > 10 else None}
 
         def kept():
@@ -191,7 +191,7 @@ class DataFlow(unittest.TestCase):
             self.flow.copy_feed()
             self.assertEqual(kept(), there)
             with self.flow.db.borrow() as db:
-                self.assertEqual(db.execute("SELECT as_of FROM feed").fetchone()[0], 101.0)  # the first page's
+                self.assertEqual(db.execute("SELECT as_of FROM feed").fetchone()[0], "101")  # the first page's
             # a change arrives at the next copy, however many agents there are
             there["n0024"] = entry("new")
             changed.add("n0024")
@@ -206,6 +206,35 @@ class DataFlow(unittest.TestCase):
             for _ in range(3):
                 self.flow.copy_feed()
             self.assertEqual(kept(), there)
+
+    def test_a_file_written_while_it_is_being_read(self):
+        def race(spec, args, host, addr, rid):
+            self.sent.append((host, rid))
+            if spec["request"]["path"] == "/g":  # the upstream answers after a's write
+                self.call("read")
+                self.call("put", n="f")
+                self.agent = "b"
+            return 200, b"{}"
+        with mock.patch.object(gw, "forward", race):
+            self.agent = "b"
+            gw.tools_call("Bearer t", {"name": "get", "arguments": {"n": "f"}})
+        self.assertEqual(self.copies[-1]["resource_labels"], ["pii"])
+        self.assertEqual(self.send(agent="b"), "data_flow_held")
+
+    def test_a_file_does_not_forget(self):
+        self.call("read")
+        self.call("put", n="f")
+        with self.flow.db.borrow() as db:
+            db.execute("UPDATE held SET at = at - 90000")
+        self.call("get", agent="b", n="f")
+        self.assertEqual(self.send(agent="b"), "data_flow_held")
+        self.assertIsNone(self.send(agent="a"))  # its own read is out of the window
+
+    def test_no_data_comes_in_while_copies_do_not_get_through(self):
+        with mock.patch.object(gw.YUKTI, "oldest", lambda now: now - gw.FLOW_STALE_S - 1):
+            self.assertEqual(self.call("read"), "flow_copy_behind")
+            self.assertEqual(self.call("get", n="f"), "flow_copy_behind")
+            self.assertIsNone(self.send())
 
     def test_unreadable_state_stops_every_call(self):
         def broken(*a):
@@ -239,7 +268,15 @@ class DataFlow(unittest.TestCase):
         rel = {"release_id": "r1", "tool": "send", "target": "ok.example", "args_sha256": sha, "expires_at": now + 60}
         self.policy(reads={"pii": now}, releases=[{**rel, "args_sha256": "0" * 64}, {**rel, "expires_at": now - 1}])
         self.assertEqual(self.send(), "data_flow_held")
+        # another gateway was first, or Yukti did not answer
+        self.policy(reads={"pii": now}, releases=[{**rel, "release_id": "r0"}])
+        with mock.patch.object(gw.FlowGuard, "_claim", lambda *a: False):
+            self.assertEqual(self.send(), "data_flow_held")
         self.policy(reads={"pii": now}, releases=[rel])
+        claimed = []
+        p = mock.patch.object(gw.FlowGuard, "_claim", lambda *a: not claimed and not claimed.append(1))
+        p.start()
+        self.addCleanup(p.stop)
         self.assertIsNone(self.send())
         self.assertEqual(self.send(), "data_flow_held")
 
@@ -251,20 +288,21 @@ class CopiesToYukti(unittest.TestCase):
         self.path = os.path.join(tempfile.mkdtemp(), "copies.db")
         self.q, self.got = gw.YuktiCopy(self.path), []
 
-    def answer(self, *statuses, bad=()):
+    def answer(self, *statuses, bad=(), code=400):
         answers = iter(statuses)
 
         def post(body):
-            ids = [x["i"] for x in json.loads(body)["resourceSpans"]]
-            status = 400 if set(ids) & set(bad) else next(answers, 200)
+            ids = [x["scopeSpans"][0]["spans"][0]["i"] for x in json.loads(body)["resourceSpans"]]
+            status = code if set(ids) & set(bad) else next(answers, 200)
             if status == 200:
                 self.got += ids
             return status
         self.q._post = post
 
-    def add(self, *ids):
+    def add(self, *ids, key="action"):
         for i in ids:
-            self.assertTrue(self.q.send(json.dumps({"resourceSpans": [{"i": i}]}).encode()))
+            span = {"i": i, "attributes": [{"key": key, "value": {"stringValue": "x"}}]}
+            self.assertTrue(self.q.send(json.dumps({"resourceSpans": [{"scopeSpans": [{"spans": [span]}]}]}).encode()))
 
     def test_queued_without_asking_yukti_and_sent_in_order(self):
         self.q._post = lambda body: self.fail("a call waited for Yukti")
@@ -292,6 +330,23 @@ class CopiesToYukti(unittest.TestCase):
         self.q.deliver()
         self.assertEqual(self.got, [1, 3])
         self.assertEqual(self.q.waiting(), 0)
+
+    def test_a_copy_that_breaks_yukti_does_not_stop_the_rest(self):
+        self.add(1)
+        self.answer(bad=[1], code=500)
+        self.assertIsNone(self.q.deliver())  # alone, it looks like an outage: kept
+        self.assertEqual(self.q.waiting(), 1)
+        self.add(2)
+        self.q.deliver()
+        self.assertEqual((self.got, self.q.waiting()), ([2], 0))
+
+    def test_a_refused_copy_that_says_what_was_read_is_kept(self):
+        self.add(1, key="data_labels")
+        self.add(2)
+        self.answer(bad=[1], code=422)
+        self.q.deliver()
+        self.assertEqual((self.got, self.q.waiting()), ([2], 1))
+        self.assertLess(self.q.oldest(time.time() + 9), time.time() + 1)
 
     def test_a_full_queue_says_so(self):
         with mock.patch.object(self.q, "MAX_WAITING", 1):

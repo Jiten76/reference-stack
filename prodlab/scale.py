@@ -48,9 +48,9 @@ def one(n: int) -> dict:
             start = time.perf_counter() - t
             head = {"Authorization": "Bearer relay"}
 
-            def ask(since: float) -> tuple[float, float, int, int]:
+            def ask(since: str) -> tuple[float, float, int, int, str]:
                 """All pages: total and longest time, bytes, agents."""
-                times, size, got, after = [], 0, 0, ""
+                times, size, got, after, mark = [], 0, 0, "", ""
                 while after is not None:
                     t = time.perf_counter()
                     r = http.get("/v1/flow-policy", headers=head,
@@ -58,12 +58,13 @@ def one(n: int) -> dict:
                     r.raise_for_status()
                     times.append(time.perf_counter() - t)
                     doc = json.loads(r.content)
+                    mark = mark or doc["as_of"]
                     size, got, after = size + len(r.content), got + len(doc["agents"]), doc["next"]
-                return sum(times), max(times), size, got
-            full, longest, size, got = ask(0)
+                return sum(times), max(times), size, got, mark
+            full, longest, size, got, mark = ask("0")
             http.post("/v1/envelopes", headers={"Authorization": "Bearer op"},
                       json={"agent": "agent-7", **env, "task": "u"}).raise_for_status()
-            delta, _, _, changed = ask(time.time() - 1)
+            delta, _, _, changed, _ = ask(mark)
         return {"agents": got, "start_s": round(start, 2), "full_copy_s": round(full, 2),
                 "longest_page_ms": round(longest * 1000),
                 "full_copy_mb": round(size / 1e6, 1), "one_change_ms": round(delta * 1000, 1), "changed": changed,

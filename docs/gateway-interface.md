@@ -335,8 +335,22 @@ an instruction's `span_id` names the call. Attributes:
   `GATEWAY_FLOW_STALE_S` (300 s), sends stop.
 - **Two pools share what they saw only through Yukti**, so a read at one is known at the
   other about a second later. Until then a send there is detected, not stopped.
-- **A human release** in the feed lets one exact call pass once. It never replaces the
-  Anumati step.
+- **A human release** in the feed lets one exact call pass once. The gateway claims it at
+  `POST /v1/approvals/claim` before forwarding; Yukti gives it to the first gateway that
+  asks. This rare call is the only one that waits for Yukti. It never replaces the Anumati
+  step. The span carries `gateway.release_id`, and Yukti issues no block for that call, nor
+  for one the check already held.
+- **A shared resource is looked at twice**: before the call, and again when the answer is
+  there and not yet given out, because another agent may have written to it meanwhile. The
+  classes found go to Yukti as `resource_labels`. If they cannot be recorded, the answer is
+  kept back: `outcome` is `forwarded` with reason `flow_state_unavailable`. What is on a
+  shared resource never expires.
+- **No data comes in while copies do not get through.** When the oldest undelivered copy is
+  older than `GATEWAY_FLOW_STALE_S`, calls with `data_labels` or a `resource` stop with
+  `flow_copy_behind`, because other pools could not learn of them.
+- **A copy Yukti refuses** does not hold up the others. One that says what an agent read is
+  kept, never dropped, so the rule above applies until someone looks.
+- A request body with text that cannot be stored (half a surrogate pair) is answered 400.
 - **A busy log store (429 or 503) is retried** up to three times before the gateway stops
   taking calls.
 - The request id is sent to the upstream as `X-Request-Id`.

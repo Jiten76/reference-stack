@@ -843,9 +843,8 @@ class FlowGuard:
                 "CREATE TABLE IF NOT EXISTS held (holder TEXT, cls TEXT, own INTEGER, at REAL NOT NULL,"
                 " PRIMARY KEY (holder, cls, own)) WITHOUT ROWID;"
                 "CREATE TABLE IF NOT EXISTS policy (agent TEXT PRIMARY KEY, doc TEXT NOT NULL) WITHOUT ROWID;"
-                "CREATE TABLE IF NOT EXISTS feed (one INTEGER PRIMARY KEY CHECK (one=1), as_of REAL,"
-                " window REAL, incomplete INTEGER, copied REAL);"
-                "CREATE TABLE IF NOT EXISTS used (release_id TEXT PRIMARY KEY, at REAL) WITHOUT ROWID;")
+                "CREATE TABLE IF NOT EXISTS feed (one INTEGER PRIMARY KEY CHECK (one=1), as_of TEXT,"
+                " window REAL, incomplete INTEGER, copied REAL);")
 
     @staticmethod
     def resource(name: str) -> str:
@@ -853,6 +852,8 @@ class FlowGuard:
 
     def _held(self, holder: str, since: float) -> dict[str, set[str]]:
         out: dict[str, set[str]] = {"own": set(), "inherited": set()}
+        if holder.startswith(self.resource("")):
+            since = 0.0
         for cls, own in self.db().execute(
                 "SELECT cls, own FROM held WHERE holder=? AND at>=?", (holder, since - self.REFRESH_S)):
             out["own" if own else "inherited"].add(cls)
@@ -920,6 +921,10 @@ class FlowGuard:
                     rec["held_classes"] = loose
                     return "data_flow_held" if loose else "data_flow_unverified"
                 rec["release_id"] = release
+        if (spec.get("data_labels") or spec.get("resource")) and now - YUKTI.oldest(now) > FLOW_STALE_S:
+            # other pools learn what is read here only through Yukti: with nothing getting
+            # through to it, no more data may come in
+            return "flow_copy_behind"
         self._hold(agent, spec.get("data_labels", ()), True, now)
         if spec.get("resource"):
             place = self.resource(spec["resource"].format(**args))
@@ -928,18 +933,40 @@ class FlowGuard:
             self._hold(dst, held["own"] | held["inherited"], False, now)
         return None
 
+    @borrows
+    def after(self, rec: dict[str, Any], spec: dict[str, Any]) -> None:
+        """The answer of a shared resource is here and not yet given out. Someone may have
+        written to it since the call was checked, and that is recorded before it is sent."""
+        found = self._held(self.resource(rec["resource"]), 0)
+        classes = found["own"] | found["inherited"]
+        self._hold(rec["principal"], classes, False, time.time())
+        rec["resource_labels"] = sorted(classes)
+
     def _release(self, policy: dict[str, Any], rec: dict[str, Any], now: float) -> str | None:
-        """A person signed for this exact call (Yukti checked the signature): use it once."""
+        """A person signed for this exact call (Yukti checked the signature): use it once.
+        Yukti hands a release to the first gateway that claims it, so this one call waits
+        for Yukti; without its answer the call stays held."""
         for r in policy["releases"]:
             if (r["tool"], r["target"], r["args_sha256"]) == (rec["tool"], rec["target"], rec["args_sha256"]) \
-                    and now < r["expires_at"]:
-                if self.db().execute("INSERT INTO used VALUES (?,?) ON CONFLICT DO NOTHING",
-                                     (r["release_id"], now)).rowcount == 1:
-                    return r["release_id"]
+                    and now < r["expires_at"] and self._claim(r["release_id"], rec):
+                return r["release_id"]
         return None
 
-    def _page(self, since: float, after: str) -> dict[str, Any]:
-        query = urllib.parse.urlencode({"since": repr(since), "after": after, "limit": FLOW_PAGE})
+    @staticmethod
+    def _claim(release_id: str, rec: dict[str, Any]) -> bool:
+        body = json.dumps({"release_id": release_id, "agent": rec["principal"], "request_id": rec["request_id"]})
+        req = urllib.request.Request(f"{YUKTI_URL}/v1/approvals/claim", data=body.encode(), method="POST",
+                                     headers={"Authorization": f"Bearer {YUKTI_TOKEN}",
+                                              "Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=max(YUKTI_TIMEOUT_S, 5.0)) as r:
+                return r.status == 200
+        except OSError as exc:  # URLError and HTTPError included
+            log(f"{rec['request_id']} release {release_id[:16]} not claimed: {exc}")
+            return False
+
+    def _page(self, since: str, after: str) -> dict[str, Any]:
+        query = urllib.parse.urlencode({"since": since, "after": after, "limit": FLOW_PAGE})
         req = urllib.request.Request(f"{YUKTI_URL}/v1/flow-policy?{query}",
                                      headers={"Authorization": f"Bearer {YUKTI_TOKEN}"})
         with urllib.request.urlopen(req, timeout=max(YUKTI_TIMEOUT_S, 10.0)) as r:
@@ -965,12 +992,12 @@ class FlowGuard:
             db.execute("ROLLBACK")
             raise
 
-    def _pages(self, since: float) -> dict[str, Any]:
+    def _pages(self, since: str) -> dict[str, Any]:
         """Copy every page; the first one, whose ``as_of`` the next copy starts from."""
         after, first = "", None
         while True:
             doc = self._page(since, after)
-            self._store(doc, after, since <= 0)
+            self._store(doc, after, bool(doc["full"]))
             first = first or doc
             if doc.get("next") is None:
                 return first
@@ -982,14 +1009,15 @@ class FlowGuard:
         heals anything the changes missed."""
         with self.db.borrow() as db:
             row = db.execute("SELECT as_of FROM feed").fetchone()
-        doc = self._pages(0.0 if row is None else row[0])
+        doc = self._pages("0" if row is None else row[0])
         with self.db.borrow() as db:
             db.execute("INSERT OR REPLACE INTO feed VALUES (1,?,?,?,?)",
                        (doc["as_of"], doc["window_seconds"], int(doc["history_incomplete"]), time.time()))
-            db.execute("DELETE FROM held WHERE at < ?",
-                       (time.time() - doc["window_seconds"] - 2 * self.REFRESH_S,))
+            # what is on a shared resource stays there: a file does not forget
+            db.execute("DELETE FROM held WHERE at < ? AND substr(holder, 1, 1) <> ?",
+                       (time.time() - doc["window_seconds"] - 2 * self.REFRESH_S, self.resource("")))
         if row is not None:
-            page = self._page(0.0, self.round_at)
+            page = self._page("0", self.round_at)
             self._store(page, self.round_at, True)
             self.round_at = page.get("next") or ""
 
@@ -1061,7 +1089,8 @@ def span_copy(rec: dict[str, Any], action: str) -> bool:
     }
     if rec["outcome"] == "forwarded":  # a call that never left brought nothing in
         attrs.update({"data_labels": rec.get("data_labels") or None, "resource": rec.get("resource"),
-                      "access": rec.get("access")})
+                      "access": rec.get("access"), "resource_labels": rec.get("resource_labels") or None,
+                      "gateway.release_id": rec.get("release_id")})
     if rec["principal"]:
         attrs["gen_ai.agent.name"] = rec["principal"]
         attrs["authenticated_principal"] = rec["principal"]
@@ -1102,19 +1131,26 @@ class YuktiCopy:
         # which the gateway log still holds
         self.db = Database(path, "NORMAL")
         with self.db.borrow() as db:
-            db.execute("CREATE TABLE IF NOT EXISTS copies (n INTEGER PRIMARY KEY AUTOINCREMENT, body BLOB NOT NULL)")
+            db.execute("CREATE TABLE IF NOT EXISTS copies"
+                       " (n INTEGER PRIMARY KEY AUTOINCREMENT, body BLOB NOT NULL, at REAL NOT NULL)")
 
     @borrows
     def waiting(self) -> int:
         first, last = self.db().execute("SELECT MIN(n), MAX(n) FROM copies").fetchone()
-        return 0 if first is None else last - first + 1  # sent in order, so no gaps
+        return 0 if first is None else last - first + 1  # at most: a kept copy leaves a gap
+
+    @borrows
+    def oldest(self, now: float) -> float:
+        """When the oldest copy still waiting was queued; ``now`` if none is."""
+        row = self.db().execute("SELECT at FROM copies ORDER BY n LIMIT 1").fetchone()
+        return now if row is None else row[0]
 
     def send(self, body: bytes) -> bool:
         """Queue one copy. False when it could not be: the log line then says so."""
         try:
             with self.db.borrow() as db:
                 if self.waiting() < self.MAX_WAITING:
-                    db.execute("INSERT INTO copies (body) VALUES (?)", (body,))
+                    db.execute("INSERT INTO copies (body, at) VALUES (?,?)", (body, time.time()))
                     return True
             count("yukti_skipped")
         except sqlite3.Error as exc:
@@ -1148,23 +1184,40 @@ class YuktiCopy:
             return 0
         spans = [x for _, body in rows for x in json.loads(body)["resourceSpans"]]
         status = self._post(json.dumps({"resourceSpans": spans}).encode())
-        if status in (400, 413, 422):  # one bad copy must not hold up the rest
-            for n, body in rows:
-                status = self._post(body)
-                if status in (400, 413, 422):
-                    count("yukti_failed")
-                    log(f"Yukti refuses copy {n} for good ({status}); the gateway log holds the call")
-                elif status is None or not 200 <= status < 300:
-                    return None
-                else:
-                    count("yukti_sent")
-                self.db().execute("DELETE FROM copies WHERE n=?", (n,))
-            return len(rows)
+        if status in (400, 413, 422, 500):  # one bad copy must not hold up the rest
+            return self._one_by_one(rows)
         if status is None or not 200 <= status < 300:
             return None
-        self.db().execute("DELETE FROM copies WHERE n<=?", (rows[-1][0],))
+        self.db().execute("DELETE FROM copies WHERE n<=? AND n>=?", (rows[-1][0], rows[0][0]))
         POOL.add(SLOT, "yukti_sent", len(rows))
         return len(rows)
+
+    def _one_by_one(self, rows: list[tuple[int, bytes]]) -> int | None:
+        gone, refused = 0, []
+        for n, body in rows:
+            status = self._post(body)
+            if status is not None and 200 <= status < 300:
+                self.db().execute("DELETE FROM copies WHERE n=?", (n,))
+                count("yukti_sent")
+                gone += 1
+            elif status in (400, 413, 422, 500):
+                refused.append((n, body, status))
+            else:
+                break
+        for n, body, status in refused:
+            if status == 500 and not gone:
+                continue  # Yukti may be failing at everything
+            spans = [x for r in json.loads(body)["resourceSpans"] for y in r.get("scopeSpans", ()) for x in y["spans"]]
+            if any(a["key"] in ("data_labels", "resource") for x in spans for a in x["attributes"]):
+                # it tells other pools what an agent holds. Kept, so that this pool soon
+                # stops taking data in (flow_copy_behind) until someone looks
+                log(f"Yukti refuses copy {n} ({status}), which says what an agent read: kept")
+                continue
+            self.db().execute("DELETE FROM copies WHERE n=?", (n,))
+            count("yukti_failed")
+            log(f"Yukti refuses copy {n} for good ({status}); the gateway log holds the call")
+            gone += 1
+        return gone or None
 
     def loop(self) -> None:
         only_worker(self.path + ".sender")
@@ -1309,6 +1362,7 @@ def tools_call(auth: str | None, params: dict[str, Any]) -> tuple[int, dict[str,
         "upstream_status": None, "upstream_address": None, "completed_at": None, "yukti_copy": False,
         "data_labels": list(spec.get("data_labels", ())) if spec else [], "resource": None,
         "access": spec.get("access") if spec else None, "held_classes": [], "release_id": None,
+        "resource_labels": [],
     }
     http_status, upstream_body = 200, b""
 
@@ -1387,6 +1441,12 @@ def tools_call(auth: str | None, params: dict[str, Any]) -> tuple[int, dict[str,
         status, upstream_body = forward(spec, args, rec["target"], address, rid) if address else (None, b"")
         rec["upstream_status"] = status
         rec["completed_at"] = now_rfc3339() if status is not None else None
+        if FLOW is not None and spec.get("resource") and spec["access"] != "write":
+            try:
+                FLOW.after(rec, spec)
+            except sqlite3.Error as exc:  # what it would bring in is unknown: keep the answer back
+                rec["gateway_reason"] = "flow_state_unavailable"
+                log(f"{rid} answer kept back: {exc}")
 
     action = spec["action"] if spec else "tool_call"
     rec["yukti_copy"] = span_copy(rec, action)
@@ -1400,7 +1460,7 @@ def tools_call(auth: str | None, params: dict[str, Any]) -> tuple[int, dict[str,
         meta_out.update({"gateway/held_classes": rec["held_classes"], "gateway/args_sha256": rec["args_sha256"]})
     if rec["anumati"]:
         meta_out["anumati/receipt_id"] = rec["anumati"].get("receipt_id")
-    if rec["outcome"] == "forwarded":
+    if rec["outcome"] == "forwarded" and rec["gateway_reason"] is None:
         ok = rec["upstream_status"] is not None and rec["upstream_status"] < 400
         text = upstream_body.decode("utf-8", "replace") if rec["upstream_status"] is not None else "upstream unreachable"
         return 200, {"content": [{"type": "text", "text": text}], "isError": not ok, "_meta": meta_out}
@@ -1478,7 +1538,11 @@ class Handler(BaseHTTPRequestHandler):
         n = int(self.headers.get("Content-Length") or 0)
         if n < 0 or n > MAX_BODY:  # a negative length would read until the client hangs up
             raise ValueError("bad body length")
-        return json.loads(self.rfile.read(n) or b"null")
+        doc = json.loads(self.rfile.read(n) or b"null")
+        # half of a surrogate pair is legal in a JSON escape but is no character: no log,
+        # database or Yukti could store it (UnicodeEncodeError is a ValueError)
+        json.dumps(doc, ensure_ascii=False).encode()
+        return doc
 
     def _instruction_caller(self) -> str | None:
         auth = self.headers.get("Authorization", "")

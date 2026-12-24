@@ -154,8 +154,14 @@ def arrived(marker: str) -> int:
 
 
 def open_items(agent: str) -> list[dict[str, Any]]:
-    return [i for u in YUKTI.values() for i in HTTP.get(u + "/api/actions/pending").json()["items"]
-            if agent in (i.get("agent"), (i.get("payload") or {}).get("agent"))]
+    """Every open item for this agent: all pages of the queue, which the copies share."""
+    found, offset = [], 0
+    while True:
+        page = HTTP.get(YUKTI["a"] + "/api/actions/pending", params={"limit": 200, "offset": offset}).json()
+        found += [i for i in page["items"] if agent in (i.get("agent"), (i.get("payload") or {}).get("agent"))]
+        offset += len(page["items"])
+        if not page["items"] or offset >= page["total"]:
+            return found
 
 
 class Lab(unittest.TestCase):
@@ -324,10 +330,21 @@ class Lab(unittest.TestCase):
             "statement": say, "signature": Path(f"{text}.sig").read_text()})
         self.assertEqual(r.status_code, 200, r.text)
         self.stopped(a, "data_flow_held")  # another call is still held
-        wait_for("the release arrives", lambda: a.send(marker)["reason"] is None, 15)
-        self.assertEqual(arrived(marker), 1)
-        self.assertEqual(a.send(marker)["reason"], "data_flow_held")
-        self.assertEqual(arrived(marker), 1, "a release works once")
+        time.sleep(3)  # both gateway pools have it by now
+        with ThreadPoolExecutor(12) as pool:
+            got = list(pool.map(lambda i: a.send(marker, "ab"[i % 2])["reason"], range(12)))
+        self.assertEqual(sorted(str(x) for x in got), ["None"] + ["data_flow_held"] * 11)
+        self.assertEqual(arrived(marker), 1, "a release works once, at one gateway")
+
+    def test_text_nobody_can_store_does_not_stop_the_copies(self) -> None:
+        for name in ("\\ud800", "x"):
+            r = HTTP.post(GW["a"] + "/mcp", content='{"jsonrpc":"2.0","id":1,"method":"tools/call",'
+                          '"params":{"name":"%s","arguments":{}}}' % name)
+            self.assertEqual(r.status_code, 400 if name != "x" else 401)
+        a = self.agent()
+        a.call("read_customer", id="7", gw="a")
+        wait_for("gateway b still learns of a read at gateway a",
+                 lambda: a.send("probe-text", gw="b")["reason"] == "data_flow_held", 10)
 
 
 def main() -> None:
