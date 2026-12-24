@@ -4,4 +4,5 @@ FROM refstack-yukti:0.7.1
 USER root
 RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends openssh-client && rm -rf /var/lib/apt/lists/* \
     && mkdir -p /state && chown yukti /state
+RUN pip install --no-cache-dir -q 'psycopg[binary]>=3.2'
 USER yukti

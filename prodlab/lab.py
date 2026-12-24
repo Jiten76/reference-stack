@@ -8,6 +8,7 @@ gateway's answer. Failures are real: containers are killed, networks are cut.
 from __future__ import annotations
 
 import base64
+import datetime
 import json
 import os
 import subprocess
@@ -20,8 +21,9 @@ from pathlib import Path
 from typing import Any
 
 import httpx
+from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import padding, rsa
+from cryptography.hazmat.primitives.asymmetric import ec, padding, rsa
 
 HERE = Path(__file__).resolve().parent
 RUN = HERE / ".run"
@@ -29,14 +31,24 @@ AGENTS = int(os.environ.get("LAB_AGENTS", "1000"))
 GW = {"a": "http://127.0.0.1:18091", "b": "http://127.0.0.1:18092"}
 YUKTI = {"a": "http://127.0.0.1:18001", "b": "http://127.0.0.1:18002", "c": "http://127.0.0.1:18003"}
 OPERATOR = {"Authorization": "Bearer lab-operator-token"}
+#: every Yukti copy on a disk of its own, sharing only a replicated Postgres (hosts.yaml)
+HOSTS = os.environ.get("LAB_HOSTS") == "1"
 OK_HOST, BAD_HOST = "reports.corp.example", "evil.example"
 
 
 def compose(*args: str, check: bool = True) -> str:
-    done = subprocess.run(["docker", "compose", "-f", str(HERE / "compose.yaml"), *args],
+    done = subprocess.run(["docker", "compose", "-f", str(HERE / "compose.yaml"),
+                           *(["-f", str(HERE / "hosts.yaml")] if HOSTS else []), *args],
                           capture_output=True, text=True, check=False)
     if check and done.returncode:
         raise SystemExit(f"docker compose {' '.join(args)}\n{done.stderr[-3000:]}")
+    return done.stdout
+
+
+def docker(*args: str) -> str:
+    done = subprocess.run(["docker", *args], capture_output=True, text=True, check=False)
+    if done.returncode:
+        raise AssertionError(f"docker {args[0]}: {done.stderr[-500:]}")
     return done.stdout
 
 
@@ -76,6 +88,36 @@ class Keys:
                             "-f", str(human)], check=True)
         pub = " ".join((RUN / "human.pub").read_text().split()[:2])
         (RUN / "allowed_signers").write_text(f"maria {pub}\n")
+        if HOSTS:
+            Keys.certificates()
+
+    @staticmethod
+    def certificates() -> None:
+        """An authority, and a certificate for each database server."""
+        where = RUN / "pg"
+        where.mkdir(exist_ok=True)
+        now = datetime.datetime.now(datetime.timezone.utc)
+        ca_key: Any = None
+        ca = x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, "lab-ca")])
+        for name in ("ca", "pg1", "pg2", "pg3"):
+            key = ec.generate_private_key(ec.SECP256R1())
+            ca_key = ca_key or key
+            cert = (x509.CertificateBuilder()
+                    .subject_name(x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, name)])
+                                  if name != "ca" else ca)
+                    .issuer_name(ca).public_key(key.public_key())
+                    .serial_number(x509.random_serial_number())
+                    .not_valid_before(now - datetime.timedelta(hours=1))
+                    .not_valid_after(now + datetime.timedelta(days=30))
+                    .add_extension(x509.BasicConstraints(ca=name == "ca", path_length=None), True)
+                    .add_extension(x509.SubjectAlternativeName([x509.DNSName(name)]), False)
+                    .sign(ca_key, hashes.SHA256()))
+            (where / f"{name}.pem").write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+            if name != "ca":
+                (where / f"{name}.key").touch(mode=0o600)
+                (where / f"{name}.key").write_bytes(key.private_bytes(
+                    serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                    serialization.NoEncryption()))
 
     def token(self, agent: str) -> str:
         head = b64(json.dumps({"alg": "RS256", "kid": "lab"}).encode())

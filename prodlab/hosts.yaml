@@ -1,0 +1,21 @@
+# The lab as separate hosts: LAB_HOSTS=1. Each Yukti copy has a disk of its own and shares
+# nothing with the others but Postgres, which is three servers: one takes writes, and a
+# commit waits until one of the other two has it. All connections to it use verified TLS.
+x-pg: &pg
+  image: postgres:17-alpine
+  entrypoint: ["sh", "/lab/postgres.sh"]
+  environment: {POSTGRES_PASSWORD: lab-only-secret, POSTGRES_DB: yukti}
+  networks: [control]
+  mem_limit: 512m
+x-state: &state
+  YUKTI_STATE_PATH: ""
+  YUKTI_STATE_URL: postgresql://yukti:lab-only-secret@pg1,pg2,pg3/yukti?sslmode=verify-full&sslrootcert=/lab/.run/pg/ca.pem
+
+services:
+  pg1: {<<: *pg, hostname: pg1, command: [first], volumes: ["./:/lab:ro", "./.run/pg:/pg:ro", "pg1:/var/lib/postgresql/data"]}
+  pg2: {<<: *pg, hostname: pg2, command: [standby], volumes: ["./:/lab:ro", "./.run/pg:/pg:ro", "pg2:/var/lib/postgresql/data"]}
+  pg3: {<<: *pg, hostname: pg3, command: [standby], volumes: ["./:/lab:ro", "./.run/pg:/pg:ro", "pg3:/var/lib/postgresql/data"]}
+  yukti-a: {environment: {<<: *state}, restart: always, volumes: !override ["${YUKTI_SRC:?}:/src:ro", "./:/lab:ro", "host-a:/state"]}
+  yukti-b: {environment: {<<: *state}, restart: always, volumes: !override ["${YUKTI_SRC:?}:/src:ro", "./:/lab:ro", "host-b:/state"]}
+  yukti-c: {environment: {<<: *state}, restart: always, volumes: !override ["${YUKTI_SRC:?}:/src:ro", "./:/lab:ro", "host-c:/state"]}
+volumes: {pg1: , pg2: , pg3: , host-a: , host-b: , host-c: }
