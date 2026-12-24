@@ -1,4 +1,4 @@
-# Gateway interface (v0.3)
+# Gateway interface (v0.4)
 
 > Status 2026-12-21: built in `gateway/` to this version, local only. v0.2 (2026-12-20)
 > was checked by the Anumati session against Anumati's SPEC.md, its addendum and
@@ -20,6 +20,9 @@
 > the Yukti-facing side: an instruction can carry `expires_at`, an instruction can be
 > lifted, and the log key gains the principal and a target id (section 8c). The Anumati
 > surface is unchanged.
+> v0.4 (2026-12-24, built, awaiting the owner) adds the data flow check before a call
+> leaves and takes Yukti off the response path (section 8d). The Anumati surface is
+> unchanged. It needs a Yukti with `/v1/flow-policy`, which is not released.
 
 ## 0. Who owns what
 
@@ -65,13 +68,9 @@ never leaves.
 5. Otherwise forward. Redirects are never followed: they would reach a host the checks
    never saw.
 
-Yukti is not on the decision path: a Yukti outage stops no call and adds nothing to
-Anumati's `check()` budget. It is on the response path. The span copy is sent before the
-agent gets its answer, so the log line can say truthfully whether Yukti received it.
-While Yukti answers, every call waits for that copy. When a copy fails, the gateway
-skips Yukti for `GATEWAY_YUKTI_BACKOFF_S` (5 s), so one call per window waits for the
-copy timeout (`GATEWAY_YUKTI_TIMEOUT_S`, 1 s) and the rest record `yukti_copy: false`
-at once.
+Yukti is on no call's path. From v0.4 a call only adds its span copy to a queue on the
+gateway's disk, and one worker sends the queue in order. While Yukti is away the copies
+wait and none is skipped, up to `GATEWAY_YUKTI_QUEUE_MAX` (1,000,000).
 
 Before any step runs, a call is refused with HTTP 503 and is not logged when the
 worker's log is unwritable, or when `GATEWAY_MAX_INFLIGHT` calls (64) are already in
@@ -122,8 +121,8 @@ identity only through the signed chain (Anumati SPEC A1 to A7).
 ## 3. Yukti, after the fact (second line, note B)
 
 1. For every call, whether forwarded or blocked, the gateway sends Yukti one OTLP span
-   (section 5) with its own ingest credential, after it has decided. Delivery failure
-   never changes the call's outcome; the log line records `yukti_copy: false`.
+   (section 5) with its own ingest credential, after it has decided. It is
+   queued on disk (v0.4); the log line records `yukti_copy: false` only if it could not be.
 2. When Yukti decides DENY, it issues an enforcement instruction to the gateway (endpoint
    `POST /v1/instructions` on the gateway, Yukti's credential):
    `{"v": "0.3", "instruction_id", "span_id", "principal", "target", "issued_at", "reason"}`
@@ -208,7 +207,7 @@ retention and the bucket's lock setting, and cannot write or delete.
 
 | Field | Meaning |
 |---|---|
-| `v` | `"0.3"` |
+| `v` | `"0.4"` |
 | `ts` | when the gateway received the call (RFC 3339, microseconds) |
 | `request_id`, `gateway_id` | gateway-assigned ids |
 | `principal` | token `azp` |
@@ -221,7 +220,9 @@ retention and the bucket's lock setting, and cannot write or delete.
 | `instruction_id` | set when blocked by a Yukti instruction |
 | `upstream_status`, `completed_at` | upstream HTTP status and completion time when forwarded; null when blocked or unreachable |
 | `upstream_address` | the address the egress step checked: the one connected to, or the denied one; null if not reached |
-| `yukti_copy` | whether the span copy to Yukti was delivered |
+| `yukti_copy` | whether the span copy to Yukti was queued on disk (v0.4; before that, delivered) |
+| `data_labels`, `resource`, `access` | from the tool table (v0.4): data the call brings in; the shared thing it reads or writes |
+| `held_classes`, `release_id` | data the agent held that stopped the call; the human release that let it go (v0.4) |
 
 - **Gateway vocabulary (v0.2.1, closed):** `token_invalid`, `unknown_tool`,
   `invalid_arguments`, `capability_ambiguous`, `capability_mismatch`,
@@ -320,6 +321,27 @@ an instruction's `span_id` names the call. Attributes:
 - The log line, span copy and ack carry `v` `"0.3"`.
 - Anumati's surface (section 2, the call into `check()`, `receipt_id`, the schema) is
   unchanged.
+
+## 8d. Changes in v0.4 (gateway side and the Yukti-facing feed)
+
+- **Data flow check, after step 3 and before Anumati.** A tool's table entry can name
+  `data_labels`, and a shared `resource` with `access`. Before a labelled read is forwarded
+  the gateway writes to its own disk that this agent holds that data. Before a send it
+  compares what the agent holds with what its envelope lets it send, and the destination
+  with the envelope's list. Reasons: `destination_not_granted`, `data_flow_held`,
+  `data_flow_unverified`, `flow_policy_unavailable`, `flow_state_unavailable`.
+- **Yukti's policy is copied, never asked per call.** `GET /v1/flow-policy` every
+  `GATEWAY_FLOW_POLL_S` (1 s), in pages of 1,000 agents. When the copy is older than
+  `GATEWAY_FLOW_STALE_S` (300 s), sends stop.
+- **Two pools share what they saw only through Yukti**, so a read at one is known at the
+  other about a second later. Until then a send there is detected, not stopped.
+- **A human release** in the feed lets one exact call pass once. It never replaces the
+  Anumati step.
+- **A busy log store (429 or 503) is retried** up to three times before the gateway stops
+  taking calls.
+- The request id is sent to the upstream as `X-Request-Id`.
+- `GATEWAY_FLOW_GUARD=off` turns the check off. The tool table of the main stack has no
+  `data_labels` yet; the check has been run in `prodlab/` only.
 
 ## 9. Money-moving calls (raised by the Anumati session 2026-12-21; approved by the owner as written 2026-12-22; no version assigned until `check()` is wired)
 

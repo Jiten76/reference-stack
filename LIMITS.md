@@ -34,10 +34,14 @@ Reference stack, production-equivalent components, laboratory scale. Not product
 - **One call can be forwarded and not logged.** The gateway refuses calls once a log
   write fails, but the call whose write failed may already have reached the upstream.
   Closing that window needs a write before forwarding (two writes per call), not done.
-- **Yukti is on the response path.** The span copy is sent before the agent gets its
-  answer, so the log line can say truthfully whether Yukti received it. A healthy Yukti
-  adds its response time to every call. A failed copy makes the gateway skip Yukti for
-  5 s, so one call per 5 s waits the 1 s copy timeout while Yukti is down.
+- **The data flow check needs an unreleased Yukti** (`/v1/flow-policy`). Until it is
+  released and pinned, run this gateway with `GATEWAY_FLOW_GUARD=off` in the main stack;
+  otherwise every send is stopped with `flow_policy_unavailable`.
+- **Copies waiting for Yukti live on the gateway's disk.** They survive a killed process.
+  A power cut can lose the last moments; the gateway log still holds those calls.
+- **Each call writes its own log object.** That is the agreed layout, and a load test
+  showed most waiting calls waiting for the log store. Putting many lines in one object
+  would change the layout that Yukti reads.
 - **Refusals before any check are not logged.** A call refused because the log is
   unwritable, or because 64 calls are already in flight, gets HTTP 503 and leaves no log
   line; the gateway counts them in `/healthz`. Nothing was forwarded for them.
