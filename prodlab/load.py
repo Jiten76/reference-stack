@@ -13,7 +13,6 @@ import asyncio
 import json
 import multiprocessing as mp
 import statistics
-import subprocess
 import sys
 import time
 import uuid

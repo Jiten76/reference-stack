@@ -170,6 +170,43 @@ class DataFlow(unittest.TestCase):
             db.execute("CREATE TABLE held (holder TEXT, cls TEXT, own INTEGER, at REAL CHECK (at < 0))")
         self.assertEqual(self.call("read"), "flow_state_unavailable")
 
+    def test_the_policy_is_copied_in_pages_and_heals(self):
+        def entry(host):
+            return {"hosts": [{"host": host, "subdomains": False}], "data_egress_grant": [], "reads": {},
+                    "inherited": {}, "releases": []}
+        there = {f"n{i:04d}": entry("old") for i in range(25)}
+        changed, asked = set(), []
+
+        def page(since, after):
+            asked.append((since > 0, after))
+            names = [n for n in sorted(there) if n > after and (since <= 0 or n in changed)]
+            return {"v": 1, "as_of": 100.0 + len(asked), "window_seconds": 3600.0, "history_incomplete": False,
+                    "agents": {n: there[n] for n in names[:10]}, "next": names[9] if len(names) > 10 else None}
+
+        def kept():
+            with self.flow.db.borrow() as db:
+                return {a: json.loads(d) for a, d in db.execute("SELECT agent, doc FROM policy")}
+        self.flow = gw.FlowGuard(self.path + "2")
+        with mock.patch.object(self.flow, "_page", page):
+            self.flow.copy_feed()
+            self.assertEqual(kept(), there)
+            with self.flow.db.borrow() as db:
+                self.assertEqual(db.execute("SELECT as_of FROM feed").fetchone()[0], 101.0)  # the first page's
+            # a change arrives at the next copy, however many agents there are
+            there["n0024"] = entry("new")
+            changed.add("n0024")
+            asked.clear()
+            self.flow.copy_feed()
+            self.assertEqual(kept()["n0024"], entry("new"))
+            self.assertEqual(len(asked), 2)
+            # one that no change ever named: removed, and altered, are both found by the round
+            del there["n0015"]
+            there["n0003"] = entry("quiet")
+            changed.clear()
+            for _ in range(3):
+                self.flow.copy_feed()
+            self.assertEqual(kept(), there)
+
     def test_unreadable_state_stops_every_call(self):
         def broken(*a):
             raise gw.sqlite3.OperationalError("disk I/O error")

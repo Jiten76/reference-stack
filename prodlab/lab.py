@@ -122,6 +122,7 @@ def declare(agent: str, **over: Any) -> None:
 
 def up() -> None:
     Keys.create()
+    (RUN / "desks-used").unlink(missing_ok=True)
     compose("up", "-d", "--build")
     healthy()
     with ThreadPoolExecutor(16) as pool:
@@ -277,6 +278,14 @@ class Lab(unittest.TestCase):
                  "mc rm --bypass --version-id $v $k 2>&1; mc stat --version-id $v $k >/dev/null && echo STILL-THERE")
         self.assertIn("STILL-THERE", out)
         self.assertIn("WORM", out)
+        # enough sealed segments that the oldest are no longer on disk (three are kept)
+        def sealed_enough() -> bool:
+            a.call("read_metrics", id="q")
+            return int(compose("exec", "-T", "yukti-a", "sh", "-c", "wc -l < /state/ledger-a.jsonl.spine")) >= 6
+        wait_for("six segments are sealed", sealed_enough, 45)
+        wait_for("and stored", lambda: HTTP.get(
+            YUKTI["a"] + "/readyz").json()["segments_waiting_for_storage"] == 0, 20)
+        time.sleep(1)
         # verified whole from inside the container, with old segments only in storage
         done = compose("exec", "-T", "yukti-a", "sh", "-c",
                        "ls /state | grep -c 'ledger-a.jsonl.seg-'; wc -l < /state/ledger-a.jsonl.spine; "

@@ -114,6 +114,7 @@ POOL_MAX_IDLE = int(ENV.get("GATEWAY_POOL_MAX_IDLE", "16"))
 # that send data out are refused until it is fresh again.
 FLOW_GUARD = ENV.get("GATEWAY_FLOW_GUARD", "on")
 FLOW_POLL_S = float(ENV.get("GATEWAY_FLOW_POLL_S", "1"))
+FLOW_PAGE = 1000  # agents per request; Yukti judges nothing while it builds an answer
 FLOW_STALE_S = float(ENV.get("GATEWAY_FLOW_STALE_S", "300"))
 # Destinations the gateway never connects to, whatever the tool or argument: loopback,
 # link-local (cloud metadata at 169.254.169.254), unspecified, multicast, plus the
@@ -833,6 +834,7 @@ class FlowGuard:
 
     def __init__(self, path: str) -> None:
         self.path = path
+        self.round_at = ""
         self.queue: list[dict[str, Any]] = []
         self.commit_lock = threading.Lock()
         self.db = Database(path, "FULL")  # every commit is flushed to disk
@@ -936,45 +938,68 @@ class FlowGuard:
                     return r["release_id"]
         return None
 
-    def copy_feed(self, full: bool) -> None:
-        with self.db.borrow() as db:
-            row = db.execute("SELECT as_of FROM feed").fetchone()
-        since = 0.0 if full or row is None else row[0]
-        req = urllib.request.Request(f"{YUKTI_URL}/v1/flow-policy?since={since!r}",
+    def _page(self, since: float, after: str) -> dict[str, Any]:
+        query = urllib.parse.urlencode({"since": repr(since), "after": after, "limit": FLOW_PAGE})
+        req = urllib.request.Request(f"{YUKTI_URL}/v1/flow-policy?{query}",
                                      headers={"Authorization": f"Bearer {YUKTI_TOKEN}"})
         with urllib.request.urlopen(req, timeout=max(YUKTI_TIMEOUT_S, 10.0)) as r:
             doc = json.load(r)
         if doc.get("v") != 1:
             raise ValueError(f"flow policy version {doc.get('v')!r}")
-        self._store_feed(doc)
+        return doc
 
     @borrows
-    def _store_feed(self, doc: dict[str, Any]) -> None:
+    def _store(self, doc: dict[str, Any], after: str, whole: bool) -> None:
+        """Keep one page. ``whole``: agents of that stretch that it does not name are gone."""
         db = self.db()
         db.execute("BEGIN IMMEDIATE")
         try:
-            if doc["full"]:
-                db.execute("DELETE FROM policy")
+            if whole:
+                last = doc.get("next")
+                db.execute("DELETE FROM policy WHERE agent > ?" + ("" if last is None else " AND agent <= ?"),
+                           (after,) if last is None else (after, last))
             db.executemany("INSERT OR REPLACE INTO policy VALUES (?,?)",
                            [(a, json.dumps(d)) for a, d in doc["agents"].items()])
-            db.execute("INSERT OR REPLACE INTO feed VALUES (1,?,?,?,?)",
-                       (doc["as_of"], doc["window_seconds"], int(doc["history_incomplete"]), time.time()))
-            db.execute("DELETE FROM held WHERE at < ?",
-                       (time.time() - doc["window_seconds"] - 2 * self.REFRESH_S,))
             db.execute("COMMIT")
         except BaseException:
             db.execute("ROLLBACK")
             raise
 
+    def _pages(self, since: float) -> dict[str, Any]:
+        """Copy every page; the first one, whose ``as_of`` the next copy starts from."""
+        after, first = "", None
+        while True:
+            doc = self._page(since, after)
+            self._store(doc, after, since <= 0)
+            first = first or doc
+            if doc.get("next") is None:
+                return first
+            after = doc["next"]
+
+    def copy_feed(self) -> None:
+        """What changed since the last copy, or everything the first time. Then one page of
+        a slow round through all agents, which removes those Yukti no longer names and
+        heals anything the changes missed."""
+        with self.db.borrow() as db:
+            row = db.execute("SELECT as_of FROM feed").fetchone()
+        doc = self._pages(0.0 if row is None else row[0])
+        with self.db.borrow() as db:
+            db.execute("INSERT OR REPLACE INTO feed VALUES (1,?,?,?,?)",
+                       (doc["as_of"], doc["window_seconds"], int(doc["history_incomplete"]), time.time()))
+            db.execute("DELETE FROM held WHERE at < ?",
+                       (time.time() - doc["window_seconds"] - 2 * self.REFRESH_S,))
+        if row is not None:
+            page = self._page(0.0, self.round_at)
+            self._store(page, self.round_at, True)
+            self.round_at = page.get("next") or ""
+
     def loop(self) -> None:
         """One worker of the pool copies the feed; if it dies another takes over."""
         only_worker(self.path + ".poller")
-        last_full, failing = 0.0, False
+        failing = False
         while True:
             try:
-                full = time.time() - last_full > 60.0  # also heals anything a delta missed
-                self.copy_feed(full)
-                last_full = time.time() if full else last_full
+                self.copy_feed()
                 if failing:
                     log("flow policy copied again")
                 failing = False
