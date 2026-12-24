@@ -1075,7 +1075,7 @@ class PinnedHTTPSConnection(http.client.HTTPSConnection):
         self.sock = self._context.wrap_socket(sock, server_hostname=self.host)
 
 
-def forward(spec: dict[str, Any], args: dict[str, Any], host: str, address: str) -> tuple[int | None, bytes]:
+def forward(spec: dict[str, Any], args: dict[str, Any], host: str, address: str, rid: str) -> tuple[int | None, bytes]:
     r = spec["request"]
     if "url_argument" in r:
         u = urllib.parse.urlsplit(args[r["url_argument"]])
@@ -1090,7 +1090,9 @@ def forward(spec: dict[str, Any], args: dict[str, Any], host: str, address: str)
     conn, _ = CONNS.take(key, lambda: PinnedHTTPSConnection(host, address, timeout=UPSTREAM_TIMEOUT_S))
     resp = None
     try:
-        conn.request(r["method"], path, body=data, headers={"Content-Type": "application/json"} if data else {})
+        # the service's own log can be joined to this gateway's line by the id
+        headers = {"X-Request-Id": rid, **({"Content-Type": "application/json"} if data else {})}
+        conn.request(r["method"], path, body=data, headers=headers)
         resp = conn.getresponse()
         return resp.status, resp.read(MAX_RESULT)  # a longer body leaves resp open: not reused
     except Exception as exc:
@@ -1219,7 +1221,7 @@ def tools_call(auth: str | None, params: dict[str, Any]) -> tuple[int, dict[str,
     if rec["gateway_reason"] is None:
         rec["outcome"] = "forwarded"
         # an unresolvable name is forwarded-and-unreachable, like a refused connection
-        status, upstream_body = forward(spec, args, rec["target"], address) if address else (None, b"")
+        status, upstream_body = forward(spec, args, rec["target"], address, rid) if address else (None, b"")
         rec["upstream_status"] = status
         rec["completed_at"] = now_rfc3339() if status is not None else None
 

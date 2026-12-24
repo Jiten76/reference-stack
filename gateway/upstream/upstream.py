@@ -37,7 +37,8 @@ class Upstream(BaseHTTPRequestHandler):
         if self.path.startswith("/notes/slow-"):
             time.sleep(2.0)
         with LOCK:
-            ARRIVALS.append({"host": host, "method": self.command, "path": self.path, "ts": time.time()})
+            ARRIVALS.append({"host": host, "method": self.command, "path": self.path, "ts": time.time(),
+                             "request_id": self.headers.get("X-Request-Id")})
         body = json.dumps({"upstream": "refstack-lab", "host": host, "path": self.path, "synthetic": True}).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")

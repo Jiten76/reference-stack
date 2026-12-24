@@ -26,8 +26,8 @@ def fresh(fn):
         gw.CONNS.idle.clear()
         fn()
     return run
-t("forward, new TLS connection each", fresh(lambda: gw.forward(spec_t, {"note_id":"p"}, "notes.app.internal", addr)), 100)
-t("forward, reused connection", lambda: gw.forward(spec_t, {"note_id":"p"}, "notes.app.internal", addr), 100)
+t("forward, new TLS connection each", fresh(lambda: gw.forward(spec_t, {"note_id":"p"}, "notes.app.internal", addr, "profile")), 100)
+t("forward, reused connection", lambda: gw.forward(spec_t, {"note_id":"p"}, "notes.app.internal", addr, "profile"), 100)
 def put():
     r = dict(rec); r["request_id"] = os.urandom(16).hex(); r["ts"] = gw.now_rfc3339(); gw.GLOG.write(r)
 t("log write, new connection each", fresh(put), 100)

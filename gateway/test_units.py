@@ -56,6 +56,115 @@ class InstructionIndex(unittest.TestCase):
         self.assertEqual(store.apply({**self.instr(1), "reason": "x"}, "yukti")[0], 409)
 
 
+class DataFlow(unittest.TestCase):
+    """tools_call end to end, with only the token check, the network and the log replaced."""
+
+    TOOLS = {
+        "read": {"capability": "w", "action": "tool_call", "upstream": "files.example", "arguments": {},
+                 "request": {"method": "GET", "path": "/c"}, "data_labels": ["pii"]},
+        "send": {"capability": "w", "action": "network_egress", "upstream": "by-argument",
+                 "arguments": {"url": "^https://.+$"}, "request": {"method": "GET", "url_argument": "url"}},
+        "put": {"capability": "w", "action": "tool_call", "upstream": "files.example", "arguments": {"n": "^[a-z0-9]+$"},
+                "request": {"method": "GET", "path": "/p"}, "resource": "s/{n}", "access": "write"},
+        "get": {"capability": "w", "action": "tool_call", "upstream": "files.example", "arguments": {"n": "^[a-z0-9]+$"},
+                "request": {"method": "GET", "path": "/g"}, "resource": "s/{n}", "access": "read"},
+    }
+
+    def setUp(self):
+        self.path = os.path.join(tempfile.mkdtemp(), "flow.db")
+        self.sent, self.copies, self.agent = [], [], "a"
+        self.flow = gw.FlowGuard(self.path)
+        self.policy()
+        for target, name, value in (
+                (gw, "TOOLS", self.TOOLS), (gw, "FLOW", self.flow),
+                (gw, "verify_token", lambda raw: {"azp": self.agent, "scope": "cap:w"}),
+                (gw, "resolve_egress", lambda host: ("ok", "192.0.2.1")),
+                (gw, "forward", lambda spec, args, host, addr, rid: self.sent.append((host, rid)) or (200, b"{}")),
+                (gw, "span_copy", lambda rec, action: self.copies.append(rec) or True)):
+            p = mock.patch.object(target, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+        p = mock.patch.object(gw.GLOG, "write", lambda rec: "k")
+        p.start()
+        self.addCleanup(p.stop)
+
+    def policy(self, age=0.0, incomplete=0, **over):
+        now = time.time()
+        doc = {"hosts": [{"host": "ok.example", "subdomains": True}, {"host": "io", "subdomains": False}],
+               "data_egress_grant": ["public"], "reads": {}, "inherited": {}, "releases": [], **over}
+        db = self.flow.db()
+        for a in ("a", "b"):
+            db.execute("INSERT OR REPLACE INTO policy VALUES (?,?)", (a, json.dumps(doc)))
+        db.execute("INSERT OR REPLACE INTO feed VALUES (1,?,?,?,?)", (now, 3600.0, incomplete, now - age))
+
+    def call(self, tool, agent="a", **args):
+        self.agent = agent
+        before = len(self.sent)
+        _, result = gw.tools_call("Bearer t", {"name": tool, "arguments": args})
+        reason = result["_meta"]["gateway/reason"]
+        self.assertEqual(len(self.sent) - before, 0 if reason else 1)
+        return reason
+
+    def send(self, host="ok.example", agent="a"):
+        return self.call("send", agent, url=f"https://{host}/x")
+
+    def test_read_then_send_is_stopped_and_the_service_gets_the_request_id(self):
+        self.assertIsNone(self.send())
+        self.assertIsNone(self.call("read"))
+        self.assertEqual(self.sent[-1][1], self.copies[-1]["request_id"])
+        self.assertEqual(self.send(), "data_flow_held")
+        self.assertIsNone(self.send(agent="b"))
+
+    def test_hosts_match_the_way_yukti_matches_them(self):
+        self.assertIsNone(self.send("api.ok.example"))
+        for host in ("evil.example", "notok.example", "ok.example.evil.test", "attacker.io"):
+            self.assertEqual(self.send(host), "destination_not_granted", host)
+
+    def test_no_policy_a_stale_one_or_a_gap_in_history_stops_sends_only(self):
+        self.assertEqual(self.send(agent="stranger"), "flow_policy_unavailable")
+        self.policy(age=gw.FLOW_STALE_S + 1)
+        self.assertEqual(self.send(), "flow_policy_unavailable")
+        self.assertIsNone(self.call("put", n="1"))
+        self.policy(incomplete=1)
+        self.assertEqual(self.send(), "data_flow_unverified")
+
+    def test_unreadable_state_stops_every_call(self):
+        def broken(*a):
+            raise gw.sqlite3.OperationalError("disk I/O error")
+        with mock.patch.object(self.flow, "before", broken):
+            self.assertEqual(self.call("read"), "flow_state_unavailable")
+            self.assertEqual(self.send(), "flow_state_unavailable")
+
+    def test_a_blocked_read_leaves_no_mark(self):
+        with mock.patch.object(gw, "verify_token", lambda raw: {"azp": "a", "scope": ""}):
+            self.assertIsNotNone(self.call("read"))
+        self.assertIsNone(self.send())
+
+    def test_a_file_carries_it_and_another_worker_sees_it(self):
+        self.assertIsNone(self.call("put", n="clean"))
+        self.assertIsNone(self.call("read"))
+        self.assertIsNone(self.call("put", n="dirty"))
+        self.assertIsNone(self.call("get", "b", n="clean"))
+        self.assertIsNone(self.send(agent="b"))
+        with mock.patch.object(gw, "FLOW", gw.FlowGuard(self.path)):  # a second worker, or a restart
+            self.assertIsNone(self.call("get", "b", n="dirty"))
+        self.assertEqual(self.send(agent="b"), "data_flow_held")
+
+    def test_what_yukti_knows_counts_and_a_release_is_used_once(self):
+        now = time.time()
+        self.policy(inherited={"pii": now})
+        self.assertEqual(self.send(), "data_flow_held")
+        self.policy(reads={"pii": now - 7200})  # out of the window
+        self.assertIsNone(self.send())
+        sha = self.copies[-1]["args_sha256"]
+        rel = {"release_id": "r1", "tool": "send", "target": "ok.example", "args_sha256": sha, "expires_at": now + 60}
+        self.policy(reads={"pii": now}, releases=[{**rel, "args_sha256": "0" * 64}, {**rel, "expires_at": now - 1}])
+        self.assertEqual(self.send(), "data_flow_held")
+        self.policy(reads={"pii": now}, releases=[rel])
+        self.assertIsNone(self.send())
+        self.assertEqual(self.send(), "data_flow_held")
+
+
 class SharedInstructions(unittest.TestCase):
     """Two Instructions objects on one file stand for two workers of one pool."""
 
