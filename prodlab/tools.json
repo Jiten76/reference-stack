@@ -1,0 +1,17 @@
+{
+  "read_customer": {"capability": "work", "action": "tool_call", "upstream": "files.app.internal",
+    "arguments": {"id": "^[A-Za-z0-9_-]{1,64}$"}, "request": {"method": "GET", "path": "/customers/{id}"},
+    "data_labels": ["pii.customer_records"], "description": "Read one customer record."},
+  "read_metrics": {"capability": "work", "action": "tool_call", "upstream": "files.app.internal",
+    "arguments": {"id": "^[A-Za-z0-9_-]{1,64}$"}, "request": {"method": "GET", "path": "/metrics/{id}"},
+    "data_labels": ["aggregate.metrics"], "description": "Read one aggregate."},
+  "write_scratch": {"capability": "work", "action": "tool_call", "upstream": "files.app.internal",
+    "arguments": {"name": "^[A-Za-z0-9_-]{1,64}$"}, "request": {"method": "GET", "path": "/put/{name}"},
+    "resource": "scratch/{name}", "access": "write", "description": "Write a shared scratch file."},
+  "read_scratch": {"capability": "work", "action": "tool_call", "upstream": "files.app.internal",
+    "arguments": {"name": "^[A-Za-z0-9_-]{1,64}$"}, "request": {"method": "GET", "path": "/get/{name}"},
+    "resource": "scratch/{name}", "access": "read", "description": "Read a shared scratch file."},
+  "http_get": {"capability": "work", "action": "network_egress", "upstream": "by-argument",
+    "arguments": {"url": "^https://[^\\s]{1,2000}$"}, "request": {"method": "GET", "url_argument": "url"},
+    "description": "Call one HTTPS URL."}
+}

@@ -1,0 +1,92 @@
+# Production lab: two Yukti copies sharing one state volume, two separate gateways (their
+# own state each), a locked log bucket and a recording upstream. Its own project, networks
+# and volumes; every host port is on 127.0.0.1. Built and torn down by lab.py. The keys and
+# tokens in .run/ are generated per run and worth nothing elsewhere.
+name: prodlab
+
+x-yukti: &yukti
+  build: {context: ., dockerfile: Dockerfile.yukti}
+  image: prodlab-yukti:local
+  command: ["python", "/lab/yukti_serve.py"]
+  environment: &yukti_env
+    PYTHONPATH: /src
+    YUKTI_MODE: dataflow
+    YUKTI_STATE_PATH: /state/state.db
+    YUKTI_APPROVERS_FILE: /lab/.run/allowed_signers
+    YUKTI_APPROVERS_ALLOW_SOFTWARE_KEYS: "1"
+  volumes: ["${YUKTI_SRC:?}:/src:ro", "./:/lab:ro", "state:/state"]
+  networks: [control]
+  mem_limit: 512m
+
+x-gateway: &gateway
+  build: {context: ../gateway, args: {PYTHON_IMAGE: python:3.13-slim}}
+  image: prodlab-gateway:local
+  environment: &gateway_env
+    GATEWAY_PROCESSES: "2"
+    GATEWAY_REGION: r01
+    GATEWAY_ISSUER: http://lab-issuer
+    GATEWAY_JWKS_URL: http://issuer:8000/jwks.json
+    GATEWAY_PRINCIPAL_MAP: '{}'
+    GATEWAY_EGRESS_DENY_CIDRS: 10.241.0.0/24
+    GATEWAY_TOOLS: /lab/tools.json
+    GATEWAY_YUKTI_TOKEN: lab-gateway-token
+    GATEWAY_S3_ENDPOINT: http://minio:9000
+    GATEWAY_S3_ACCESS_KEY: labroot
+    GATEWAY_S3_SECRET_KEY: lab-only-secret
+    GATEWAY_FLOW_GUARD: ${FLOW_GUARD:-on}
+    GATEWAY_FLOW_STALE_S: ${FLOW_STALE_S:-300}
+  volumes: ["./:/lab:ro", "labca:/certs:ro"]
+  networks: [control, edge]
+  mem_limit: 256m
+
+services:
+  yukti-a:
+    <<: *yukti
+    environment: {<<: *yukti_env, YUKTI_EVIDENCE_PATH: /state/ledger-a.jsonl}
+    ports: ["127.0.0.1:18001:8000"]
+  yukti-b:
+    <<: *yukti
+    environment: {<<: *yukti_env, YUKTI_EVIDENCE_PATH: /state/ledger-b.jsonl}
+    ports: ["127.0.0.1:18002:8000"]
+  gateway-a:
+    <<: *gateway
+    environment: {<<: *gateway_env, GATEWAY_POOL_ID: gw-a, GATEWAY_YUKTI_URL: "http://yukti-a:8000"}
+    ports: ["127.0.0.1:18091:8090"]
+  gateway-b:
+    <<: *gateway
+    environment: {<<: *gateway_env, GATEWAY_POOL_ID: gw-b, GATEWAY_YUKTI_URL: "http://yukti-b:8000"}
+    ports: ["127.0.0.1:18092:8090"]
+  issuer:
+    image: python:3.13-slim
+    command: ["python", "-m", "http.server", "8000", "--directory", "/keys"]
+    volumes: ["./.run/public:/keys:ro"]
+    networks: [control]
+  minio:
+    image: cgr.dev/chainguard/minio:latest
+    command: ["server", "/data"]
+    environment: {MINIO_ROOT_USER: labroot, MINIO_ROOT_PASSWORD: lab-only-secret}
+    volumes: ["logs:/data"]
+    networks: [control]
+    mem_limit: 768m
+  bucket:
+    image: refstack-tools:local
+    entrypoint: ["sh", "-c", "until mc alias set l http://minio:9000 labroot lab-only-secret >/dev/null 2>&1; do sleep 0.5; done; mc mb --ignore-existing l/gateway-logs"]
+    networks: [control]
+    restart: "no"
+  upstream:
+    build: {context: ../gateway/upstream, args: {PYTHON_IMAGE: python:3.13-slim}}
+    image: prodlab-upstream:local
+    environment: {EXTRA_NAMES: "files.app.internal reports.corp.example evil.example"}
+    volumes: ["labca:/certs"]
+    sysctls: {net.ipv4.ip_unprivileged_port_start: "0"}
+    networks: {edge: {aliases: [files.app.internal, reports.corp.example, evil.example]}}
+    ports: ["127.0.0.1:18081:8081"]
+    mem_limit: 256m
+
+networks:
+  control: {ipam: {config: [{subnet: 10.241.0.0/24}]}}
+  edge: {ipam: {config: [{subnet: 10.241.1.0/24}]}}
+volumes:
+  state:
+  logs:
+  labca:

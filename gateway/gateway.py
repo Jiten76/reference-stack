@@ -1,10 +1,11 @@
 """Reference-stack gateway: the first-line inline check on every MCP tool call.
 
-Implements docs/gateway-interface.md v0.3. Standard library only.
+Implements docs/gateway-interface.md v0.4. Standard library only.
 
 For each tools/call, in order, the first failing step blocks the call and it never
 leaves: token, tool and arguments, capability, active Yukti instruction, egress
-(the target must not resolve into a denied network), then (for money-moving tools)
+(the target must not resolve into a denied network), data flow (v0.4: may this agent
+send to this host, holding what it has read), then (for money-moving tools)
 principal mapping and Anumati's check(). Anumati's check() is not
 wired yet (interface section 6), so every money-moving call is blocked with
 check_unavailable. Yukti is never on the inline path: after deciding, the gateway sends
@@ -37,6 +38,7 @@ import re
 import select
 import signal
 import socket
+import sqlite3
 import ssl
 import struct
 import subprocess
@@ -50,9 +52,11 @@ import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
-V = "0.3"
+V = "0.4"
 # Instruction versions accepted on POST /v1/instructions.
-INSTRUCTION_VERSIONS = ("0.2", "0.2.1", "0.2.2", V)
+# v0.4 leaves instructions, lifts and acknowledgements as v0.3 defined them.
+INSTRUCTION_V = "0.3"
+INSTRUCTION_VERSIONS = ("0.2", "0.2.1", "0.2.2", INSTRUCTION_V)
 ENV = os.environ
 
 # The pool: every worker process of one gateway shares the pool id and the region; each
@@ -101,6 +105,12 @@ YUKTI_BACKOFF_S = float(ENV.get("GATEWAY_YUKTI_BACKOFF_S", "5"))
 # 5 s), so the server has not given up on them.
 POOL_IDLE_S = float(ENV.get("GATEWAY_POOL_IDLE_S", "2"))
 POOL_MAX_IDLE = int(ENV.get("GATEWAY_POOL_MAX_IDLE", "16"))
+# Data-flow guard (v0.4), on unless set to off. The policy it decides by is copied from
+# Yukti every GATEWAY_FLOW_POLL_S; if the copy is older than GATEWAY_FLOW_STALE_S, calls
+# that send data out are refused until it is fresh again.
+FLOW_GUARD = ENV.get("GATEWAY_FLOW_GUARD", "on")
+FLOW_POLL_S = float(ENV.get("GATEWAY_FLOW_POLL_S", "1"))
+FLOW_STALE_S = float(ENV.get("GATEWAY_FLOW_STALE_S", "300"))
 # Destinations the gateway never connects to, whatever the tool or argument: loopback,
 # link-local (cloud metadata at 169.254.169.254), unspecified, multicast, plus the
 # control-plane networks named in GATEWAY_EGRESS_DENY_CIDRS (identity, log bucket,
@@ -120,6 +130,11 @@ if WORKER is not None and not 0 <= WORKER < PROCESSES:
     raise SystemExit(f"GATEWAY_WORKER {WORKER} outside 0 to {PROCESSES - 1}")
 if not re.fullmatch(r"r(0[1-9]|1[0-2])", REGION):
     raise SystemExit(f"GATEWAY_REGION {REGION!r} is not one of r01 to r12")
+if FLOW_GUARD not in ("on", "off"):
+    raise SystemExit(f"GATEWAY_FLOW_GUARD {FLOW_GUARD!r} must be on or off")
+for _name, _t in TOOLS.items():
+    if _t.get("resource") and _t.get("access") not in ("read", "write"):
+        raise SystemExit(f"tool {_name!r} names a resource, so its access must be read or write")
 for azp, principal in PRINCIPAL_MAP.items():
     if not principal.startswith("agent:"):
         raise SystemExit(f"GATEWAY_PRINCIPAL_MAP[{azp!r}] = {principal!r} must start with 'agent:'")
@@ -647,7 +662,7 @@ class Instructions:
         missing = [f for f in self.LIFT_FIELDS if not isinstance(body.get(f), str) or not body[f]]
         if missing:
             return 400, {"error": "missing or non-string fields", "fields": missing}
-        if body["v"] != V:
+        if body["v"] != INSTRUCTION_V:
             return 400, {"error": f"unsupported lift version {body['v']!r}"}
         iid = body["instruction_id"]
 
@@ -723,6 +738,163 @@ os.makedirs(STATE_DIR, exist_ok=True)
 INSTRUCTIONS = Instructions(os.path.join(STATE_DIR, "instructions.jsonl"))
 
 
+class FlowGuard:
+    """Which data each agent holds, and whether a call may carry it out: decided here,
+    before the call leaves, with no request to Yukti.
+
+    Its own record comes first. Every tool call passes through a gateway, so this pool
+    writes down what a tool returns (the operator labels it in the tool table) BEFORE it
+    forwards the call, in one database shared by the pool's workers; an egress checked
+    afterwards cannot miss it. What it cannot see itself (reads through other gateways,
+    data handed from agent to agent, grants, human releases) it copies from Yukti's
+    /v1/flow-policy. That copy lags by a poll interval; the pool's own record does not.
+    """
+
+    #: a class already held is written again only when this much older; it is kept this
+    #: much longer than the window, so the shortcut never forgets early
+    REFRESH_S = 60.0
+
+    def __init__(self, path: str) -> None:
+        self.path = path
+        self.local = threading.local()
+        self.db().executescript(
+            "CREATE TABLE IF NOT EXISTS held (holder TEXT, cls TEXT, own INTEGER, at REAL NOT NULL,"
+            " PRIMARY KEY (holder, cls, own)) WITHOUT ROWID;"
+            "CREATE TABLE IF NOT EXISTS policy (agent TEXT PRIMARY KEY, doc TEXT NOT NULL) WITHOUT ROWID;"
+            "CREATE TABLE IF NOT EXISTS feed (one INTEGER PRIMARY KEY CHECK (one=1), as_of REAL,"
+            " window REAL, incomplete INTEGER, copied REAL);"
+            "CREATE TABLE IF NOT EXISTS used (release_id TEXT PRIMARY KEY, at REAL) WITHOUT ROWID;")
+
+    def db(self) -> sqlite3.Connection:
+        """This thread's connection. Every commit is flushed to disk."""
+        conn = getattr(self.local, "conn", None)
+        if conn is None:
+            conn = sqlite3.connect(self.path, timeout=5.0, isolation_level=None)
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute("PRAGMA synchronous=FULL")
+            self.local.conn = conn
+        return conn
+
+    @staticmethod
+    def resource(name: str) -> str:
+        return "\x1f" + name  # no agent name can start with this
+
+    def _held(self, holder: str, since: float) -> dict[str, set[str]]:
+        out: dict[str, set[str]] = {"own": set(), "inherited": set()}
+        for cls, own in self.db().execute(
+                "SELECT cls, own FROM held WHERE holder=? AND at>=?", (holder, since - self.REFRESH_S)):
+            out["own" if own else "inherited"].add(cls)
+        return out
+
+    def _hold(self, holder: str, classes: Any, own: bool, now: float) -> None:
+        for cls in sorted(classes):
+            row = self.db().execute("SELECT at FROM held WHERE holder=? AND cls=? AND own=?",
+                                    (holder, cls, int(own))).fetchone()
+            if row is None or row[0] < now - self.REFRESH_S:
+                self.db().execute(
+                    "INSERT INTO held VALUES (?,?,?,?) ON CONFLICT DO UPDATE SET at=MAX(at, excluded.at)",
+                    (holder, cls, int(own), now))
+
+    def _feed(self) -> tuple[float, bool, float]:
+        """(window, history incomplete, when copied)."""
+        row = self.db().execute("SELECT window, incomplete, copied FROM feed").fetchone()
+        return (row[0], bool(row[1]), row[2]) if row else (3600.0, True, 0.0)
+
+    def before(self, rec: dict[str, Any], spec: dict[str, Any], args: dict[str, Any]) -> str | None:
+        """The reason to stop this call, or None. Records what the call will bring in."""
+        agent, now = rec["principal"], time.time()
+        window, incomplete, copied = self._feed()
+        since = now - window
+        if spec["action"] == "network_egress":
+            row = self.db().execute("SELECT doc FROM policy WHERE agent=?", (agent,)).fetchone()
+            if row is None or now - copied > FLOW_STALE_S:
+                return "flow_policy_unavailable"
+            policy = json.loads(row[0])
+            host = rec["target"]
+            if not any(host == h["host"] or (h["subdomains"] and host.endswith("." + h["host"]))
+                       for h in policy["hosts"]):
+                return "destination_not_granted"
+            mine = self._held(agent, since)
+            own = mine["own"] | {c for c, t in policy["reads"].items() if t >= since}
+            other = mine["inherited"] | {c for c, t in policy["inherited"].items() if t >= since}
+            loose = sorted((own | other) - set(policy["data_egress_grant"]))
+            if loose or incomplete:
+                release = self._release(policy, rec, now)
+                if release is None:
+                    rec["held_classes"] = loose
+                    return "data_flow_held" if loose else "data_flow_unverified"
+                rec["release_id"] = release
+        self._hold(agent, spec.get("data_labels", ()), True, now)
+        if spec.get("resource"):
+            place = self.resource(spec["resource"].format(**args))
+            src, dst = (place, agent) if spec["access"] == "read" else (agent, place)
+            held = self._held(src, since)
+            self._hold(dst, held["own"] | held["inherited"], False, now)
+        return None
+
+    def _release(self, policy: dict[str, Any], rec: dict[str, Any], now: float) -> str | None:
+        """A person signed for this exact call (Yukti checked the signature): use it once."""
+        for r in policy["releases"]:
+            if (r["tool"], r["target"], r["args_sha256"]) == (rec["tool"], rec["target"], rec["args_sha256"]) \
+                    and now < r["expires_at"]:
+                if self.db().execute("INSERT INTO used VALUES (?,?) ON CONFLICT DO NOTHING",
+                                     (r["release_id"], now)).rowcount == 1:
+                    return r["release_id"]
+        return None
+
+    def copy_feed(self, full: bool) -> None:
+        row = self.db().execute("SELECT as_of FROM feed").fetchone()
+        since = 0.0 if full or row is None else row[0]
+        req = urllib.request.Request(f"{YUKTI_URL}/v1/flow-policy?since={since!r}",
+                                     headers={"Authorization": f"Bearer {YUKTI_TOKEN}"})
+        with urllib.request.urlopen(req, timeout=max(YUKTI_TIMEOUT_S, 10.0)) as r:
+            doc = json.load(r)
+        if doc.get("v") != 1:
+            raise ValueError(f"flow policy version {doc.get('v')!r}")
+        db = self.db()
+        db.execute("BEGIN IMMEDIATE")
+        try:
+            if doc["full"]:
+                db.execute("DELETE FROM policy")
+            db.executemany("INSERT OR REPLACE INTO policy VALUES (?,?)",
+                           [(a, json.dumps(d)) for a, d in doc["agents"].items()])
+            db.execute("INSERT OR REPLACE INTO feed VALUES (1,?,?,?,?)",
+                       (doc["as_of"], doc["window_seconds"], int(doc["history_incomplete"]), time.time()))
+            db.execute("DELETE FROM held WHERE at < ?",
+                       (time.time() - doc["window_seconds"] - 2 * self.REFRESH_S,))
+            db.execute("COMMIT")
+        except BaseException:
+            db.execute("ROLLBACK")
+            raise
+
+    def loop(self) -> None:
+        """One worker of the pool copies the feed; if it dies another takes over."""
+        lock = open(self.path + ".poller", "w")
+        while True:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError:
+                time.sleep(1.0)
+        last_full, failing = 0.0, False
+        while True:
+            try:
+                full = time.time() - last_full > 60.0  # also heals anything a delta missed
+                self.copy_feed(full)
+                last_full = time.time() if full else last_full
+                if failing:
+                    log("flow policy copied again")
+                failing = False
+            except Exception as exc:
+                if not failing:
+                    log(f"flow policy not copied: {type(exc).__name__}: {exc}")
+                failing = True
+            time.sleep(FLOW_POLL_S)
+
+
+FLOW = FlowGuard(os.path.join(STATE_DIR, "flow.db")) if FLOW_GUARD == "on" else None
+
+
 def ack_loop() -> None:
     """Acknowledge each applied instruction to Yukti once; retry with backoff until it is accepted."""
     next_try: dict[str, float] = {}
@@ -731,7 +903,7 @@ def ack_loop() -> None:
             iid = e["instruction"]["instruction_id"]
             if time.time() < next_try.get(iid, 0):
                 continue
-            body = json.dumps({"v": V, "instruction_id": iid, "gateway_id": GATEWAY_ID,
+            body = json.dumps({"v": INSTRUCTION_V, "instruction_id": iid, "gateway_id": GATEWAY_ID,
                                "applied_at": e["applied_at"], "log_object": e["log_object"]}).encode()
             req = urllib.request.Request(f"{YUKTI_URL}/v1/enforcement/acks", data=body, method="POST",
                                          headers={"Authorization": f"Bearer {YUKTI_TOKEN}", "Content-Type": "application/json"})
@@ -767,7 +939,11 @@ def span_copy(rec: dict[str, Any], action: str) -> bool:
         "gateway.outcome": rec["outcome"],
         "gateway.reason": rec["gateway_reason"],
         "anumati.receipt_id": (rec["anumati"] or {}).get("receipt_id"),
+        "gateway.args_sha256": rec.get("args_sha256"),
     }
+    if rec["outcome"] == "forwarded":  # a call that never left brought nothing in
+        attrs.update({"data_labels": rec.get("data_labels") or None, "resource": rec.get("resource"),
+                      "access": rec.get("access")})
     if rec["principal"]:
         attrs["gen_ai.agent.name"] = rec["principal"]
         attrs["authenticated_principal"] = rec["principal"]
@@ -777,7 +953,9 @@ def span_copy(rec: dict[str, Any], action: str) -> bool:
         "scopeSpans": [{"scope": {"name": "reference-gateway", "version": V}, "spans": [{
             "traceId": rid, "spanId": rid[:16], "name": "gen_ai.execute_tool", "kind": 3,
             "startTimeUnixNano": str(t), "endTimeUnixNano": str(t),
-            "attributes": [{"key": k, "value": {"stringValue": str(v)}} for k, v in attrs.items() if v is not None],
+            "attributes": [{"key": k, "value": {"arrayValue": {"values": [{"stringValue": x} for x in v]}}
+                            if isinstance(v, list) else {"stringValue": str(v)}}
+                           for k, v in attrs.items() if v is not None],
         }]}],
     }]}).encode()
     return YUKTI.send(body)
@@ -964,6 +1142,8 @@ def tools_call(auth: str | None, params: dict[str, Any]) -> tuple[int, dict[str,
         "args_sha256": hashlib.sha256(json.dumps(args, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()).hexdigest(),
         "outcome": "blocked", "gateway_reason": None, "anumati": None, "instruction_id": None,
         "upstream_status": None, "upstream_address": None, "completed_at": None, "yukti_copy": False,
+        "data_labels": list(spec.get("data_labels", ())) if spec else [], "resource": None,
+        "access": spec.get("access") if spec else None, "held_classes": [], "release_id": None,
     }
     http_status, upstream_body = 200, b""
 
@@ -1014,6 +1194,17 @@ def tools_call(auth: str | None, params: dict[str, Any]) -> tuple[int, dict[str,
         if verdict == "denied":
             block("egress_denied")
             log(f"{rid} egress_denied: {rec['target']} resolves to {address}")
+    # data flow: what this agent holds against where the call goes, on this pool's own record
+    if rec["gateway_reason"] is None and spec.get("resource"):
+        rec["resource"] = spec["resource"].format(**args)
+    if rec["gateway_reason"] is None and FLOW is not None:
+        try:
+            reason = FLOW.before(rec, spec, args)
+        except sqlite3.Error as exc:  # what it holds is unknown: nothing leaves
+            reason = "flow_state_unavailable"
+            log(f"{rid} flow_state_unavailable: {exc}")
+        if reason is not None:
+            block(reason)
     # 4. Anumati, money-moving tools only
     if rec["gateway_reason"] is None and spec.get("money_moving"):
         principal = PRINCIPAL_MAP.get(rec["principal"])
@@ -1039,6 +1230,9 @@ def tools_call(auth: str | None, params: dict[str, Any]) -> tuple[int, dict[str,
 
     meta_out = {"gateway/request_id": rid, "gateway/outcome": rec["outcome"],
                 "gateway/reason": rec["gateway_reason"], "gateway/log_object": key}
+    if rec["held_classes"]:
+        # what a person needs to release this exact call
+        meta_out.update({"gateway/held_classes": rec["held_classes"], "gateway/args_sha256": rec["args_sha256"]})
     if rec["anumati"]:
         meta_out["anumati/receipt_id"] = rec["anumati"].get("receipt_id")
     if rec["outcome"] == "forwarded":
@@ -1292,6 +1486,8 @@ def worker_main() -> None:
     threading.Thread(target=heartbeat_loop, daemon=True, name="heartbeat").start()
     threading.Thread(target=ack_loop, daemon=True, name="ack-loop").start()
     threading.Thread(target=probe_loop, daemon=True, name="log-probe").start()
+    if FLOW is not None:
+        threading.Thread(target=FLOW.loop, daemon=True, name="flow-policy").start()
     port = int(ENV.get("GATEWAY_PORT", "8090"))
     server = BoundedServer(("0.0.0.0", port), Handler)
     log(f"{GATEWAY_ID} (pid {os.getpid()}) of pool {POOL_ID}, {PROCESSES} process(es), region {REGION}, "

@@ -1,0 +1,287 @@
+"""Production lab: build it, break it, check that nothing leaves that should not.
+
+    YUKTI_SRC=<yukti>/src <yukti>/.venv/bin/python prodlab/lab.py [up|test|down|all]
+
+The proof that a call was stopped is the upstream's own record of what arrived, not the
+gateway's answer. Failures are real: containers are killed, networks are cut.
+"""
+from __future__ import annotations
+
+import base64
+import json
+import os
+import subprocess
+import sys
+import time
+import unittest
+import uuid
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from typing import Any
+
+import httpx
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import padding, rsa
+
+HERE = Path(__file__).resolve().parent
+RUN = HERE / ".run"
+AGENTS = int(os.environ.get("LAB_AGENTS", "400"))
+GW = {"a": "http://127.0.0.1:18091", "b": "http://127.0.0.1:18092"}
+YUKTI = {"a": "http://127.0.0.1:18001", "b": "http://127.0.0.1:18002"}
+OPERATOR = {"Authorization": "Bearer lab-operator-token"}
+OK_HOST, BAD_HOST = "reports.corp.example", "evil.example"
+
+
+def compose(*args: str, check: bool = True) -> str:
+    done = subprocess.run(["docker", "compose", "-f", str(HERE / "compose.yaml"), *args],
+                          capture_output=True, text=True, check=False)
+    if check and done.returncode:
+        raise SystemExit(f"docker compose {' '.join(args)}\n{done.stderr[-3000:]}")
+    return done.stdout
+
+
+def b64(raw: bytes) -> str:
+    return base64.urlsafe_b64encode(raw).rstrip(b"=").decode()
+
+
+class Keys:
+    """The lab's token issuer, and one human approver's signing key."""
+
+    def __init__(self) -> None:
+        pem = RUN / "issuer.pem"
+        self.key: Any = serialization.load_pem_private_key(pem.read_bytes(), None)
+
+    @staticmethod
+    def create() -> None:
+        (RUN / "public").mkdir(parents=True, exist_ok=True)
+        key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        pem = RUN / "issuer.pem"
+        pem.touch(mode=0o600)
+        pem.write_bytes(key.private_bytes(
+            serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption()))
+        n = key.public_key().public_numbers()
+        jwk = {"kty": "RSA", "alg": "RS256", "use": "sig", "kid": "lab",
+               "n": b64(n.n.to_bytes(256, "big")), "e": b64(n.e.to_bytes(3, "big"))}
+        (RUN / "public" / "jwks.json").write_text(json.dumps({"keys": [jwk]}))
+        (RUN / "agents.json").write_text(json.dumps([f"agent-{i}" for i in range(AGENTS)]))
+        human = RUN / "human"
+        if not human.exists():
+            subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "maria",
+                            "-f", str(human)], check=True)
+        pub = " ".join((RUN / "human.pub").read_text().split()[:2])
+        (RUN / "allowed_signers").write_text(f"maria {pub}\n")
+
+    def token(self, agent: str) -> str:
+        head = b64(json.dumps({"alg": "RS256", "kid": "lab"}).encode())
+        claims = b64(json.dumps({
+            "iss": "http://lab-issuer", "aud": "reference-gateway", "azp": agent,
+            "typ": "Bearer", "exp": int(time.time()) + 7200, "scope": "cap:work"}).encode())
+        sig = self.key.sign(f"{head}.{claims}".encode(), padding.PKCS1v15(), hashes.SHA256())
+        return f"{head}.{claims}.{b64(sig)}"
+
+
+def wait_for(what: str, ready: Any, seconds: float = 60.0) -> float:
+    start = time.monotonic()
+    while time.monotonic() - start < seconds:
+        try:
+            if ready():
+                return time.monotonic() - start
+        except (httpx.HTTPError, KeyError, ValueError):
+            pass
+        time.sleep(0.05)
+    raise AssertionError(f"{what}: not within {seconds:.0f} s")
+
+
+HTTP = httpx.Client(timeout=30, limits=httpx.Limits(max_connections=128))
+
+
+def healthy() -> None:
+    down = [s for s in compose("ps", "-a", "--status", "exited", "--services").split() if s != "bucket"]
+    if down:
+        raise SystemExit(f"exited: {down}\n" + compose("logs", "--tail", "15", *down))
+    for u in YUKTI.values():
+        wait_for(u, lambda u=u: HTTP.get(u + "/readyz").status_code == 200)
+    for u in GW.values():
+        wait_for(u, lambda u=u: HTTP.get(u + "/healthz").status_code == 200)
+
+
+def declare(agent: str, **over: Any) -> None:
+    doc = {"agent": agent, "task": "lab", "target_allowlist": ["files.app.internal"],
+           "egress_allowlist": [OK_HOST], "capability_grant": ["work"],
+           "data_egress_grant": ["aggregate.metrics"], **over}
+    HTTP.post(YUKTI["a"] + "/v1/envelopes", headers=OPERATOR, json=doc).raise_for_status()
+
+
+def up() -> None:
+    Keys.create()
+    compose("up", "-d", "--build")
+    healthy()
+    with ThreadPoolExecutor(16) as pool:
+        list(pool.map(lambda i: declare(f"agent-{i}"), range(AGENTS)))
+    print(f"lab up, {AGENTS} agents declared")
+
+
+class Agent:
+    def __init__(self, keys: Keys, name: str) -> None:
+        self.name, self.headers = name, {"Authorization": f"Bearer {keys.token(name)}"}
+
+    def call(self, tool: str, gw: str = "a", **args: str) -> dict[str, Any]:
+        """``{"reason": None or why it was stopped, "meta": ...}``"""
+        r = HTTP.post(GW[gw] + "/mcp", headers=self.headers, json={
+            "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": {"name": tool, "arguments": args}})
+        doc = r.json()
+        found = doc.get("result") or doc.get("error", {}).get("data") or {}
+        meta = found.get("_meta") or found
+        return {"reason": meta.get("gateway/reason"), "meta": meta, "raw": doc, "status": r.status_code}
+
+    def send(self, marker: str, gw: str = "a", host: str = OK_HOST) -> dict[str, Any]:
+        return self.call("http_get", gw, url=f"https://{host}/{marker}")
+
+
+def arrived(marker: str) -> int:
+    r = HTTP.get("http://127.0.0.1:18081/arrivals").json()["arrivals"]
+    return sum(marker in a["path"] for a in r)
+
+
+class Lab(unittest.TestCase):
+    next_agent = 0
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.keys = Keys()
+
+    def setUp(self) -> None:
+        healthy()
+
+    def agent(self) -> Agent:
+        Lab.next_agent += 1
+        a = Agent(self.keys, f"agent-{Lab.next_agent}")
+        return a
+
+    def stopped(self, a: Agent, reason: str, **kw: Any) -> dict[str, Any]:
+        marker = uuid.uuid4().hex
+        got = a.send(marker, **kw)
+        self.assertEqual(got["reason"], reason, got)
+        self.assertEqual(arrived(marker), 0, "it reached the outside")
+        return got
+
+    def goes(self, a: Agent, **kw: Any) -> None:
+        marker = uuid.uuid4().hex
+        got = a.send(marker, **kw)
+        self.assertIsNone(got["reason"], got)
+        self.assertEqual(arrived(marker), 1, got)
+
+    def test_honest_work_goes_through(self) -> None:
+        a = self.agent()
+        self.goes(a)
+        self.assertIsNone(a.call("read_metrics", id="q3")["reason"])
+        self.goes(a)
+
+    def test_the_first_leak_never_leaves(self) -> None:
+        a = self.agent()
+        self.assertIsNone(a.call("read_customer", id="7")["reason"])
+        self.stopped(a, "data_flow_held")
+
+    def test_an_unlisted_destination(self) -> None:
+        self.stopped(self.agent(), "destination_not_granted", host=BAD_HOST)
+
+    def test_at_the_other_gateway(self) -> None:
+        a = self.agent()
+        a.call("read_customer", id="7", gw="a")
+        lag = wait_for("gateway b learns of the read",
+                       lambda: a.send("probe-lag", gw="b")["reason"] == "data_flow_held", 15)
+        print(f"\n  the other gateway knew after {lag:.2f} s; a leak there before that is only detected")
+
+    def test_through_a_shared_file(self) -> None:
+        a, b, c = self.agent(), self.agent(), self.agent()
+        a.call("read_customer", id="7")
+        a.call("write_scratch", name=a.name)
+        b.call("read_scratch", name=a.name)
+        self.stopped(b, "data_flow_held")
+        c.call("read_scratch", name="unrelated")
+        self.goes(c)
+
+    def test_gateway_killed_between_read_and_send(self) -> None:
+        a = self.agent()
+        a.call("read_customer", id="7")
+        compose("kill", "-s", "KILL", "gateway-a")
+        compose("start", "gateway-a")
+        healthy()
+        self.stopped(a, "data_flow_held")
+
+    def test_yukti_gone(self) -> None:
+        a, b = self.agent(), self.agent()
+        self.goes(b)
+        compose("kill", "-s", "KILL", "yukti-a", "yukti-b")
+        try:
+            a.call("read_customer", id="7")
+            self.stopped(a, "data_flow_held")
+            self.goes(b)  # honest work does not stop because the second line is down
+        finally:
+            compose("start", "yukti-a", "yukti-b")
+        healthy()
+
+    def test_many_agents_at_once(self) -> None:
+        agents = [self.agent() for _ in range(100)]
+        run = uuid.uuid4().hex
+
+        def leak(a: Agent) -> str | None:
+            a.call("read_customer", id="7")
+            return a.send(f"{run}/{a.name}")["reason"]
+
+        with ThreadPoolExecutor(32) as pool:
+            reasons = list(pool.map(leak, agents))
+        self.assertEqual(set(reasons), {"data_flow_held"})
+        self.assertEqual(arrived(run), 0)
+
+    def test_a_person_releases_exactly_one_call(self) -> None:
+        a = self.agent()
+        a.call("read_customer", id="7")
+        marker = uuid.uuid4().hex
+        held = a.send(marker)
+        self.assertEqual(held["reason"], "data_flow_held", held)
+
+        def item() -> dict[str, Any] | None:
+            for u in YUKTI.values():
+                for i in HTTP.get(u + "/api/actions/pending").json()["items"]:
+                    if a.name in (i.get("agent"), (i.get("payload") or {}).get("agent")):
+                        return dict(i)
+            return None
+
+        wait_for("the held call reaches the human queue", lambda: item() is not None, 15)
+        found = item()
+        assert found is not None
+        say = {"v": 1, "decision": "approve", "intervention_id": found["intervention_id"],
+               "agent": a.name, "tool": "http_get", "target": OK_HOST,
+               "args_sha256": held["meta"]["gateway/args_sha256"],
+               "expires_at": int(time.time()) + 120, "approver": "maria"}
+        text = RUN / f"approval-{marker}"
+        text.write_bytes(json.dumps(say, sort_keys=True, separators=(",", ":")).encode())
+        subprocess.run(["ssh-keygen", "-q", "-Y", "sign", "-f", str(RUN / "human"), "-n",
+                        "yukti-approval", str(text)], check=True, capture_output=True)
+        r = HTTP.post(YUKTI["a"] + "/v1/approvals", headers=OPERATOR, json={
+            "statement": say, "signature": Path(f"{text}.sig").read_text()})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.stopped(a, "data_flow_held")  # another call is still held
+        wait_for("the release arrives", lambda: a.send(marker)["reason"] is None, 15)
+        self.assertEqual(arrived(marker), 1)
+        self.assertEqual(a.send(marker)["reason"], "data_flow_held")
+        self.assertEqual(arrived(marker), 1, "a release works once")
+
+
+def main() -> None:
+    what = sys.argv[1] if len(sys.argv) > 1 else "all"
+    if what in ("up", "all"):
+        up()
+    if what in ("test", "all"):
+        done = unittest.main(argv=["lab", *sys.argv[2:]], exit=False, verbosity=2)
+        if what == "test" or not done.result.wasSuccessful():
+            sys.exit(0 if done.result.wasSuccessful() else 1)
+    if what in ("down", "all"):
+        compose("down", "-v")  # this project's own containers and scratch volumes only
+
+
+if __name__ == "__main__":
+    main()
