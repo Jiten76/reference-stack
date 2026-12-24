@@ -42,7 +42,7 @@ x-gateway: &gateway
     GATEWAY_FLOW_STALE_S: ${FLOW_STALE_S:-300}
   volumes: ["./:/lab:ro", "labca:/certs:ro"]
   networks: [control, edge]
-  mem_limit: 256m
+  mem_limit: 512m
 
 services:
   yukti-a:
@@ -53,6 +53,10 @@ services:
     <<: *yukti
     environment: {<<: *yukti_env, YUKTI_EVIDENCE_PATH: /state/ledger-b.jsonl, YUKTI_LEDGER_STORAGE: "http://minio:9000/evidence/b"}
     ports: ["127.0.0.1:18002:8000"]
+  yukti-c:
+    <<: *yukti
+    environment: {<<: *yukti_env, YUKTI_EVIDENCE_PATH: /state/ledger-c.jsonl, YUKTI_LEDGER_STORAGE: "http://minio:9000/evidence/c"}
+    ports: ["127.0.0.1:18003:8000"]
   gateway-a:
     <<: *gateway
     environment: {<<: *gateway_env, GATEWAY_POOL_ID: gw-a, GATEWAY_YUKTI_URL: "http://yukti-a:8000"}
@@ -72,7 +76,7 @@ services:
     environment: {MINIO_ROOT_USER: labroot, MINIO_ROOT_PASSWORD: lab-only-secret}
     volumes: ["logs:/data"]
     networks: [control]
-    mem_limit: 768m
+    mem_limit: 1536m
   bucket:
     image: refstack-tools:local
     entrypoint: ["sh", "-c", "until mc alias set l http://minio:9000 labroot lab-only-secret >/dev/null 2>&1; do sleep 0.5; done; mc mb --ignore-existing l/gateway-logs; mc mb --ignore-existing l/plain; mc mb --ignore-existing --with-lock l/evidence; mc retention set --default compliance 1d l/evidence"]

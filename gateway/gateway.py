@@ -25,7 +25,10 @@ file (health, refusals, Yukti backoff). Nothing per call is shared.
 from __future__ import annotations
 
 import base64
+import contextlib
+import functools
 import datetime as dt
+import faulthandler
 import fcntl
 import hashlib
 import hmac
@@ -34,6 +37,7 @@ import ipaddress
 import json
 import mmap
 import os
+import random
 import re
 import select
 import signal
@@ -184,9 +188,9 @@ class PoolStats:
     import) the counters live in this process's memory only.
     """
 
-    HEADER = ("processes", "yukti_down_until")
+    HEADER = ("processes", "unused")
     FIELDS = ("pid", "started_at", "heartbeat", "healthy", "restarts", "calls",
-              "refused_capacity", "refused_log_unavailable", "refused_connections",
+              "refused_capacity", "log_write_retries", "refused_log_unavailable", "refused_connections",
               "connections_open", "connections_peak", "yukti_sent", "yukti_failed", "yukti_skipped")
 
     def __init__(self, path: str | None, processes: int, create: bool = False) -> None:
@@ -475,10 +479,17 @@ class GatewayLog:
         body = (json.dumps(rec, separators=(",", ":"), sort_keys=True) + "\n").encode()
         key = self.key_for(rec)
         md5 = base64.b64encode(hashlib.md5(body).digest()).decode()
-        try:
-            status, _ = s3_request("PUT", key, body, {"content-md5": md5, "content-type": "application/x-ndjson"})
-        except Exception as exc:
-            status = f"{type(exc).__name__}: {exc}"
+        for wait in (0.05, 0.15, 0.4, None):
+            try:
+                status, _ = s3_request("PUT", key, body, {"content-md5": md5, "content-type": "application/x-ndjson"})
+            except Exception as exc:
+                status = f"{type(exc).__name__}: {exc}"
+            # "Slow down" is a busy store, not a broken one: this call waits its turn (the
+            # same key and bytes again), instead of every agent being refused until a probe.
+            if status not in (429, 503) or wait is None:
+                break
+            count("log_write_retries")
+            time.sleep(wait * (0.5 + random.random()))
         if status != 200:
             self.healthy = False
             log(f"LOG WRITE FAILED for {key}: {status}; refusing new calls until the bucket answers")
@@ -738,6 +749,72 @@ os.makedirs(STATE_DIR, exist_ok=True)
 INSTRUCTIONS = Instructions(os.path.join(STATE_DIR, "instructions.jsonl"))
 
 
+class Database:
+    """One SQLite file shared by the pool's workers, through a few reused connections.
+
+    Each client connection has its own thread, so a database connection per thread meant
+    one per client, and they stayed open after the thread was gone (2026-12-24 load test:
+    1,387 open files in one worker). Here a thread borrows one for as long as it is inside
+    a method marked ``borrows``, so there are never more than calls working at once.
+    """
+
+    def __init__(self, path: str, flush: str) -> None:
+        self.path, self.flush = path, flush
+        self.idle: list[sqlite3.Connection] = []
+        self.local = threading.local()
+
+    def __call__(self) -> sqlite3.Connection:
+        return self.local.conn
+
+    @contextlib.contextmanager
+    def borrow(self) -> Any:
+        if getattr(self.local, "conn", None) is not None:
+            yield self.local.conn  # already inside one
+            return
+        try:
+            conn = self.idle.pop()  # list pop and append are atomic
+        except IndexError:
+            conn = sqlite3.connect(self.path, timeout=5.0, isolation_level=None, check_same_thread=False)
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute(f"PRAGMA synchronous={self.flush}")
+        self.local.conn = conn
+        try:
+            yield conn
+        except BaseException:
+            self.local.conn = None
+            conn.close()  # its state is unknown; an open transaction ends with it
+            raise
+        self.local.conn = None
+        if len(self.idle) < MAX_INFLIGHT:
+            self.idle.append(conn)
+        else:
+            conn.close()
+
+
+def borrows(method: Any) -> Any:
+    """The method runs with one connection of ``self.db`` borrowed for it."""
+    @functools.wraps(method)
+    def run(self: Any, *a: Any) -> Any:
+        with self.db.borrow():
+            return method(self, *a)
+    return run
+
+
+_HELD_LOCKS: list[Any] = []
+
+
+def only_worker(path: str) -> None:
+    """Return in one worker of the pool at a time; the others wait to take over."""
+    lock = open(path, "w")
+    while True:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            _HELD_LOCKS.append(lock)  # held until this process ends
+            return
+        except OSError:
+            time.sleep(1.0)
+
+
 class FlowGuard:
     """Which data each agent holds, and whether a call may carry it out: decided here,
     before the call leaves, with no request to Yukti.
@@ -756,24 +833,17 @@ class FlowGuard:
 
     def __init__(self, path: str) -> None:
         self.path = path
-        self.local = threading.local()
-        self.db().executescript(
-            "CREATE TABLE IF NOT EXISTS held (holder TEXT, cls TEXT, own INTEGER, at REAL NOT NULL,"
-            " PRIMARY KEY (holder, cls, own)) WITHOUT ROWID;"
-            "CREATE TABLE IF NOT EXISTS policy (agent TEXT PRIMARY KEY, doc TEXT NOT NULL) WITHOUT ROWID;"
-            "CREATE TABLE IF NOT EXISTS feed (one INTEGER PRIMARY KEY CHECK (one=1), as_of REAL,"
-            " window REAL, incomplete INTEGER, copied REAL);"
-            "CREATE TABLE IF NOT EXISTS used (release_id TEXT PRIMARY KEY, at REAL) WITHOUT ROWID;")
-
-    def db(self) -> sqlite3.Connection:
-        """This thread's connection. Every commit is flushed to disk."""
-        conn = getattr(self.local, "conn", None)
-        if conn is None:
-            conn = sqlite3.connect(self.path, timeout=5.0, isolation_level=None)
-            conn.execute("PRAGMA journal_mode=WAL")
-            conn.execute("PRAGMA synchronous=FULL")
-            self.local.conn = conn
-        return conn
+        self.queue: list[dict[str, Any]] = []
+        self.commit_lock = threading.Lock()
+        self.db = Database(path, "FULL")  # every commit is flushed to disk
+        with self.db.borrow() as db:
+            db.executescript(
+                "CREATE TABLE IF NOT EXISTS held (holder TEXT, cls TEXT, own INTEGER, at REAL NOT NULL,"
+                " PRIMARY KEY (holder, cls, own)) WITHOUT ROWID;"
+                "CREATE TABLE IF NOT EXISTS policy (agent TEXT PRIMARY KEY, doc TEXT NOT NULL) WITHOUT ROWID;"
+                "CREATE TABLE IF NOT EXISTS feed (one INTEGER PRIMARY KEY CHECK (one=1), as_of REAL,"
+                " window REAL, incomplete INTEGER, copied REAL);"
+                "CREATE TABLE IF NOT EXISTS used (release_id TEXT PRIMARY KEY, at REAL) WITHOUT ROWID;")
 
     @staticmethod
     def resource(name: str) -> str:
@@ -787,19 +857,43 @@ class FlowGuard:
         return out
 
     def _hold(self, holder: str, classes: Any, own: bool, now: float) -> None:
+        """Return once it is on disk that ``holder`` holds ``classes``. Calls that arrive
+        together share one flush: whoever gets the lock writes for everyone waiting."""
+        rows = []
         for cls in sorted(classes):
             row = self.db().execute("SELECT at FROM held WHERE holder=? AND cls=? AND own=?",
                                     (holder, cls, int(own))).fetchone()
             if row is None or row[0] < now - self.REFRESH_S:
-                self.db().execute(
-                    "INSERT INTO held VALUES (?,?,?,?) ON CONFLICT DO UPDATE SET at=MAX(at, excluded.at)",
-                    (holder, cls, int(own), now))
+                rows.append((holder, cls, int(own), now))
+        if not rows:
+            return
+        mine: dict[str, Any] = {"rows": rows, "done": False, "error": None}
+        self.queue.append(mine)
+        with self.commit_lock:
+            if not mine["done"]:
+                batch, self.queue = self.queue, []
+                try:
+                    self.db().execute("BEGIN IMMEDIATE")
+                    self.db().executemany(
+                        "INSERT INTO held VALUES (?,?,?,?) ON CONFLICT DO UPDATE SET at=MAX(at, excluded.at)",
+                        [r for b in batch for r in b["rows"]])
+                    self.db().execute("COMMIT")
+                except sqlite3.Error as exc:
+                    if self.db().in_transaction:
+                        self.db().execute("ROLLBACK")
+                    for b in batch:
+                        b["error"] = exc
+                for b in batch:
+                    b["done"] = True
+        if mine["error"] is not None:
+            raise sqlite3.OperationalError(f"not recorded: {mine['error']}")
 
     def _feed(self) -> tuple[float, bool, float]:
         """(window, history incomplete, when copied)."""
         row = self.db().execute("SELECT window, incomplete, copied FROM feed").fetchone()
         return (row[0], bool(row[1]), row[2]) if row else (3600.0, True, 0.0)
 
+    @borrows
     def before(self, rec: dict[str, Any], spec: dict[str, Any], args: dict[str, Any]) -> str | None:
         """The reason to stop this call, or None. Records what the call will bring in."""
         agent, now = rec["principal"], time.time()
@@ -843,7 +937,8 @@ class FlowGuard:
         return None
 
     def copy_feed(self, full: bool) -> None:
-        row = self.db().execute("SELECT as_of FROM feed").fetchone()
+        with self.db.borrow() as db:
+            row = db.execute("SELECT as_of FROM feed").fetchone()
         since = 0.0 if full or row is None else row[0]
         req = urllib.request.Request(f"{YUKTI_URL}/v1/flow-policy?since={since!r}",
                                      headers={"Authorization": f"Bearer {YUKTI_TOKEN}"})
@@ -851,6 +946,10 @@ class FlowGuard:
             doc = json.load(r)
         if doc.get("v") != 1:
             raise ValueError(f"flow policy version {doc.get('v')!r}")
+        self._store_feed(doc)
+
+    @borrows
+    def _store_feed(self, doc: dict[str, Any]) -> None:
         db = self.db()
         db.execute("BEGIN IMMEDIATE")
         try:
@@ -869,13 +968,7 @@ class FlowGuard:
 
     def loop(self) -> None:
         """One worker of the pool copies the feed; if it dies another takes over."""
-        lock = open(self.path + ".poller", "w")
-        while True:
-            try:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                break
-            except OSError:
-                time.sleep(1.0)
+        only_worker(self.path + ".poller")
         last_full, failing = 0.0, False
         while True:
             try:
@@ -962,69 +1055,114 @@ def span_copy(rec: dict[str, Any], action: str) -> bool:
 
 
 class YuktiCopy:
-    """Sends span copies; after a failure, skips Yukti for YUKTI_BACKOFF_S.
+    """Yukti's copy of every call: queued on disk with the call, sent in the background.
 
-    The copy is sent before the agent gets its answer so the log line can say truthfully
-    whether Yukti received it. Without the backoff, an absent Yukti added the full
-    timeout to every call. With it, one call per window pays the timeout and the rest
-    record yukti_copy false at once.
+    Yukti is the second line, so no call waits for it. Until v0.4 each call waited for the
+    copy to be judged, and while Yukti was away copies were skipped for good. Now a call
+    only adds its span to a queue shared by the pool's workers (it survives a killed
+    process), and one worker sends the queue in order, in batches. A span leaves the queue
+    when Yukti has answered for it. One sent twice after a lost answer is recognised by
+    its span id.
     """
 
-    def __init__(self) -> None:
+    BATCH = 100
+    MAX_WAITING = int(ENV.get("GATEWAY_YUKTI_QUEUE_MAX", "1000000"))
+
+    def __init__(self, path: str) -> None:
         u = urllib.parse.urlsplit(YUKTI_URL)
         self.host, self.port, self.base = u.hostname, u.port or 80, u.path.rstrip("/")
         self.key = ("yukti", u.netloc)
+        self.path = path
+        # survives a killed process; a power cut can lose the last moments of copies,
+        # which the gateway log still holds
+        self.db = Database(path, "NORMAL")
+        with self.db.borrow() as db:
+            db.execute("CREATE TABLE IF NOT EXISTS copies (n INTEGER PRIMARY KEY AUTOINCREMENT, body BLOB NOT NULL)")
 
-    @property
-    def sent(self) -> int:
-        return int(POOL.get(SLOT, "yukti_sent"))
+    @borrows
+    def waiting(self) -> int:
+        first, last = self.db().execute("SELECT MIN(n), MAX(n) FROM copies").fetchone()
+        return 0 if first is None else last - first + 1  # sent in order, so no gaps
 
-    @property
-    def failed(self) -> int:
-        return int(POOL.get(SLOT, "yukti_failed"))
+    def send(self, body: bytes) -> bool:
+        """Queue one copy. False when it could not be: the log line then says so."""
+        try:
+            with self.db.borrow() as db:
+                if self.waiting() < self.MAX_WAITING:
+                    db.execute("INSERT INTO copies (body) VALUES (?)", (body,))
+                    return True
+            count("yukti_skipped")
+        except sqlite3.Error as exc:
+            count("yukti_failed")
+            log(f"Yukti copy not queued: {exc}")
+        return False
 
-    @property
-    def skipped(self) -> int:
-        return int(POOL.get(SLOT, "yukti_skipped"))
-
-    def _post(self, body: bytes) -> bool:
-        conn, _ = CONNS.take(self.key, lambda: http.client.HTTPConnection(self.host, self.port, timeout=YUKTI_TIMEOUT_S))
+    def _post(self, body: bytes) -> int | None:
+        conn, _ = CONNS.take(self.key, lambda: http.client.HTTPConnection(
+            self.host, self.port, timeout=max(10.0, YUKTI_TIMEOUT_S)))
         resp = None
         try:
             conn.request("POST", self.base + "/v1/traces", body=body,
                          headers={"Authorization": f"Bearer {YUKTI_TOKEN}", "Content-Type": "application/json"})
             resp = conn.getresponse()
             resp.read()
-            return 200 <= resp.status < 300
+            return resp.status
         except Exception:
             conn.close()
             resp = None
-            return False
+            return None
         finally:
             if resp is not None:
                 CONNS.give(self.key, conn, resp)
 
-    def send(self, body: bytes) -> bool:
-        # The deadline is shared by the pool (PoolStats header): racing workers may each
-        # write it, and any of their values is a correct deadline.
-        if time.time() < POOL.header("yukti_down_until"):
-            count("yukti_skipped")
-            return False
-        ok = self._post(body)
-        if ok:
-            if POOL.header("yukti_down_until"):
-                POOL.set_header("yukti_down_until", 0.0)
-                log("Yukti accepting span copies again")
-            count("yukti_sent")
-        else:
-            if not POOL.header("yukti_down_until"):
-                log(f"Yukti span copy failed; the pool skips Yukti for {YUKTI_BACKOFF_S:g} s at a time until one succeeds")
-            POOL.set_header("yukti_down_until", time.time() + YUKTI_BACKOFF_S)
-            count("yukti_failed")
-        return ok
+    @borrows
+    def deliver(self) -> int | None:
+        """Send the oldest batch. How many left the queue, or None if Yukti did not take it."""
+        rows = self.db().execute("SELECT n, body FROM copies ORDER BY n LIMIT ?", (self.BATCH,)).fetchall()
+        if not rows:
+            return 0
+        spans = [x for _, body in rows for x in json.loads(body)["resourceSpans"]]
+        status = self._post(json.dumps({"resourceSpans": spans}).encode())
+        if status in (400, 413, 422):  # one bad copy must not hold up the rest
+            for n, body in rows:
+                status = self._post(body)
+                if status in (400, 413, 422):
+                    count("yukti_failed")
+                    log(f"Yukti refuses copy {n} for good ({status}); the gateway log holds the call")
+                elif status is None or not 200 <= status < 300:
+                    return None
+                else:
+                    count("yukti_sent")
+                self.db().execute("DELETE FROM copies WHERE n=?", (n,))
+            return len(rows)
+        if status is None or not 200 <= status < 300:
+            return None
+        self.db().execute("DELETE FROM copies WHERE n<=?", (rows[-1][0],))
+        POOL.add(SLOT, "yukti_sent", len(rows))
+        return len(rows)
+
+    def loop(self) -> None:
+        only_worker(self.path + ".sender")
+        wait = 0.0
+        while True:
+            try:
+                sent = self.deliver()
+            except Exception as exc:
+                sent = None
+                log(f"Yukti copies: {type(exc).__name__}: {exc}")
+            if sent is None:
+                if not wait:
+                    log("Yukti is not taking copies; they wait on disk")
+                wait = min(YUKTI_BACKOFF_S, max(0.25, wait * 2))
+            else:
+                if wait:
+                    log("Yukti takes copies again")
+                wait = 0.0
+            if not sent:
+                time.sleep(wait or 0.02)
 
 
-YUKTI = YuktiCopy()
+YUKTI = YuktiCopy(os.path.join(STATE_DIR, "copies.db"))
 
 
 # ------------------------------------------------------------------ upstream
@@ -1275,7 +1413,8 @@ def pool_health() -> dict[str, Any]:
     return {
         "ok": all(w["up"] for w in workers), "pool_id": POOL_ID, "served_by": GATEWAY_ID, "region": REGION, "v": V,
         "processes": PROCESSES,
-        "yukti_copy": {k: sum(w[f"yukti_{k}"] for w in workers) for k in ("sent", "failed", "skipped")},
+        "yukti_copy": {k: sum(w[f"yukti_{k}"] for w in workers) for k in ("sent", "failed", "skipped")}
+                      | {"waiting": YUKTI.waiting()},
         "instructions": INSTRUCTIONS.count(),
         # pool totals; each worker enforces its own share
         "max_inflight": MAX_INFLIGHT * PROCESSES, "max_connections": MAX_CONNECTIONS * PROCESSES,
@@ -1403,9 +1542,9 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def probe_loop() -> None:
-    """While the log is unwritable, try a real test write every 10 s; calls stay refused until one succeeds."""
+    """While the log is unwritable, try a real test write every second; calls stay refused until one succeeds."""
     while True:
-        time.sleep(10)
+        time.sleep(1)
         if not GLOG.healthy and GLOG.probe():
             log("gateway log writable again; accepting calls")
 
@@ -1483,11 +1622,14 @@ def heartbeat_loop() -> None:
 
 
 def worker_main() -> None:
+    # kill -USR1 <pid> prints what every thread is doing, for a gateway that seems stuck
+    faulthandler.register(signal.SIGUSR1, all_threads=True)
     POOL.set(SLOT, "pid", os.getpid())
     POOL.set(SLOT, "started_at", time.time())
     threading.Thread(target=heartbeat_loop, daemon=True, name="heartbeat").start()
     threading.Thread(target=ack_loop, daemon=True, name="ack-loop").start()
     threading.Thread(target=probe_loop, daemon=True, name="log-probe").start()
+    threading.Thread(target=YUKTI.loop, daemon=True, name="yukti-copies").start()
     if FLOW is not None:
         threading.Thread(target=FLOW.loop, daemon=True, name="flow-policy").start()
     port = int(ENV.get("GATEWAY_PORT", "8090"))

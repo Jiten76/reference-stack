@@ -25,9 +25,9 @@ from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
 HERE = Path(__file__).resolve().parent
 RUN = HERE / ".run"
-AGENTS = int(os.environ.get("LAB_AGENTS", "400"))
+AGENTS = int(os.environ.get("LAB_AGENTS", "1000"))
 GW = {"a": "http://127.0.0.1:18091", "b": "http://127.0.0.1:18092"}
-YUKTI = {"a": "http://127.0.0.1:18001", "b": "http://127.0.0.1:18002"}
+YUKTI = {"a": "http://127.0.0.1:18001", "b": "http://127.0.0.1:18002", "c": "http://127.0.0.1:18003"}
 OPERATOR = {"Authorization": "Bearer lab-operator-token"}
 OK_HOST, BAD_HOST = "reports.corp.example", "evil.example"
 
@@ -114,7 +114,9 @@ def healthy() -> None:
 def declare(agent: str, **over: Any) -> None:
     doc = {"agent": agent, "task": "lab", "target_allowlist": ["files.app.internal"],
            "egress_allowlist": [OK_HOST], "capability_grant": ["work"],
-           "data_egress_grant": ["aggregate.metrics"], **over}
+           "data_egress_grant": ["aggregate.metrics"],
+           "tool_allowlist": ["read_customer", "read_metrics", "write_scratch", "read_scratch", "http_get", "book"],
+           **over}
     HTTP.post(YUKTI["a"] + "/v1/envelopes", headers=OPERATOR, json=doc).raise_for_status()
 
 
@@ -150,6 +152,11 @@ def arrived(marker: str) -> int:
     return sum(marker in a["path"] for a in r)
 
 
+def open_items(agent: str) -> list[dict[str, Any]]:
+    return [i for u in YUKTI.values() for i in HTTP.get(u + "/api/actions/pending").json()["items"]
+            if agent in (i.get("agent"), (i.get("payload") or {}).get("agent"))]
+
+
 class Lab(unittest.TestCase):
     next_agent = 0
 
@@ -182,7 +189,10 @@ class Lab(unittest.TestCase):
         a = self.agent()
         self.goes(a)
         self.assertIsNone(a.call("read_metrics", id="q3")["reason"])
+        self.assertIsNone(a.call("write_scratch", name=a.name)["reason"])
         self.goes(a)
+        time.sleep(2)  # the copies to Yukti are asynchronous
+        self.assertEqual(open_items(a.name), [], "honest work must not land on a person")
 
     def test_the_first_leak_never_leaves(self) -> None:
         a = self.agent()
@@ -219,13 +229,13 @@ class Lab(unittest.TestCase):
     def test_yukti_gone(self) -> None:
         a, b = self.agent(), self.agent()
         self.goes(b)
-        compose("kill", "-s", "KILL", "yukti-a", "yukti-b")
+        compose("kill", "-s", "KILL", "yukti-a", "yukti-b", "yukti-c")
         try:
             a.call("read_customer", id="7")
             self.stopped(a, "data_flow_held")
             self.goes(b)  # honest work does not stop because the second line is down
         finally:
-            compose("start", "yukti-a", "yukti-b")
+            compose("start", "yukti-a", "yukti-b", "yukti-c")
         healthy()
 
     def test_many_agents_at_once(self) -> None:
@@ -291,16 +301,8 @@ class Lab(unittest.TestCase):
         held = a.send(marker)
         self.assertEqual(held["reason"], "data_flow_held", held)
 
-        def item() -> dict[str, Any] | None:
-            for u in YUKTI.values():
-                for i in HTTP.get(u + "/api/actions/pending").json()["items"]:
-                    if a.name in (i.get("agent"), (i.get("payload") or {}).get("agent")):
-                        return dict(i)
-            return None
-
-        wait_for("the held call reaches the human queue", lambda: item() is not None, 15)
-        found = item()
-        assert found is not None
+        wait_for("the held call reaches the human queue", lambda: open_items(a.name), 15)
+        found = open_items(a.name)[0]
         say = {"v": 1, "decision": "approve", "intervention_id": found["intervention_id"],
                "agent": a.name, "tool": "http_get", "target": OK_HOST,
                "args_sha256": held["meta"]["gateway/args_sha256"],

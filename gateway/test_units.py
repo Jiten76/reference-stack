@@ -92,10 +92,10 @@ class DataFlow(unittest.TestCase):
         now = time.time()
         doc = {"hosts": [{"host": "ok.example", "subdomains": True}, {"host": "io", "subdomains": False}],
                "data_egress_grant": ["public"], "reads": {}, "inherited": {}, "releases": [], **over}
-        db = self.flow.db()
-        for a in ("a", "b"):
-            db.execute("INSERT OR REPLACE INTO policy VALUES (?,?)", (a, json.dumps(doc)))
-        db.execute("INSERT OR REPLACE INTO feed VALUES (1,?,?,?,?)", (now, 3600.0, incomplete, now - age))
+        with self.flow.db.borrow() as db:
+            for a in ("a", "b"):
+                db.execute("INSERT OR REPLACE INTO policy VALUES (?,?)", (a, json.dumps(doc)))
+            db.execute("INSERT OR REPLACE INTO feed VALUES (1,?,?,?,?)", (now, 3600.0, incomplete, now - age))
 
     def call(self, tool, agent="a", **args):
         self.agent = agent
@@ -127,6 +127,48 @@ class DataFlow(unittest.TestCase):
         self.assertIsNone(self.call("put", n="1"))
         self.policy(incomplete=1)
         self.assertEqual(self.send(), "data_flow_unverified")
+
+    def test_clients_that_come_and_go_leave_nothing_open(self):
+        def files():
+            return len(os.listdir("/dev/fd"))
+        self.send()
+        before = files()
+        for _ in range(100):
+            t = threading.Thread(target=self.send)
+            t.start()
+            t.join()
+        self.assertLessEqual(files(), before + 2)
+
+    def test_calls_that_arrive_together_share_a_flush_and_none_is_missed(self):
+        commits, connect = [], gw.sqlite3.connect
+
+        class Slow(gw.sqlite3.Connection):
+            def execute(self, sql, *a):
+                if sql == "COMMIT":
+                    commits.append(1)
+                    time.sleep(0.02)
+                return super().execute(sql, *a)
+        with mock.patch.object(gw.sqlite3, "connect", lambda *a, **k: connect(*a, factory=Slow, **k)):
+            flow = gw.FlowGuard(self.path)
+            names = [f"n{i}" for i in range(60)]
+
+            def hold(name):
+                with flow.db.borrow():
+                    flow._hold(name, ["pii"], True, time.time())
+                    self.assertEqual(flow._held(name, 0)["own"], {"pii"})
+                    seen.append(name)
+            seen = []
+            threads = [threading.Thread(target=hold, args=(n,)) for n in names]
+            [t.start() for t in threads]
+            [t.join() for t in threads]
+        self.assertEqual(sorted(seen), sorted(names))
+        self.assertLess(len(commits), 20)
+
+    def test_a_failed_flush_stops_every_call_that_waited_for_it(self):
+        with self.flow.db.borrow() as db:
+            db.execute("DROP TABLE held")
+            db.execute("CREATE TABLE held (holder TEXT, cls TEXT, own INTEGER, at REAL CHECK (at < 0))")
+        self.assertEqual(self.call("read"), "flow_state_unavailable")
 
     def test_unreadable_state_stops_every_call(self):
         def broken(*a):
@@ -163,6 +205,82 @@ class DataFlow(unittest.TestCase):
         self.policy(reads={"pii": now}, releases=[rel])
         self.assertIsNone(self.send())
         self.assertEqual(self.send(), "data_flow_held")
+
+
+class CopiesToYukti(unittest.TestCase):
+    """The queue: no call waits, nothing is lost while Yukti is away, order is kept."""
+
+    def setUp(self):
+        self.path = os.path.join(tempfile.mkdtemp(), "copies.db")
+        self.q, self.got = gw.YuktiCopy(self.path), []
+
+    def answer(self, *statuses, bad=()):
+        answers = iter(statuses)
+
+        def post(body):
+            ids = [x["i"] for x in json.loads(body)["resourceSpans"]]
+            status = 400 if set(ids) & set(bad) else next(answers, 200)
+            if status == 200:
+                self.got += ids
+            return status
+        self.q._post = post
+
+    def add(self, *ids):
+        for i in ids:
+            self.assertTrue(self.q.send(json.dumps({"resourceSpans": [{"i": i}]}).encode()))
+
+    def test_queued_without_asking_yukti_and_sent_in_order(self):
+        self.q._post = lambda body: self.fail("a call waited for Yukti")
+        self.add(*range(250))
+        self.answer()
+        while self.q.deliver():
+            pass
+        self.assertEqual(self.got, list(range(250)))
+        self.assertEqual(self.q.waiting(), 0)
+
+    def test_an_outage_and_a_killed_process_lose_nothing(self):
+        self.add(1, 2)
+        self.answer(None, 503)
+        self.assertIsNone(self.q.deliver())
+        self.assertIsNone(self.q.deliver())
+        self.q = gw.YuktiCopy(self.path)
+        self.assertEqual(self.q.waiting(), 2)
+        self.answer()
+        self.q.deliver()
+        self.assertEqual(self.got, [1, 2])
+
+    def test_one_bad_copy_does_not_hold_up_the_rest(self):
+        self.add(1, 2, 3)
+        self.answer(bad=[2])
+        self.q.deliver()
+        self.assertEqual(self.got, [1, 3])
+        self.assertEqual(self.q.waiting(), 0)
+
+    def test_a_full_queue_says_so(self):
+        with mock.patch.object(self.q, "MAX_WAITING", 1):
+            self.add(1)
+            self.assertFalse(self.q.send(b"{}"))
+
+
+class BusyLogStore(unittest.TestCase):
+    REC = {"ts": "2026-12-24T00:00:00Z", "principal": "a", "target": "t.example", "request_id": "0" * 32}
+
+    def write(self, *answers):
+        puts = iter(answers)
+        with mock.patch.object(gw, "s3_request", lambda *a: (next(puts), {})), \
+                mock.patch.object(gw.time, "sleep", lambda s: None):
+            try:
+                gw.GLOG.write(dict(self.REC))
+                return "written", gw.GLOG.healthy
+            except OSError:
+                return "refused", gw.GLOG.healthy
+            finally:
+                gw.GLOG.healthy = True
+
+    def test_a_busy_store_is_retried_and_a_broken_one_is_not(self):
+        self.assertEqual(self.write(429, 503, 200), ("written", True))
+        self.assertEqual(self.write(429, 429, 429, 429), ("refused", False))
+        self.assertEqual(self.write(403, 200), ("refused", False))
 
 
 class SharedInstructions(unittest.TestCase):
@@ -568,40 +686,6 @@ class ConnectionPools(unittest.TestCase):
         self.assertIs(srv._pool(("not-an-ip", 5)), srv.slots)
 
 
-class YuktiBackoff(unittest.TestCase):
-    def setUp(self):
-        gw.POOL.set_header("yukti_down_until", 0.0)
-
-    def test_one_attempt_per_window_while_down(self):
-        y = gw.YuktiCopy()
-        attempts = []
-        f0, s0 = y.failed, y.skipped
-        with mock.patch.object(gw.YuktiCopy, "_post", lambda self, body: attempts.append(1) or False):
-            results = [y.send(b"{}") for _ in range(50)]
-        self.assertEqual(results, [False] * 50)
-        self.assertEqual(len(attempts), 1)
-        self.assertEqual((y.failed - f0, y.skipped - s0), (1, 49))
-
-    def test_the_window_is_shared_by_the_pool(self):
-        # a second YuktiCopy stands for another worker: it sees the first one's deadline
-        with mock.patch.object(gw.YuktiCopy, "_post", lambda self, body: False):
-            gw.YuktiCopy().send(b"{}")
-        attempts = []
-        with mock.patch.object(gw.YuktiCopy, "_post", lambda self, body: attempts.append(1) or True):
-            self.assertFalse(gw.YuktiCopy().send(b"{}"))
-        self.assertEqual(attempts, [])
-
-    def test_retries_after_window_and_recovers(self):
-        y = gw.YuktiCopy()
-        with mock.patch.object(gw.YuktiCopy, "_post", lambda self, body: False):
-            y.send(b"{}")
-        later = time.time() + 6
-        with mock.patch.object(gw.time, "time", return_value=later), \
-             mock.patch.object(gw.YuktiCopy, "_post", lambda self, body: True):
-            self.assertTrue(y.send(b"{}"))
-        self.assertEqual(gw.POOL.header("yukti_down_until"), 0.0)
-
-
 class SharedCounters(unittest.TestCase):
     def test_workers_see_each_others_slots_through_the_file(self):
         path = os.path.join(tempfile.mkdtemp(), "stats.bin")
@@ -610,12 +694,12 @@ class SharedCounters(unittest.TestCase):
         for _ in range(5):
             w0.add(0, "calls")
         w2.add(2, "refused_capacity", 2)
-        w2.set_header("yukti_down_until", 123.5)
+        w2.set_header("unused", 123.5)
         sup.add(2, "restarts")
         slots = gw.PoolStats(path, 3).slots()
         self.assertEqual([s["calls"] for s in slots], [5, 0, 0])
         self.assertEqual((slots[2]["refused_capacity"], slots[2]["restarts"]), (2, 1))
-        self.assertEqual((sup.header("processes"), w0.header("yukti_down_until")), (3, 123.5))
+        self.assertEqual((sup.header("processes"), w0.header("unused")), (3, 123.5))
 
 
 class KeepAlive(http.server.BaseHTTPRequestHandler):
