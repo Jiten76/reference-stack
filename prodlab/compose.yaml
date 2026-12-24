@@ -14,6 +14,11 @@ x-yukti: &yukti
     YUKTI_STATE_PATH: /state/state.db
     YUKTI_APPROVERS_FILE: /lab/.run/allowed_signers
     YUKTI_APPROVERS_ALLOW_SOFTWARE_KEYS: "1"
+    YUKTI_LEDGER_SEGMENT_BYTES: ${SEGMENT_BYTES:-16384}
+    YUKTI_LEDGER_SEGMENT_SECONDS: "5"
+    YUKTI_LEDGER_KEEP_SEGMENTS: "3"
+    YUKTI_LEDGER_STORAGE_ACCESS_KEY: labroot
+    YUKTI_LEDGER_STORAGE_SECRET_KEY: lab-only-secret
   volumes: ["${YUKTI_SRC:?}:/src:ro", "./:/lab:ro", "state:/state"]
   networks: [control]
   mem_limit: 512m
@@ -42,11 +47,11 @@ x-gateway: &gateway
 services:
   yukti-a:
     <<: *yukti
-    environment: {<<: *yukti_env, YUKTI_EVIDENCE_PATH: /state/ledger-a.jsonl}
+    environment: {<<: *yukti_env, YUKTI_EVIDENCE_PATH: /state/ledger-a.jsonl, YUKTI_LEDGER_STORAGE: "http://minio:9000/evidence/a"}
     ports: ["127.0.0.1:18001:8000"]
   yukti-b:
     <<: *yukti
-    environment: {<<: *yukti_env, YUKTI_EVIDENCE_PATH: /state/ledger-b.jsonl}
+    environment: {<<: *yukti_env, YUKTI_EVIDENCE_PATH: /state/ledger-b.jsonl, YUKTI_LEDGER_STORAGE: "http://minio:9000/evidence/b"}
     ports: ["127.0.0.1:18002:8000"]
   gateway-a:
     <<: *gateway
@@ -70,7 +75,7 @@ services:
     mem_limit: 768m
   bucket:
     image: refstack-tools:local
-    entrypoint: ["sh", "-c", "until mc alias set l http://minio:9000 labroot lab-only-secret >/dev/null 2>&1; do sleep 0.5; done; mc mb --ignore-existing l/gateway-logs"]
+    entrypoint: ["sh", "-c", "until mc alias set l http://minio:9000 labroot lab-only-secret >/dev/null 2>&1; do sleep 0.5; done; mc mb --ignore-existing l/gateway-logs; mc mb --ignore-existing l/plain; mc mb --ignore-existing --with-lock l/evidence; mc retention set --default compliance 1d l/evidence"]
     networks: [control]
     restart: "no"
   upstream:

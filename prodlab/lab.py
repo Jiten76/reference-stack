@@ -40,6 +40,11 @@ def compose(*args: str, check: bool = True) -> str:
     return done.stdout
 
 
+def mc(script: str) -> str:
+    return compose("run", "--rm", "--no-deps", "--entrypoint", "sh", "bucket", "-c",
+                   "mc alias set l http://minio:9000 labroot lab-only-secret >/dev/null; " + script)
+
+
 def b64(raw: bytes) -> str:
     return base64.urlsafe_b64encode(raw).rstrip(b"=").decode()
 
@@ -235,6 +240,49 @@ class Lab(unittest.TestCase):
             reasons = list(pool.map(leak, agents))
         self.assertEqual(set(reasons), {"data_flow_held"})
         self.assertEqual(arrived(run), 0)
+
+    def test_evidence_is_in_storage_nobody_can_empty(self) -> None:
+        a = self.agent()
+        for _ in range(30):
+            a.call("read_metrics", id="q")
+        before = HTTP.get(YUKTI["a"] + "/readyz").json()
+        self.assertIsNone(before["storage_error"], before)
+        time.sleep(6)
+        wait_for("everything sealed is stored", lambda: HTTP.get(
+            YUKTI["a"] + "/readyz").json()["segments_waiting_for_storage"] == 0, 20)
+        # storage away: judging goes on, the backlog shows, and it catches up
+        compose("stop", "minio")
+        try:
+            declare("agent-1")
+            self.assertEqual(HTTP.get(YUKTI["a"] + "/readyz").status_code, 200)
+            wait_for("the backlog is visible", lambda: HTTP.get(
+                YUKTI["a"] + "/readyz").json()["storage_error"], 20)
+        finally:
+            compose("start", "minio")
+        wait_for("the backlog drains", lambda: HTTP.get(
+            YUKTI["a"] + "/readyz").json()["segments_waiting_for_storage"] == 0, 45)
+        # the account's root cannot delete a stored segment
+        out = mc("k=$(mc find l/evidence/a --name 'seg-000001*' | head -1); "
+                 "v=$(mc ls --versions --json $k | head -1 | sed 's/.*\"versionId\":\"\\([^\"]*\\)\".*/\\1/'); "
+                 "mc rm --bypass --version-id $v $k 2>&1; mc stat --version-id $v $k >/dev/null && echo STILL-THERE")
+        self.assertIn("STILL-THERE", out)
+        self.assertIn("WORM", out)
+        # verified whole from inside the container, with old segments only in storage
+        done = compose("exec", "-T", "yukti-a", "sh", "-c",
+                       "ls /state | grep -c 'ledger-a.jsonl.seg-'; wc -l < /state/ledger-a.jsonl.spine; "
+                       "python -m yukti.cli verify-evidence /state/ledger-a.jsonl")
+        local, sealed, said = done.split("\n", 2)
+        print(f"\n  {sealed.strip()} sealed segments, {local} on disk; {said.strip()}")
+        self.assertIn("chain intact", said)
+        self.assertLess(int(local), int(sealed))
+
+    def test_a_bucket_without_a_lock_is_refused(self) -> None:
+        said = compose("exec", "-T", "yukti-a", "python", "-c",
+                       "import os; from yukti.core.evidence.locked_storage import *\n"
+                       "s = LockedStorage('http://minio:9000', 'plain', '', 'labroot', 'lab-only-secret')\n"
+                       "try: s.put('x', b'1'); print('ACCEPTED')\n"
+                       "except StorageError as e: print(e)")
+        self.assertIn("without a compliance lock", said)
 
     def test_a_person_releases_exactly_one_call(self) -> None:
         a = self.agent()
