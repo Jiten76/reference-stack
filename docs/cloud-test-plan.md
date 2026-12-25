@@ -59,7 +59,8 @@ All of this is built and run on the laptop first.
 2. Patroni and etcd run the three Postgres servers, with synchronous replication. The
    failures below (`prodlab/failures.py`) must pass with Patroni choosing the new primary, on
    machines made out of containers. A clock can only be moved on rented machines.
-3. Terraform describes the machines. `plan` is shown to the owner before `apply`.
+3. Terraform describes the machines. `validate` passes (2026-12-25, AWS plugin 6.75.0), which
+   does not show that AWS accepts them. `plan` is shown to the owner before `apply`.
 4. A second independent review, of the fixes made after the first one.
 5. The load generator is tested against an empty target, to know its own limit. On the
    laptop it kept its times at the highest step, but the figures varied between runs, so on
