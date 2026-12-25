@@ -85,3 +85,9 @@ Reference stack, production-equivalent components, laboratory scale. Not product
   (one run: 563 to 2,061 calls per worker out of 6,000), and limits are per worker, so
   one worker can refuse while others have room. A call in flight on a worker that is
   killed is lost; the supervisor restarts the worker (POOL-1).
+- **A block covers a host name, not the machine behind it.** Every spelling of the name is
+  covered since 2026-12-25 (gateway 0.4, unpublished). Before that, a full-width letter or
+  an invisible character got past a block, and an empty or over-long label dropped the
+  connection with no log line; the published gateway 0.3.0 still has both faults. A second
+  name for the same server, or its IP address, is a different target: only the data flow
+  list, which names what is allowed, stops those.

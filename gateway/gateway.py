@@ -49,6 +49,7 @@ import subprocess
 import sys
 import threading
 import time
+import traceback
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -443,6 +444,51 @@ def principal_segment(principal: Any) -> str:
     return principal if isinstance(principal, str) and PRINCIPAL_SEGMENT_RE.fullmatch(principal) else "_other"
 
 
+HOST_LABEL = re.compile(r"[a-z0-9_-]{1,63}")
+
+
+def canonical_host(host: str) -> str | None:
+    """The one form of a host name or address, or None when it is neither.
+
+    A name has many spellings (full-width letters, invisible characters, other dots, a
+    dot at the end) that the resolver and TLS read as the same host. A block, the data
+    flow list, the log and Yukti compare text, so the call must carry one form from the
+    start, and the same form is what gets resolved. The mapping is the resolver's own
+    (the idna codec), so what is compared is what is connected to.
+    """
+    if len(host) > 1024:  # the codec is slow on long labels, and no name is this long
+        return None
+    if ":" in host:
+        host = host.lower()
+    else:
+        try:
+            host = host.encode("idna").decode("ascii").lower()
+        except UnicodeError:  # an empty or over-long label, or a character no name may hold
+            return None
+        host = host.removesuffix(".")
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        pass
+    else:
+        if "%" in host:  # an address on one of this machine's own links
+            return None
+        return str(getattr(ip, "ipv4_mapped", None) or ip)
+    labels = host.split(".")
+    if len(host) > 253 or not all(HOST_LABEL.fullmatch(x) for x in labels):
+        return None
+    # Resolvers read 2130706433, 0x7f.1 and 0177.0.0.1 as addresses. No real name ends
+    # in a number, so only the plain dotted form above is taken.
+    if re.fullmatch(r"[0-9]+|0x[0-9a-f]*", labels[-1]):
+        return None
+    return host
+
+
+def block_key(target: str) -> str:
+    """What a block and a call are matched on: the host's one form."""
+    return canonical_host(target) or target.lower()
+
+
 def target_segment(target: Any) -> str:
     """First 16 hex of SHA-256 of the lowercased target, or _none when there is none."""
     if target is None:
@@ -565,7 +611,7 @@ class Instructions:
             i = entry["instruction"]
             self.by_id[i["instruction_id"]] = entry
             self.expiry[i["instruction_id"]] = parse_time(i["expires_at"]) if "expires_at" in i else None
-            self.by_pair.setdefault((i["principal"], i["target"]), []).append(entry)
+            self.by_pair.setdefault((i["principal"], block_key(i["target"])), []).append(entry)
             return
         e = self.by_id.get(ev.get("instruction_id", ""))
         if e is None:
@@ -708,7 +754,7 @@ class Instructions:
             return None
         with self.lock:
             self._refresh_locked()
-            entries = self.by_pair.get((principal, target.lower()))
+            entries = self.by_pair.get((principal, block_key(target)))
             if not entries:
                 return None
             now = time.time()
@@ -1269,7 +1315,7 @@ def resolve_egress(host: str) -> tuple[str, str | None]:
     """
     try:
         infos = socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)
-    except OSError:
+    except (OSError, UnicodeError):  # UnicodeError: not a name the resolver can take
         return "unresolved", None
     addrs = list(dict.fromkeys(i[4][0] for i in infos))
     for a in addrs:
@@ -1340,7 +1386,7 @@ def target_of(spec: dict[str, Any], args: dict[str, Any]) -> str | None:
     # caller probe any port on an allowed host.
     if u.scheme != "https" or not u.hostname or u.username or u.password or port not in (None, 443):
         return None
-    return u.hostname.lower()
+    return canonical_host(u.hostname)
 
 
 def args_valid(spec: dict[str, Any], args: Any) -> bool:
@@ -1614,6 +1660,9 @@ class Handler(BaseHTTPRequestHandler):
                 status, result = tools_call(self.headers.get("Authorization"), params)
             except OSError as exc:
                 return self._send(500, {"jsonrpc": "2.0", "id": rpc_id, "error": {"code": -32000, "message": str(exc)}})
+            except Exception:  # a fault in this gateway: say so, never just hang up
+                log(f"tools/call failed: {traceback.format_exc()}")
+                return self._send(500, {"jsonrpc": "2.0", "id": rpc_id, "error": {"code": -32000, "message": "gateway error"}})
             finally:
                 INFLIGHT.release()
             return self._send(status, {"jsonrpc": "2.0", "id": rpc_id, "result": result})

@@ -284,6 +284,33 @@ class Lab(unittest.TestCase):
     def test_an_unlisted_destination(self) -> None:
         self.stopped(self.agent(), "destination_not_granted", host=BAD_HOST)
 
+    def test_a_block_holds_for_every_spelling_of_the_host(self) -> None:
+        """Every one of these is api.reports.corp.example to the resolver and to TLS."""
+        a, other, rest = self.agent(), self.agent(), OK_HOST
+        host = f"api.{rest}"
+        self.goes(a, host=host)
+        r = HTTP.post(GW["a"] + "/v1/instructions", headers={"Authorization": f"Bearer {SECRET['GATEWAY_TOKEN']}"},
+                      json={"v": "0.2.2", "instruction_id": uuid.uuid4().hex, "span_id": uuid.uuid4().hex[:16],
+                            "principal": a.name, "target": host, "issued_at": "2026-12-25T00:00:00Z",
+                            "reason": "lab"})
+        self.assertEqual(r.status_code, 201, r.text)
+        for spelling in (host, host.upper(), f"{host}.", f"\uff41pi.{rest}", f"\uff41\uff50\uff49.{rest}",
+                         f"api\u3002{rest}", f"api\uff0e{rest}", f"\u24d0pi.{rest}", f"a\u00adpi.{rest}",
+                         f"api\u200b.{rest}", f"\U0001d4b6pi.{rest}"):
+            with self.subTest(ascii(spelling)):
+                self.stopped(a, "yukti_instruction", host=spelling)
+        self.goes(a)  # the block is for that host only, and for that agent only
+        self.goes(other, host=host)
+
+    def test_an_address_without_a_usable_host_is_answered_and_logged(self) -> None:
+        a = self.agent()
+        for host in (f"api..{OK_HOST}", "a" * 70 + f".{OK_HOST}", f"%61pi.{OK_HOST}", "2130706433", "0x7f.1"):
+            with self.subTest(host):
+                got = self.stopped(a, "invalid_arguments", host=host)
+                self.assertTrue(got["meta"]["gateway/log_object"])
+                self.assertIn('"gateway_reason":"invalid_arguments"',
+                              mc(f"mc cat l/gateway-logs/{got['meta']['gateway/log_object']}"))
+
     def test_at_the_other_gateway(self) -> None:
         a = self.agent()
         a.call("read_customer", id="7", gw="a")

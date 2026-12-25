@@ -38,6 +38,7 @@ x-gateway: &gateway
     GATEWAY_EGRESS_DENY_CIDRS: 10.241.0.0/24
     GATEWAY_TOOLS: /lab/tools.json
     GATEWAY_YUKTI_TOKEN: ${GATEWAY_TOKEN}
+    GATEWAY_INSTRUCTION_TOKENS: lab=${GATEWAY_TOKEN}  # lets a test place a block itself
     GATEWAY_S3_ENDPOINT: http://minio:9000
     GATEWAY_S3_ACCESS_KEY: ${S3_USER}
     GATEWAY_S3_SECRET_KEY: ${S3_SECRET}
@@ -88,10 +89,10 @@ services:
   upstream:
     build: {context: ../gateway/upstream, args: {PYTHON_IMAGE: python:3.13-slim}}
     image: prodlab-upstream:local
-    environment: {ARRIVALS_KEEP: "10000", EXTRA_NAMES: "files.app.internal reports.corp.example evil.example"}
+    environment: {ARRIVALS_KEEP: "10000", EXTRA_NAMES: "files.app.internal reports.corp.example api.reports.corp.example evil.example"}
     volumes: ["labca:/certs"]
     sysctls: {net.ipv4.ip_unprivileged_port_start: "0"}
-    networks: {edge: {aliases: [files.app.internal, reports.corp.example, evil.example]}}
+    networks: {edge: {aliases: [files.app.internal, reports.corp.example, api.reports.corp.example, evil.example]}}
     ports: ["127.0.0.1:18081:8081"]
     mem_limit: 256m
 
