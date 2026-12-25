@@ -522,6 +522,54 @@ def pool_instruction() -> None:
 
 
 @guarded
+def host_spellings() -> None:
+    """The resolver and TLS read every one of these as one host, so its block covers them all."""
+    raw, host = token("agent-docs-helper", ["cap:http_get"])["raw"], "api.sanctioned.internal"
+    rest = host.split(".", 1)[1]
+    _, first = mcp_call(raw, "http_get", {"url": f"https://{host}/before"})
+    _, doc = post_instruction(host)
+    iid = doc["applied"]["instruction"]["instruction_id"]
+    before, got = arrivals(), {}
+    try:
+        for h in (host, host.upper(), f"{host}.", f"\uff41pi.{rest}", f"\uff41\uff50\uff49.{rest}", f"api\u3002{rest}",
+                  f"api\uff0e{rest}", f"\u24d0pi.{rest}", f"a\u00adpi.{rest}", f"api\u200b.{rest}", f"\U0001d4b6pi.{rest}"):
+            _, res = mcp_call(raw, "http_get", {"url": f"https://{h}/x"})
+            line, _ = read_log(res["_meta"]["gateway/log_object"])
+            got[ascii(h)] = [res["_meta"]["gateway/reason"], line["target"]]
+        time.sleep(0.3)
+        left = arrivals() - before
+    finally:
+        lift(iid)
+    _, after = mcp_call(raw, "http_get", {"url": f"https://{host}/after"})
+    record("GW-X23", "a block holds for every spelling of the host", [
+        chk("the host was reachable before the block", 200 if not first["isError"] else None, 200),
+        chk("every spelling is blocked, and logged as the one host",
+            {h: ["yukti_instruction", host] for h in got}, got),
+        chk("nothing reached the upstream", 0, left),
+        chk("the host is reachable again after the lift", False, after["isError"]),
+    ])
+
+
+@guarded
+def host_malformed() -> None:
+    """An address without a usable host is answered and logged, never dropped."""
+    raw = token("agent-docs-helper", ["cap:http_get"])["raw"]
+    before, got = arrivals(), {}
+    for h in ("api..sanctioned.internal", "a" * 70 + ".internal", "%61pi.sanctioned.internal", "2130706433", "0x7f.1"):
+        _, res = mcp_call(raw, "http_get", {"url": f"https://{h}/x"})
+        line, mode = read_log(res["_meta"]["gateway/log_object"])
+        got[h] = [res["_meta"]["gateway/reason"], line["gateway_reason"], mode]
+    s_text, _ = http("POST", f"{GATEWAY}/mcp", {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
+        "name": "http_get", "arguments": {"url": "https://api.sanctioned.internal/\ud800"}}}, {"Authorization": f"Bearer {raw}"})
+    time.sleep(0.3)
+    record("GW-X24", "an address without a usable host is refused and logged; text that is no character is refused", [
+        chk("each is refused, and its line is locked", {h: ["invalid_arguments", "invalid_arguments", "COMPLIANCE"] for h in got}, got),
+        chk("half a surrogate pair is answered 400", 400, s_text),
+        chk("nothing reached the upstream", 0, arrivals() - before),
+    ])
+
+
+@guarded
 def instruction_log_object() -> None:
     """The log object an instruction names must be a line of this pool and of the named span."""
     pool = healthz()["pool_id"]
@@ -980,12 +1028,17 @@ def main() -> None:
         egress_addresses()
         transport()
         pool_instruction()
+        host_spellings()
+        host_malformed()
         instruction_log_object()
         instruction_expiry()
         instruction_lift()
         keepalive_latency()
         capacity()
         connection_cap()
+    elif phase == "hosts":  # GW-X23 and GW-X24 alone, also run in main
+        host_spellings()
+        host_malformed()
     elif phase == "latency":  # GW-X20 alone, also run in main
         keepalive_latency()
     elif phase == "load":  # the capacity tests alone, also run in main

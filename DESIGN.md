@@ -89,6 +89,7 @@ built to stay correct under load or abuse. Each fix has a test:
 | With the connection cap full, the gateway refused its own health check and looked dead while working | loopback (the in-container health check) has its own small pool | GW-X16 counts exactly the test's refusals; UNIT-1 |
 | One `compose up` recreating the gateway together with the one-shot MinIO setup left the gateway Created, never started (Compose 5.8.1) | smoke.sh starts dependencies and the setup first, then the gateway | the smoke run itself |
 | v0.2.2: on a kept-alive connection every answer after the first waited about 40 ms (Nagle's algorithm holding the body until the client's delayed acknowledgement of the headers), in the gateway and the stand-in upstream; found because forward took 44 ms of wall time for 0.9 ms of CPU | TCP_NODELAY on accepted connections in both | GW-X20 failed at a 47 ms median before the fix and passes at 11.7 ms after |
+| v0.3.0: a block compared the host as the agent wrote it, so another spelling of the same host got through; malformed hosts dropped the connection unlogged | one form for every host before any check; malformed ones refused and logged | GW-X23, GW-X24, UNIT-1 |
 | v0.2.2: one process could not use more than one CPU | a supervisor and worker processes on one port, sharing the instruction file and a counter file | GW-X18 (an instruction reaches every worker), POOL-1 (restart), UNIT-1 (incl. a real second process) |
 
 ## Measured throughput and what limits it

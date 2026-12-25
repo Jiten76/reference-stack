@@ -9,6 +9,7 @@ import http.server
 import importlib.util
 import json
 import os
+import random
 import socket
 import ssl
 import subprocess
@@ -34,6 +35,17 @@ gw = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(gw)
 
 
+#: spellings that the resolver and TLS take for api.ok.example
+ONE_HOST = ("api.ok.example", "API.OK.EXAMPLE", "api.ok.example.", "api.ok.example:443", "\uff41pi.ok.example",
+            "\uff41\uff50\uff49.\uff4f\uff4b.example", "api\u3002ok\uff0eexample", "\u24d0pi.ok.example",
+            "a\u00adpi.ok.example", "api\u200b.ok.example", "\U0001d4b6pi.ok.example", "api.ok.\u212fxample")
+#: no host at all, or an address in a form other than the plain one
+NO_HOST = ("api..ok.example", "api.ok.example..", ".ok.example", ".", "a" * 64 + ".ok.example",
+           ".".join(["a" * 50] * 6), "%61pi.ok.example", "api.ok.example%00", "a_\u00fc\u06dd.example",
+           "2130706433", "0x7f000001", "0177.0.0.1", "127.1", "1.2.3.256", "0x7f.1",
+           "[fe80::1%25eth0]", "[::1", "a!b.ok.example", "\u24d0\u2025ok.example")
+
+
 class InstructionIndex(unittest.TestCase):
     def instr(self, i, principal="a", target="host.example"):
         return {"v": "0.2.2", "instruction_id": f"i{i}", "span_id": f"{i:016x}", "principal": principal,
@@ -54,6 +66,26 @@ class InstructionIndex(unittest.TestCase):
         self.assertEqual(store.apply(self.instr(1), "yukti")[0], 201)
         self.assertEqual(store.apply(self.instr(1), "yukti")[0], 200)
         self.assertEqual(store.apply({**self.instr(1), "reason": "x"}, "yukti")[0], 409)
+
+
+    def test_a_block_written_with_another_spelling_covers_the_host(self):
+        for n, target in enumerate(("\uff48ost.example", "HOST.example.", "host.example")):
+            store = gw.Instructions(os.path.join(tempfile.mkdtemp(), "i.jsonl"))
+            store.apply(self.instr(n, target=target), "yukti")
+            self.assertIsNotNone(store.match("a", "host.example"), ascii(target))
+
+    def test_reused_id_with_different_content_is_refused(self):
+        store = gw.Instructions(os.path.join(tempfile.mkdtemp(), "i.jsonl"))
+        self.assertEqual(store.apply(self.instr(1), "yukti")[0], 201)
+        self.assertEqual(store.apply(self.instr(1), "yukti")[0], 200)
+        self.assertEqual(store.apply({**self.instr(1), "reason": "x"}, "yukti")[0], 409)
+
+    def test_every_spelling_of_a_host_is_one_target(self):
+        spec = gw.TOOLS["http_get"]
+        for host in ONE_HOST:
+            self.assertEqual(gw.target_of(spec, {"url": f"https://{host}/x"}), "api.ok.example", ascii(host))
+        for host in NO_HOST:
+            self.assertFalse(gw.args_valid(spec, {"url": f"https://{host}/x"}), ascii(host))
 
 
 class SharedInstructions(unittest.TestCase):
@@ -439,6 +471,26 @@ class Egress(unittest.TestCase):
         self.assertIsNone(gw.target_of(spec, {"url": "https://a.example:8443/x"}))
         self.assertIsNone(gw.target_of(spec, {"url": "https://u:p@a.example/x"}))
         self.assertIsNone(gw.target_of(spec, {"url": "https://a.example:99999/x"}))
+
+    def test_addresses_have_one_form_too(self):
+        for given, plain in (("192.0.2.1", "192.0.2.1"), ("192.0.2.1.", "192.0.2.1"), ("[2001:DB8:0:0::1]", "2001:db8::1"),
+                             ("[::ffff:192.0.2.1]", "192.0.2.1"), ("[::ffff:c000:201]", "192.0.2.1"),
+                             ("b\u00fccher.example", "xn--bcher-kva.example"), ("my_host-1", "my_host-1")):
+            self.assertEqual(gw.target_of(gw.TOOLS["http_get"], {"url": f"https://{given}/x"}), plain, given)
+            self.assertEqual(gw.canonical_host(plain), plain)
+
+    def test_any_text_gives_a_stable_form_or_none(self):
+        rng = random.Random(1)
+        odd = "aZ9-_.:%[]@/\\ \u00ad\u200b\u200d\u3002\uff0e\uff61\u2024\u2025\uff41\u24d0\u0130\u00df\u06dd\u0301\ud800\U0001d4b6"
+        for _ in range(20000):
+            host = "".join(rng.choice(odd) for _ in range(rng.randint(1, 12)))
+            once = gw.canonical_host(host)
+            if once is not None:
+                self.assertRegex(once, r"^[a-z0-9_.:-]+$", ascii(host))
+                self.assertEqual(gw.canonical_host(once), once, ascii(host))
+
+    def test_a_name_the_resolver_cannot_take_is_unresolved(self):
+        self.assertEqual(gw.resolve_egress("a..example"), ("unresolved", None))
 
     def test_tls_context_built_once(self):
         calls = []

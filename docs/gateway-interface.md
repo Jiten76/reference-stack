@@ -43,6 +43,14 @@ never leaves.
    **Tool and arguments.** The tool must be in the tool table (else `unknown_tool`) and
    its arguments must match the table's patterns, including an https URL on port 443
    with no user info for by-argument tools (else `invalid_arguments`).
+   **One form of each host (gateway 0.3.1).** The host is reduced to one form before any
+   check: lower case, the ASCII form the resolver itself uses (IDNA), no dot at the end,
+   and the plain form of an IP address. Blocks, the log, Yukti's copy and the connection
+   all use that form. A host with no such form is `invalid_arguments`: an empty or
+   over-long label, a percent sign, or a number that resolvers read as an address
+   (`2130706433`, `0x7f.1`). Text that cannot be stored (half a surrogate pair) is
+   answered 400. An unexpected fault is answered 500 and written to the gateway's own
+   output, not to the locked log.
 2. **Capability.** The token must carry exactly one `cap:` scope (else
    `capability_ambiguous`), and it must equal the tool's required capability in the
    tool table (else `capability_mismatch`). This is the gateway's check. It never stands

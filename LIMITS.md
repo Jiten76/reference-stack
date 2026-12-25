@@ -81,3 +81,9 @@ Reference stack, production-equivalent components, laboratory scale. Not product
   (one run: 563 to 2,061 calls per worker out of 6,000), and limits are per worker, so
   one worker can refuse while others have room. A call in flight on a worker that is
   killed is lost; the supervisor restarts the worker (POOL-1).
+- **A block covers a host name, not the machine behind it.** Every spelling of the name is
+  covered since gateway 0.3.1 (2026-12-25). In 0.3.0 a full-width letter or an invisible
+  character got past a block, and an empty or over-long label dropped the connection with
+  no log line. A second name for the same server, or its IP address, is a different target
+  and is not covered. Yukti's envelopes name an international host in its ASCII form
+  (`xn--bcher-kva.example`).
