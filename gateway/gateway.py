@@ -985,6 +985,10 @@ class FlowGuard:
                 last = doc.get("next")
                 db.execute("DELETE FROM policy WHERE agent > ?" + ("" if last is None else " AND agent <= ?"),
                            (after,) if last is None else (after, last))
+            if doc["history_incomplete"]:
+                # with the page, not after the last one: it may name fewer reads than the
+                # copy it replaces
+                db.execute("UPDATE feed SET incomplete=1")
             db.executemany("INSERT OR REPLACE INTO policy VALUES (?,?)",
                            [(a, json.dumps(d)) for a, d in doc["agents"].items()])
             db.execute("COMMIT")
@@ -999,6 +1003,7 @@ class FlowGuard:
             doc = self._page(since, after)
             self._store(doc, after, bool(doc["full"]))
             first = first or doc
+            first["history_incomplete"] = first["history_incomplete"] or doc["history_incomplete"]
             if doc.get("next") is None:
                 return first
             after = doc["next"]

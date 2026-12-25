@@ -2,7 +2,7 @@
 
 Reference stack, production-equivalent components, laboratory scale. Not production.
 
-- **One machine.** Every component runs as one container on one host. There is no high
+- **One machine.** Apart from the tests in `prodlab/`, every component runs as one container on one host. There is no high
   availability, no replication and no failover. Results describe this machine only.
 - **Laboratory retention.** The `gateway-logs` and `independent-logs` buckets use MinIO
   Object Lock in compliance mode with a 1-day default retention (`LAB_RETENTION`).

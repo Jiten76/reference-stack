@@ -10,10 +10,12 @@ separate disks and network addresses, real servers, but one clock and one kernel
 from __future__ import annotations
 
 import os
+import re
 import threading
 import time
 import unittest
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 import httpx
@@ -256,6 +258,61 @@ class Hosts(unittest.TestCase):
             for a in missing:
                 self.assertIn(send(c, a), ("GATE", "DENY"))
         print(f"\n  {len(missing)} of {len(lost)} reads were lost; every one of those agents was held")
+
+
+class Frozen(unittest.TestCase):
+    """On a fresh lab of its own: it leaves only two servers."""
+
+    @staticmethod
+    def answer() -> str:
+        """What the copy itself said. No answer at all is not a refusal."""
+        with httpx.Client(timeout=30) as own:
+            r = own.post(lab.YUKTI["b"] + "/v1/traces", headers=RELAY, json=span(
+                "agent-425", action="network_egress", destination=lab.OK_HOST))
+        return str(r.json()["results"][0]["decision"] if r.status_code == 200 else r.status_code)
+
+    def test_a_copy_frozen_while_the_database_changes_hands(self) -> None:
+        """When it wakes it is still connected to the old primary, which is up and answers
+        look-ups. It must not judge a send from what that one knows."""
+        for c in "abc":
+            lab.wait_for(f"{c} ready", lambda c=c: ready(c), 30)
+        old = primary()
+        new, other = (s for s in ("pg1", "pg2", "pg3") if s != old)
+        self.assertEqual(send("b", "agent-425"), "ALLOW")  # connected, and nothing was read
+        # the third server follows the next primary first, so the old one is left with none
+        said = psql(other, "SHOW primary_conninfo")
+        follow = re.sub(r"host='?pg1,pg2,pg3'?", f"host={new}", said)
+        follow = re.sub(r"target_session_attrs='?read-write'?", "target_session_attrs=any", follow)
+        self.assertIn(f"host={new} ", follow)
+        self.assertIn("target_session_attrs=any", follow)
+        follow = follow.replace("'", "''")
+        psql(other, f"ALTER SYSTEM SET primary_conninfo = '{follow}'")
+        psql(other, "SELECT pg_reload_conf()")
+        lab.wait_for("the third follows the next", lambda: psql(
+            new, "SELECT count(*) FROM pg_stat_replication") == "1", 20)
+        lab.compose("pause", "yukti-b")
+        try:
+            psql(new, "SELECT pg_promote()")
+            lab.wait_for("a has moved", lambda: psql(
+                new, "SELECT count(*) FROM pg_stat_activity WHERE usename='yukti'") != "0"
+                and ready("a"), 40)
+            self.assertTrue(read("a", "agent-425"))
+            count = "SELECT count(*) FROM yukti.reads WHERE principal='agent-425'"
+            self.assertEqual((psql(old, count), psql(new, count)), ("0", "1"))
+            self.assertEqual(psql(old, "SELECT pg_is_in_recovery()"), "f")
+            # these wait at the frozen copy, so some are first in line when it wakes
+            waiting = ThreadPoolExecutor(24)
+            asked = [waiting.submit(self.answer) for _ in range(24)]
+            time.sleep(1)
+        finally:
+            lab.compose("unpause", "yukti-b")
+        said_b = [f.result() for f in asked]
+        waiting.shutdown()
+        self.assertEqual(set(said_b) - {"503", "DENY"}, set(), said_b)
+        lab.compose("kill", "-s", "KILL", old)  # what a failover tool does to it
+        lab.wait_for("b judges again", lambda: send("b", "agent-425") == "DENY", 40)
+        print(f"\n  of 24 sends waiting for it, the woken copy refused {said_b.count('503')}, "
+              f"said DENY to {said_b.count('DENY')}")
 
 
 if __name__ == "__main__":

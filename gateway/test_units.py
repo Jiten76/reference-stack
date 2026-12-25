@@ -207,6 +207,27 @@ class DataFlow(unittest.TestCase):
                 self.flow.copy_feed()
             self.assertEqual(kept(), there)
 
+    def test_missing_history_is_known_from_the_page_that_says_so(self):
+        self.policy()  # a complete copy, so sends are decided from it
+        told = []
+
+        def page(since, after):
+            with self.flow.db.borrow() as db:
+                told.append(db.execute("SELECT incomplete FROM feed").fetchone()[0])
+            if after == "b":
+                raise OSError("the last page does not arrive")
+            return {"v": 1, "as_of": "9", "full": True, "window_seconds": 3600.0,
+                    "history_incomplete": after == "a", "agents": {}, "next": "b" if after else "a"}
+        with mock.patch.object(self.flow, "_page", page), self.assertRaises(OSError):
+            self.flow.copy_feed()
+        self.assertEqual(told, [0, 0, 1])
+
+        def last(since, after):
+            return {"v": 1, "as_of": "9", "full": True, "window_seconds": 3600.0,
+                    "history_incomplete": after == "a", "agents": {}, "next": None if after else "a"}
+        with mock.patch.object(self.flow, "_page", last):
+            self.assertTrue(self.flow._pages("0")["history_incomplete"])
+
     def test_a_file_written_while_it_is_being_read(self):
         def race(spec, args, host, addr, rid):
             self.sent.append((host, rid))
