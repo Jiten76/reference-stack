@@ -1,0 +1,42 @@
+# The lab spread over several machines (fleet.py). Every service uses its machine's own
+# network, and finds the others by name through that machine's /etc/hosts.
+x-pg: &pg
+  image: prodlab-patroni:local
+  build: {context: ., dockerfile: Dockerfile.patroni}
+  network_mode: host
+  restart: unless-stopped
+  volumes: ["./:/lab:ro", "./.run/pg:/pg:ro", "/pgdata:/pgdata"]
+x-pgenv: &pgenv
+  POSTGRES_PASSWORD: ${PG_SUPER}
+  REPL_PW: ${PG_REPL}
+  YUKTI_PW: ${PG_YUKTI}
+  PATRONI_REST: ${PATRONI_REST}
+  PG_WAL_KEEP: ${PG_WAL_KEEP:-256MB}
+  PG_WAL_MAX: ${PG_WAL_MAX:-512MB}
+  PG_BUFFERS: ${PG_BUFFERS:-128MB}
+x-etcd: &etcd
+  image: quay.io/coreos/etcd:v3.5.21
+  network_mode: host
+  restart: unless-stopped
+  volumes: ["etcd:/etcd-data"]
+x-state: &state
+  YUKTI_STATE_PATH: ""
+  YUKTI_STATE_URL: postgresql://yukti:${PG_YUKTI}@pg1,pg2,pg3/yukti?sslmode=verify-full&sslrootcert=/lab/.run/pg/ca.pem
+
+services:
+  pg1: {<<: *pg, environment: {<<: *pgenv, PGNAME: pg1}}
+  pg2: {<<: *pg, environment: {<<: *pgenv, PGNAME: pg2}}
+  pg3: {<<: *pg, environment: {<<: *pgenv, PGNAME: pg3}}
+  etcd1: {<<: *etcd, command: [etcd, --name=etcd1, --data-dir=/etcd-data, "--listen-client-urls=http://0.0.0.0:2379", "--advertise-client-urls=http://etcd1:2379", "--listen-peer-urls=http://0.0.0.0:2380", "--initial-advertise-peer-urls=http://etcd1:2380", "--initial-cluster=etcd1=http://etcd1:2380,etcd2=http://etcd2:2380,etcd3=http://etcd3:2380"]}
+  etcd2: {<<: *etcd, command: [etcd, --name=etcd2, --data-dir=/etcd-data, "--listen-client-urls=http://0.0.0.0:2379", "--advertise-client-urls=http://etcd2:2379", "--listen-peer-urls=http://0.0.0.0:2380", "--initial-advertise-peer-urls=http://etcd2:2380", "--initial-cluster=etcd1=http://etcd1:2380,etcd2=http://etcd2:2380,etcd3=http://etcd3:2380"]}
+  etcd3: {<<: *etcd, command: [etcd, --name=etcd3, --data-dir=/etcd-data, "--listen-client-urls=http://0.0.0.0:2379", "--advertise-client-urls=http://etcd3:2379", "--listen-peer-urls=http://0.0.0.0:2380", "--initial-advertise-peer-urls=http://etcd3:2380", "--initial-cluster=etcd1=http://etcd1:2380,etcd2=http://etcd2:2380,etcd3=http://etcd3:2380"]}
+  yukti-a: {environment: {<<: *state}, network_mode: host, networks: !reset null, ports: !reset [], restart: unless-stopped, mem_limit: "${YUKTI_MEM:-512m}"}
+  yukti-b: {environment: {<<: *state}, network_mode: host, networks: !reset null, ports: !reset [], restart: unless-stopped, mem_limit: "${YUKTI_MEM:-512m}"}
+  yukti-c: {environment: {<<: *state}, network_mode: host, networks: !reset null, ports: !reset [], restart: unless-stopped, mem_limit: "${YUKTI_MEM:-512m}"}
+  gateway-a: &gw {environment: {GATEWAY_PROCESSES: "${GATEWAY_PROCESSES:-2}", GATEWAY_EGRESS_DENY_CIDRS: 169.254.0.0/16}, network_mode: host, networks: !reset null, ports: !reset [], restart: unless-stopped, volumes: !override ["./:/lab:ro", "./.run/upstream-ca:/certs:ro"]}
+  gateway-b: {environment: {GATEWAY_PROCESSES: "${GATEWAY_PROCESSES:-2}", GATEWAY_EGRESS_DENY_CIDRS: 169.254.0.0/16}, network_mode: host, networks: !reset null, ports: !reset [], restart: unless-stopped, volumes: !override ["./:/lab:ro", "./.run/upstream-ca:/certs:ro"]}
+  issuer: {network_mode: host, networks: !reset null, restart: unless-stopped}
+  minio: {network_mode: host, networks: !reset null, restart: unless-stopped}
+  bucket: {network_mode: host, networks: !reset null}
+  upstream: {network_mode: host, networks: !reset null, ports: !reset [], sysctls: !reset {}, restart: unless-stopped, volumes: !override ["./.run/upstream-ca:/certs"]}
+volumes: {etcd: }

@@ -3,17 +3,22 @@
 HTTPS on :443 for every lab hostname; each request is recorded (host, method, path,
 time) and answered with a small synthetic JSON body. On :8081 (plain HTTP, edge network
 only): GET /arrivals returns the record, GET /arrivals/count only the count (cheap, for
-before-and-after checks under load). A note id starting "slow-" is answered after 2 s:
+before-and-after checks under load), or with ?contains=TEXT how many paths held TEXT, from
+a file that outlives a restart. ARRIVALS_KEEP limits the record in memory. A note id starting "slow-" is answered after 2 s:
 the test hook that lets the vectors fill the gateway's concurrency limit. Standard
 library only.
 """
 import json
+import os
 import ssl
 import threading
 import time
+from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlsplit
 
-ARRIVALS: list[dict] = []
+ARRIVALS: deque[dict] = deque(maxlen=int(os.environ.get("ARRIVALS_KEEP", "0")) or None)
+PATHS = open("/tmp/arrivals", "a+", buffering=1)  # noqa: SIM115 - open as long as this runs
 LOCK = threading.Lock()
 
 
@@ -39,6 +44,7 @@ class Upstream(BaseHTTPRequestHandler):
         with LOCK:
             ARRIVALS.append({"host": host, "method": self.command, "path": self.path, "ts": time.time(),
                              "request_id": self.headers.get("X-Request-Id")})
+            PATHS.write(self.path + "\n")
         body = json.dumps({"upstream": "refstack-lab", "host": host, "path": self.path, "synthetic": True}).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
@@ -54,9 +60,15 @@ class Control(BaseHTTPRequestHandler):
         pass
 
     def do_GET(self):
-        if self.path == "/arrivals/count":
-            with LOCK:
-                body = json.dumps({"count": len(ARRIVALS)}).encode()
+        if self.path.startswith("/arrivals/count"):
+            wanted = parse_qs(urlsplit(self.path).query).get("contains", [""])[0]
+            if wanted:
+                with open("/tmp/arrivals") as f:
+                    count = sum(wanted in line for line in f)
+            else:
+                with LOCK:
+                    count = len(ARRIVALS)
+            body = json.dumps({"count": count}).encode()
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(body)))
@@ -68,7 +80,7 @@ class Control(BaseHTTPRequestHandler):
             self.end_headers()
             return
         with LOCK:
-            body = json.dumps({"arrivals": ARRIVALS}).encode()
+            body = json.dumps({"arrivals": list(ARRIVALS)}).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))

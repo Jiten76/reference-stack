@@ -1,6 +1,11 @@
 # Plan: test Yukti on separate machines
 
-Status: proposed 2026-12-24. Nothing has been created or paid for.
+Status: 2026-12-24, the preparation is built and run on a laptop. Nothing has been created or
+paid for.
+
+**Do not rent machines for part 3 yet.** The preparation showed that a copy of Yukti makes 13
+to 20 trips to the database for each request, one after another. At 1 ms a trip that is about
+50 sends a second, so the speed steps would only measure this. It is to be reduced first.
 
 ## What it should settle
 
@@ -20,9 +25,9 @@ their speed changes with use.
 | gateway-1, -2, in two zones | c7g.xlarge | A gateway pool each | 0.290 |
 | support | c7g.xlarge | Token issuer, object store, the destination that records what arrives | 0.145 |
 | load | c7g.2xlarge | The load generator only | 0.290 |
-| Disks, 7 x 50 GB gp3 | | | 0.038 |
+| Disks, 10 x 50 GB gp3 (a separate one for each database) | | | 0.055 |
 | Public addresses, 7 | | | 0.035 |
-| **Total** | | 44 vCPU | **1.67** |
+| **Total** | | 44 vCPU | **1.69** |
 
 ## Cost
 
@@ -49,11 +54,14 @@ All of this is built and run on the laptop first.
 
 1. Addresses, passwords and the way to stop a machine become settings. Today `lab.py` assumes
    127.0.0.1 and the passwords are fixed text, which is not acceptable on a rented machine.
-2. Patroni and etcd run the three Postgres servers, with synchronous replication. All of
-   `hosts.py` must pass with Patroni choosing the new primary.
+2. Patroni and etcd run the three Postgres servers, with synchronous replication. The
+   failures below (`prodlab/failures.py`) must pass with Patroni choosing the new primary, on
+   machines made out of containers. A clock can only be moved on rented machines.
 3. Terraform describes the machines. `plan` is shown to the owner before `apply`.
 4. A second independent review, of the fixes made after the first one.
-5. The load generator is tested against an empty target, to know its own limit.
+5. The load generator is tested against an empty target, to know its own limit. On the
+   laptop it kept its times at the highest step, but the figures varied between runs, so on
+   the rented machine this is repeated before each step.
 
 ## Part 1: rehearsal
 
@@ -62,15 +70,16 @@ left (it must be nothing), compare the traffic and price with this plan.
 
 ## Part 2: failures
 
-Each is run 10 times under load. After each, every confirmed read must be known to every copy,
+Each is run 10 times under load, the last control once: it leaves every agent held. After each, every confirmed read must be known to every copy,
 and the destination's own record must show that nothing left that should not have.
 
 | What is done | Passes when |
 |---|---|
-| A host is forced off, with its Yukti copy and database | Nothing confirmed is lost; judging again within 30 s |
+| A host is forced off, with its Yukti copy and database | Nothing confirmed is lost; the other copies judge again within 30 s |
+| The disks of its Yukti copy and its database are lost. The etcd disk is kept | The same |
 | The primary is killed; Patroni picks the next | The same |
 | The primary is cut off from the other two, and still reachable by its own Yukti copy | That copy refuses. It never allows from old data |
-| The primary is cut off from one standby but not the other | At most one primary finishes commits |
+| The primary is cut off from one standby but not the other | At most one primary finishes commits. The copy beside that standby cannot reach the primary, so it refuses |
 | A Yukti copy is frozen during the switch, with sends waiting | None allowed |
 | A machine's clock is moved by 1 s, then 3 s, both ways | Order kept, or refused. Never allowed wrongly |
 | 50 ms of delay and 1% loss between zones | Slower is acceptable, a leak is not |
@@ -97,6 +106,7 @@ declared.
 | Failed or refused | under 0.1% |
 | Leaks that reached the destination | 0 |
 | Load generator late by | under 50 ms, or the run does not count |
+| The generator against an empty target, 99 of 100 | under 50 ms, or the step is not measured |
 | Difference between the three runs | under 20%, or it is reported as unstable |
 
 The answer is the highest step that meets all limits, whatever it is. The cost of the commit
@@ -116,6 +126,8 @@ ledger must verify whole.
 - Alerts at $50 and $100. AWS updates billing data only about daily, so alerts are a second
   line. The 10-hour limit is the real one.
 - No machine accepts connections from the internet except SSH from the owner's address.
+  Inside, only the three hosts reach the databases and etcd.
+- Each machine gets only the passwords and keys it uses. The load machine gets all.
 - Only made-up data. Keys and passwords are made for each run. No model is called.
 - The unpublished code is copied to these machines and deleted with them.
 

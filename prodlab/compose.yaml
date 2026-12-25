@@ -9,7 +9,10 @@ x-yukti: &yukti
   image: prodlab-yukti:local
   command: ["python", "/lab/yukti_serve.py"]
   environment: &yukti_env
-    PYTHONPATH: /src
+    PYTHONPATH: ${YUKTI_PATH:-/src}
+    LAB_GATEWAY_TOKEN: ${GATEWAY_TOKEN}
+    LAB_DIRECT_TOKEN: ${DIRECT_TOKEN}
+    LAB_OPERATOR_TOKEN: ${OPERATOR_TOKEN}
     YUKTI_MODE: dataflow
     YUKTI_STATE_PATH: /state/state.db
     YUKTI_APPROVERS_FILE: /lab/.run/allowed_signers
@@ -17,8 +20,8 @@ x-yukti: &yukti
     YUKTI_LEDGER_SEGMENT_BYTES: ${SEGMENT_BYTES:-16384}
     YUKTI_LEDGER_SEGMENT_SECONDS: "5"
     YUKTI_LEDGER_KEEP_SEGMENTS: "3"
-    YUKTI_LEDGER_STORAGE_ACCESS_KEY: labroot
-    YUKTI_LEDGER_STORAGE_SECRET_KEY: lab-only-secret
+    YUKTI_LEDGER_STORAGE_ACCESS_KEY: ${S3_USER}
+    YUKTI_LEDGER_STORAGE_SECRET_KEY: ${S3_SECRET}
   volumes: ["${YUKTI_SRC:?}:/src:ro", "./:/lab:ro", "state:/state"]
   networks: [control]
   mem_limit: 512m
@@ -34,10 +37,10 @@ x-gateway: &gateway
     GATEWAY_PRINCIPAL_MAP: '{}'
     GATEWAY_EGRESS_DENY_CIDRS: 10.241.0.0/24
     GATEWAY_TOOLS: /lab/tools.json
-    GATEWAY_YUKTI_TOKEN: lab-gateway-token
+    GATEWAY_YUKTI_TOKEN: ${GATEWAY_TOKEN}
     GATEWAY_S3_ENDPOINT: http://minio:9000
-    GATEWAY_S3_ACCESS_KEY: labroot
-    GATEWAY_S3_SECRET_KEY: lab-only-secret
+    GATEWAY_S3_ACCESS_KEY: ${S3_USER}
+    GATEWAY_S3_SECRET_KEY: ${S3_SECRET}
     GATEWAY_FLOW_GUARD: ${FLOW_GUARD:-on}
     GATEWAY_FLOW_STALE_S: ${FLOW_STALE_S:-300}
   volumes: ["./:/lab:ro", "labca:/certs:ro"]
@@ -73,19 +76,19 @@ services:
   minio:
     image: cgr.dev/chainguard/minio:latest
     command: ["server", "/data"]
-    environment: {MINIO_ROOT_USER: labroot, MINIO_ROOT_PASSWORD: lab-only-secret}
+    environment: {MINIO_ROOT_USER: "${S3_USER}", MINIO_ROOT_PASSWORD: "${S3_SECRET}"}
     volumes: ["logs:/data"]
     networks: [control]
     mem_limit: 1536m
   bucket:
     image: refstack-tools:local
-    entrypoint: ["sh", "-c", "until mc alias set l http://minio:9000 labroot lab-only-secret >/dev/null 2>&1; do sleep 0.5; done; mc mb --ignore-existing l/gateway-logs; mc mb --ignore-existing l/plain; mc mb --ignore-existing --with-lock l/evidence; mc retention set --default compliance 1d l/evidence"]
+    entrypoint: ["sh", "-c", "until mc alias set l http://minio:9000 ${S3_USER} ${S3_SECRET} >/dev/null 2>&1; do sleep 0.5; done; mc mb --ignore-existing l/gateway-logs; mc mb --ignore-existing l/plain; mc mb --ignore-existing --with-lock l/evidence; mc retention set --default compliance 1d l/evidence"]
     networks: [control]
     restart: "no"
   upstream:
     build: {context: ../gateway/upstream, args: {PYTHON_IMAGE: python:3.13-slim}}
     image: prodlab-upstream:local
-    environment: {EXTRA_NAMES: "files.app.internal reports.corp.example evil.example"}
+    environment: {ARRIVALS_KEEP: "10000", EXTRA_NAMES: "files.app.internal reports.corp.example evil.example"}
     volumes: ["labca:/certs"]
     sysctls: {net.ipv4.ip_unprivileged_port_start: "0"}
     networks: {edge: {aliases: [files.app.internal, reports.corp.example, evil.example]}}

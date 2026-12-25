@@ -4,12 +4,12 @@
 x-pg: &pg
   image: postgres:17-alpine
   entrypoint: ["sh", "/lab/postgres.sh"]
-  environment: {POSTGRES_PASSWORD: lab-only-secret, POSTGRES_DB: yukti}
+  environment: {POSTGRES_PASSWORD: "${PG_SUPER}", POSTGRES_DB: yukti, REPL_PW: "${PG_REPL}", YUKTI_PW: "${PG_YUKTI}"}
   networks: [control]
   mem_limit: 512m
 x-state: &state
   YUKTI_STATE_PATH: ""
-  YUKTI_STATE_URL: postgresql://yukti:lab-only-secret@pg1,pg2,pg3/yukti?sslmode=verify-full&sslrootcert=/lab/.run/pg/ca.pem
+  YUKTI_STATE_URL: postgresql://yukti:${PG_YUKTI}@pg1,pg2,pg3/yukti?sslmode=verify-full&sslrootcert=/lab/.run/pg/ca.pem
 
 services:
   pg1: {<<: *pg, hostname: pg1, command: [first], volumes: ["./:/lab:ro", "./.run/pg:/pg:ro", "pg1:/var/lib/postgresql/data"]}

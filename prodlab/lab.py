@@ -9,8 +9,10 @@ from __future__ import annotations
 
 import base64
 import datetime
+import hashlib
 import json
 import os
+import secrets
 import subprocess
 import sys
 import time
@@ -28,16 +30,42 @@ from cryptography.hazmat.primitives.asymmetric import ec, padding, rsa
 HERE = Path(__file__).resolve().parent
 RUN = HERE / ".run"
 AGENTS = int(os.environ.get("LAB_AGENTS", "1000"))
-GW = {"a": "http://127.0.0.1:18091", "b": "http://127.0.0.1:18092"}
-YUKTI = {"a": "http://127.0.0.1:18001", "b": "http://127.0.0.1:18002", "c": "http://127.0.0.1:18003"}
-OPERATOR = {"Authorization": "Bearer lab-operator-token"}
+
+def secrets_of_this_lab() -> dict[str, str]:
+    """Passwords and tokens, made for one lab and removed with it."""
+    where = RUN / "secrets.env"
+    if not where.exists():
+        RUN.mkdir(exist_ok=True)
+        where.touch(mode=0o600)
+        where.write_text("".join(f"{k}={secrets.token_hex(24)}\n" for k in (
+            "S3_USER", "S3_SECRET", "GATEWAY_TOKEN", "DIRECT_TOKEN", "OPERATOR_TOKEN",
+            "PG_SUPER", "PG_REPL", "PG_YUKTI", "PATRONI_REST")))
+    return dict(line.split("=", 1) for line in where.read_text().splitlines())
+
+
+SECRET = secrets_of_this_lab()
+OPERATOR = {"Authorization": f"Bearer {SECRET['OPERATOR_TOKEN']}"}
+RELAY = {"Authorization": f"Bearer {SECRET['GATEWAY_TOKEN']}"}
+#: LAB_MACHINES=1: the services run on several machines, as fleet.py laid them out
+FLEET = os.environ.get("LAB_MACHINES") == "1"
+_where = json.loads((RUN / "machines.json").read_text())["urls"] if FLEET else {
+    "gateway-a": "http://127.0.0.1:18091", "gateway-b": "http://127.0.0.1:18092",
+    "yukti-a": "http://127.0.0.1:18001", "yukti-b": "http://127.0.0.1:18002",
+    "yukti-c": "http://127.0.0.1:18003", "arrivals": "http://127.0.0.1:18081"}
+GW = {c: _where[f"gateway-{c}"] for c in "ab"}
+YUKTI = {c: _where[f"yukti-{c}"] for c in "abc"}
+ARRIVALS = _where["arrivals"]
 #: every Yukti copy on a disk of its own, sharing only a replicated Postgres (hosts.yaml)
 HOSTS = os.environ.get("LAB_HOSTS") == "1"
 OK_HOST, BAD_HOST = "reports.corp.example", "evil.example"
 
 
 def compose(*args: str, check: bool = True) -> str:
-    done = subprocess.run(["docker", "compose", "-f", str(HERE / "compose.yaml"),
+    if FLEET:
+        import fleet
+        return fleet.compose(*args, check=check)
+    done = subprocess.run(["docker", "compose", "--env-file", str(RUN / "secrets.env"),
+                           "-f", str(HERE / "compose.yaml"),
                            *(["-f", str(HERE / "hosts.yaml")] if HOSTS else []), *args],
                           capture_output=True, text=True, check=False)
     if check and done.returncode:
@@ -54,7 +82,8 @@ def docker(*args: str) -> str:
 
 def mc(script: str) -> str:
     return compose("run", "--rm", "--no-deps", "--entrypoint", "sh", "bucket", "-c",
-                   "mc alias set l http://minio:9000 labroot lab-only-secret >/dev/null; " + script)
+                   "mc alias set l http://minio:9000 "
+                   f"{SECRET['S3_USER']} {SECRET['S3_SECRET']} >/dev/null; " + script)
 
 
 def b64(raw: bytes) -> str:
@@ -71,6 +100,11 @@ class Keys:
     @staticmethod
     def create() -> None:
         (RUN / "public").mkdir(parents=True, exist_ok=True)
+        (RUN / "agents.json").write_text(json.dumps([f"agent-{i}" for i in range(AGENTS)]))
+        # once for each lab, which its secrets identify: servers that run already keep theirs
+        this, made = hashlib.sha256(SECRET["GATEWAY_TOKEN"].encode()).hexdigest(), RUN / "keys-made-for"
+        if made.exists() and made.read_text() == this:
+            return
         key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
         pem = RUN / "issuer.pem"
         pem.touch(mode=0o600)
@@ -81,15 +115,15 @@ class Keys:
         jwk = {"kty": "RSA", "alg": "RS256", "use": "sig", "kid": "lab",
                "n": b64(n.n.to_bytes(256, "big")), "e": b64(n.e.to_bytes(3, "big"))}
         (RUN / "public" / "jwks.json").write_text(json.dumps({"keys": [jwk]}))
-        (RUN / "agents.json").write_text(json.dumps([f"agent-{i}" for i in range(AGENTS)]))
         human = RUN / "human"
         if not human.exists():
             subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "maria",
                             "-f", str(human)], check=True)
         pub = " ".join((RUN / "human.pub").read_text().split()[:2])
         (RUN / "allowed_signers").write_text(f"maria {pub}\n")
-        if HOSTS:
+        if HOSTS or FLEET:
             Keys.certificates()
+        made.write_text(this)
 
     @staticmethod
     def certificates() -> None:
@@ -191,8 +225,7 @@ class Agent:
 
 
 def arrived(marker: str) -> int:
-    r = HTTP.get("http://127.0.0.1:18081/arrivals").json()["arrivals"]
-    return sum(marker in a["path"] for a in r)
+    return int(HTTP.get(ARRIVALS + "/arrivals/count", params={"contains": marker}).json()["count"])
 
 
 def open_items(agent: str) -> list[dict[str, Any]]:
@@ -346,7 +379,8 @@ class Lab(unittest.TestCase):
     def test_a_bucket_without_a_lock_is_refused(self) -> None:
         said = compose("exec", "-T", "yukti-a", "python", "-c",
                        "import os; from yukti.core.evidence.locked_storage import *\n"
-                       "s = LockedStorage('http://minio:9000', 'plain', '', 'labroot', 'lab-only-secret')\n"
+                       "s = LockedStorage('http://minio:9000', 'plain', '', os.environ['YUKTI_LEDGER_STORAGE_ACCESS_KEY'], "
+                       "os.environ['YUKTI_LEDGER_STORAGE_SECRET_KEY'])\n"
                        "try: s.put('x', b'1'); print('ACCEPTED')\n"
                        "except StorageError as e: print(e)")
         self.assertIn("without a compliance lock", said)
@@ -399,6 +433,7 @@ def main() -> None:
             sys.exit(0 if done.result.wasSuccessful() else 1)
     if what in ("down", "all"):
         compose("down", "-v")  # this project's own containers and scratch volumes only
+        (RUN / "secrets.env").unlink()
 
 
 if __name__ == "__main__":

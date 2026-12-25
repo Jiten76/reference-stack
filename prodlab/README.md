@@ -29,10 +29,34 @@ two parts. It needs about
 3 GB of memory in Docker. On a machine short of it, containers miss their time limits and
 the clock of Docker's virtual machine falls behind, and Yukti then refuses to judge.
 
+## On several machines, with automatic failover
+
+`docs/cloud-test-plan.md` says why. Each machine runs its own Docker: three hosts (Yukti,
+Postgres under Patroni, etcd), two gateways and one for the rest. `fleet.py` makes the
+machines out of containers, to try everything before renting any.
+
+```bash
+export LAB_MACHINES=1 LAB_AGENTS=40000 YUKTI_SRC=<yukti>/src
+<yukti>/.venv/bin/python prodlab/fleet.py rehearse       # about four minutes
+<yukti>/.venv/bin/python prodlab/lab.py test             # and scenarios.py
+<yukti>/.venv/bin/python prodlab/failures.py 3           # rounds; or 1 and the names of some
+<yukti>/.venv/bin/python prodlab/load.py 500 2500 20 --empty   # the load generator's own limit
+<yukti>/.venv/bin/python prodlab/fleet.py down
+```
+
+- `failures.py` stops at the first failure. Its two controls take a protection away and pass
+  only if the harm then appears.
+- An agent is used once, and an outage uses many: hence `LAB_AGENTS`.
+- On rented machines `cloud/main.tf` describes them, `fleet.py push` fills them, and
+  everything else runs on the one called `load`. Nothing there has been applied yet.
+- With 50 ms of delay the copies that serve a gateway fall behind, because each request makes
+  many trips to the database. The test then asks the third copy, and looks for leaks.
+- `measure.py` is for rented machines. On a laptop its figures mean nothing.
+
 ## What it does not show
 
-- The hosts are containers: separate disks and addresses, but one kernel and one clock.
-
+- The hosts are containers: separate disks and addresses, but one kernel and one clock. So
+  the test that moves a clock is not run here.
 - Everything, the load generator included, shares one computer. The figures describe that
   computer. No throughput is claimed from them.
 - The upstream, the token issuer and the approver's key are stand-ins made for the lab.

@@ -1,0 +1,4 @@
+# A rehearsal machine: a Docker of its own, and tc for delay and loss on its network.
+FROM docker:28-dind
+RUN apk add --no-cache iproute2-tc iproute2-minimal
+ENTRYPOINT ["sh", "/lab/machine.sh"]

@@ -23,7 +23,7 @@ import httpx
 os.environ["LAB_HOSTS"] = "1"
 import lab  # noqa: E402
 
-RELAY = {"Authorization": "Bearer lab-gateway-token"}
+RELAY = lab.RELAY
 
 
 def span(agent: str, **attrs: Any) -> dict[str, Any]:
