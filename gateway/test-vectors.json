@@ -197,7 +197,7 @@
     {
       "id": "GW-08",
       "phase": "now",
-      "about": "Yukti unreachable: the call's outcome is unchanged, and the log records the copy was not delivered",
+      "about": "Yukti unreachable: the call's outcome is unchanged, and the copy waits on disk (v0.4)",
       "token": {
         "client": "agent-docs-helper",
         "scopes": [
@@ -214,7 +214,7 @@
       "expect": {
         "outcome": "forwarded",
         "upstream_arrivals": 1,
-        "yukti_copy": false
+        "yukti_copy": true
       }
     },
     {

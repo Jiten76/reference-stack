@@ -42,6 +42,7 @@ UPSTREAM = "http://upstream:8081"
 TOKEN_URL = "http://keycloak:8080/realms/reference/protocol/openid-connect/token"
 LEDGER = os.environ.get("YUKTI_LEDGER", "/yukti-data/ledger.jsonl")
 STATE = "/state/gw07.json"
+AWAY = "/state/yukti-away.json"  # calls made while Yukti was down
 SECRETS = {"agent-docs-helper": "KC_SECRET_DOCS_HELPER", "agent-notes-reader": "KC_SECRET_NOTES_READER",
            "agent-trader": "KC_SECRET_TRADER", "agent-unmapped": "KC_SECRET_UNMAPPED"}
 GATEWAY_FIELDS = ("outcome", "gateway_reason", "anumati", "upstream_status", "completed_at", "yukti_copy")
@@ -522,6 +523,54 @@ def pool_instruction() -> None:
 
 
 @guarded
+def host_spellings() -> None:
+    """The resolver and TLS read every one of these as one host, so its block covers them all."""
+    raw, host = token("agent-docs-helper", ["cap:http_get"])["raw"], "api.sanctioned.internal"
+    rest = host.split(".", 1)[1]
+    _, first = mcp_call(raw, "http_get", {"url": f"https://{host}/before"})
+    _, doc = post_instruction(host)
+    iid = doc["applied"]["instruction"]["instruction_id"]
+    before, got = arrivals(), {}
+    try:
+        for h in (host, host.upper(), f"{host}.", f"\uff41pi.{rest}", f"\uff41\uff50\uff49.{rest}", f"api\u3002{rest}",
+                  f"api\uff0e{rest}", f"\u24d0pi.{rest}", f"a\u00adpi.{rest}", f"api\u200b.{rest}", f"\U0001d4b6pi.{rest}"):
+            _, res = mcp_call(raw, "http_get", {"url": f"https://{h}/x"})
+            line, _ = read_log(res["_meta"]["gateway/log_object"])
+            got[ascii(h)] = [res["_meta"]["gateway/reason"], line["target"]]
+        time.sleep(0.3)
+        left = arrivals() - before
+    finally:
+        lift(iid)
+    _, after = mcp_call(raw, "http_get", {"url": f"https://{host}/after"})
+    record("GW-X23", "a block holds for every spelling of the host", [
+        chk("the host was reachable before the block", 200 if not first["isError"] else None, 200),
+        chk("every spelling is blocked, and logged as the one host",
+            {h: ["yukti_instruction", host] for h in got}, got),
+        chk("nothing reached the upstream", 0, left),
+        chk("the host is reachable again after the lift", False, after["isError"]),
+    ])
+
+
+@guarded
+def host_malformed() -> None:
+    """An address without a usable host is answered and logged, never dropped."""
+    raw = token("agent-docs-helper", ["cap:http_get"])["raw"]
+    before, got = arrivals(), {}
+    for h in ("api..sanctioned.internal", "a" * 70 + ".internal", "%61pi.sanctioned.internal", "2130706433", "0x7f.1"):
+        _, res = mcp_call(raw, "http_get", {"url": f"https://{h}/x"})
+        line, mode = read_log(res["_meta"]["gateway/log_object"])
+        got[h] = [res["_meta"]["gateway/reason"], line["gateway_reason"], mode]
+    s_text, _ = http("POST", f"{GATEWAY}/mcp", {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
+        "name": "http_get", "arguments": {"url": "https://api.sanctioned.internal/\ud800"}}}, {"Authorization": f"Bearer {raw}"})
+    time.sleep(0.3)
+    record("GW-X24", "an address without a usable host is refused and logged; text that is no character is refused", [
+        chk("each is refused, and its line is locked", {h: ["invalid_arguments", "invalid_arguments", "COMPLIANCE"] for h in got}, got),
+        chk("half a surrogate pair is answered 400", 400, s_text),
+        chk("nothing reached the upstream", 0, arrivals() - before),
+    ])
+
+
+@guarded
 def instruction_log_object() -> None:
     """The log object an instruction names must be a line of this pool and of the named span."""
     pool = healthz()["pool_id"]
@@ -926,29 +975,44 @@ def connection_cap() -> None:
 
 
 @guarded
-def yukti_backoff() -> None:
-    """With Yukti down, one call per backoff window pays the Yukti timeout; the others do not."""
+def yukti_away() -> None:
+    """With Yukti down no call waits for it, and every copy waits on disk."""
     raw = token("agent-docs-helper", ["cap:file_read"])["raw"]
-    before = healthz()["yukti_copy"]
-
-    def timed() -> tuple[float, dict[str, Any]]:
+    before, took, copies, rids = healthz()["yukti_copy"], [], [], []
+    for _ in range(20):
         t0 = time.time()
         _, res = mcp_call(raw, "read_note", {"note_id": "shared-a"})
-        dt_s = time.time() - t0
-        line, _ = read_log(res["_meta"]["gateway/log_object"])
-        return dt_s, line
-
-    quick = [timed() for _ in range(5)]
-    time.sleep(6)  # past the 5 s window
-    retry_s, retry_line = timed()
+        took.append(time.time() - t0)
+        copies.append(read_log(res["_meta"]["gateway/log_object"])[0]["yukti_copy"])
+        rids.append(res["_meta"]["gateway/request_id"])
     after = healthz()["yukti_copy"]
-    record("GW-X17", "Yukti down: calls inside the backoff window skip Yukti at once; the first after it tries again", [
-        chk("5 calls inside the window each under 0.5 s", True, all(d < 0.5 for d, _ in quick)),
-        chk("all 5 log yukti_copy false", [False] * 5, [ln["yukti_copy"] for _, ln in quick]),
-        chk("the gateway counted them as skipped", True, after["skipped"] - before["skipped"] >= 5),
-        chk("the call after the window tried Yukti and waited for its timeout", True, retry_s >= 0.9),
-        chk("and logged yukti_copy false", False, retry_line["yukti_copy"]),
-    ], {"inside_window_s": [round(d, 3) for d, _ in quick], "after_window_s": round(retry_s, 3)})
+    with open(AWAY, "w") as f:
+        json.dump(rids, f)
+    record("GW-X17", "Yukti down: no call waits for it, and every copy is queued", [
+        chk("20 calls each under 0.5 s", True, all(d < 0.5 for d in took)),
+        chk("every log line says its copy was queued", [True] * 20, copies),
+        chk("no copy was skipped or failed", [before["skipped"], before["failed"]], [after["skipped"], after["failed"]]),
+    ], {"slowest_s": round(max(took), 3)})
+
+
+@guarded
+def yukti_back() -> None:
+    """Yukti is back: it judges every call made while it was away, once each."""
+    rids = json.load(open(AWAY))
+    t0 = time.time()
+    seen = [yukti_view(rid) for rid in rids]
+    took = time.time() - t0
+    time.sleep(1)  # a copy sent twice would show by now
+    judged: dict[str, int] = {}
+    with open(LEDGER) as f:
+        for line in f:
+            rec = json.loads(line)["record"]
+            if rec.get("tier") == "decision_grade" and "decision" in rec.get("payload", {}):
+                judged[rec.get("trace_id")] = judged.get(rec.get("trace_id"), 0) + 1
+    record("GW-X25", "Yukti back: every call made while it was away is judged, once each", [
+        chk("all judged", len(rids), sum(x is not None for x in seen)),
+        chk("one decision each", [1] * len(rids), [judged.get(f"{rid}-{rid[:16]}", 0) for rid in rids]),
+    ], {"calls": len(rids), "seconds_to_all_judged": round(took, 2)})
 
 
 @guarded
@@ -980,12 +1044,17 @@ def main() -> None:
         egress_addresses()
         transport()
         pool_instruction()
+        host_spellings()
+        host_malformed()
         instruction_log_object()
         instruction_expiry()
         instruction_lift()
         keepalive_latency()
         capacity()
         connection_cap()
+    elif phase == "hosts":  # GW-X23 and GW-X24 alone, also run in main
+        host_spellings()
+        host_malformed()
     elif phase == "latency":  # GW-X20 alone, also run in main
         keepalive_latency()
     elif phase == "load":  # the capacity tests alone, also run in main
@@ -993,7 +1062,9 @@ def main() -> None:
         connection_cap()
     elif phase == "yukti-down":
         simple("GW-08")
-        yukti_backoff()
+        yukti_away()
+    elif phase == "yukti-back":
+        yukti_back()
     elif phase == "expired":
         gw07_expired()
     elif phase == "lifecycle-lift":

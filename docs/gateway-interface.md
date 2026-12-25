@@ -46,7 +46,7 @@ never leaves.
    **Tool and arguments.** The tool must be in the tool table (else `unknown_tool`) and
    its arguments must match the table's patterns, including an https URL on port 443
    with no user info for by-argument tools (else `invalid_arguments`).
-   **One form of each host (v0.4).** The host is reduced to one form before any check:
+   **One form of each host (v0.4, and gateway 0.3.1).** The host is reduced to one form before any check:
    lower case, the ASCII form the resolver itself uses (IDNA), no dot at the end, and the
    plain form of an IP address. Blocks, the data flow list, the log, Yukti's copy and the
    connection all use that form. A host with no such form is `invalid_arguments`: an empty

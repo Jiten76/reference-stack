@@ -86,8 +86,12 @@ Reference stack, production-equivalent components, laboratory scale. Not product
   one worker can refuse while others have room. A call in flight on a worker that is
   killed is lost; the supervisor restarts the worker (POOL-1).
 - **A block covers a host name, not the machine behind it.** Every spelling of the name is
-  covered since 2026-12-25 (gateway 0.4, unpublished). Before that, a full-width letter or
-  an invisible character got past a block, and an empty or over-long label dropped the
-  connection with no log line; the published gateway 0.3.0 still has both faults. A second
-  name for the same server, or its IP address, is a different target: only the data flow
-  list, which names what is allowed, stops those.
+  covered since gateway 0.3.1 (2026-12-25). In 0.3.0, still the published one, a full-width
+  letter or an invisible character got past a block, and an empty or over-long label
+  dropped the connection with no log line. A second name for the same server, or its IP
+  address, is a different target: only the data flow list, which names what is allowed,
+  stops those, and only where it is on. Yukti's envelopes name an international host in
+  its ASCII form (`xn--bcher-kva.example`).
+- **The data flow check is off in the main stack.** Gateway 0.4 has it, but it needs the list
+  that Yukti 0.8.0 serves, and this stack pins the published Yukti 0.7.1. So here a leak is
+  judged after it left, as before. The check runs in `prodlab/`, on Yukti 0.8.0.

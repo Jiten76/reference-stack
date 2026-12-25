@@ -52,7 +52,7 @@ if [ -z "$NET_UP" ] && [ "$NET_GW" = "postgres,keycloak,minio,yukti" ]; then net
 
 # Gateway unit tests (no stack needed): instruction store shared by workers (with a real
 # second process), log-object rules, shared counters, connection reuse, egress address
-# rules, TLS context reuse, pool-wide Yukti backoff.
+# rules, TLS context reuse, the queue of copies for Yukti, the data flow check.
 if python3 -I gateway/test_units.py >/dev/null 2>"$tmp/units.err"; then unit1=PASS; else unit1=FAIL; fi
 # CONTRACT-1: Anumati's gateway contract is the pinned one (read from the Anumati checkout).
 python3 -I scripts/check_contract.py > "$tmp/contract1.json" 2>"$tmp/contract1.err" || true
@@ -113,6 +113,7 @@ trap 'docker compose unpause yukti >/dev/null 2>&1 || true' EXIT INT TERM
 docker compose pause yukti >/dev/null
 docker compose --profile smoke run --rm -T --no-deps vectors yukti-down 2>"$tmp/vectors-ydown.err" > "$tmp/vectors-ydown.json"
 docker compose unpause yukti >/dev/null
+docker compose --profile smoke run --rm -T --no-deps vectors yukti-back 2>"$tmp/vectors-yback.err" > "$tmp/vectors-yback.json"
 docker compose --profile smoke run --rm -T --no-deps vectors expired 2>"$tmp/vectors-expired.err" > "$tmp/vectors-expired.json"
 set -e
 
@@ -137,7 +138,7 @@ d["checks"][0:0] = [
     {"id": "PG-2", "proves": "the Yukti role cannot open the Keycloak database", "result": pg2, "detail": pg2d.strip()[-160:]},
     {"id": "NET-1", "proves": "the stand-in outside world cannot resolve the control plane; the gateway can",
      "result": net1, "detail": {"upstream_resolves": net_up or "none", "gateway_resolves": net_gw}},
-    {"id": "UNIT-1", "proves": "gateway unit tests: instruction store shared by workers (incl. a real second process), log-object rules, shared counters, connection reuse, egress rules, TLS context reuse, pool-wide Yukti backoff",
+    {"id": "UNIT-1", "proves": "gateway unit tests: instruction store shared by workers (incl. a real second process), log-object rules, shared counters, connection reuse, egress rules, TLS context reuse, the queue of copies for Yukti, the data flow check",
      "result": unit1, "detail": unit1d.strip()},
 ]
 c1 = load("contract1.json")
@@ -146,7 +147,7 @@ d["checks"].append({"id": "CONTRACT-1", "proves": c1.get("about", "Anumati contr
 p1 = load("pool1.json")
 d["checks"].append({"id": "POOL-1", "proves": p1.get("about", "worker restart"), "result": p1.get("result", "FAIL"),
                     "detail": {k: p1[k] for k in ("checks", "observed", "error") if p1.get(k)}})
-for name in ("vectors-main.json", "fault1.json", "yk1.json", "yk2.json", "vectors-ydown.json", "vectors-expired.json"):
+for name in ("vectors-main.json", "fault1.json", "yk1.json", "yk2.json", "vectors-ydown.json", "vectors-yback.json", "vectors-expired.json"):
     v = load(name)
     if "results" not in v:
         d["checks"].append({"id": name, "proves": "the vector phase ran", "result": "FAIL", "detail": v.get("error")})
