@@ -300,17 +300,16 @@ def slow_and_lossy_network() -> dict:
     nic = "$(ip route get 1.1.1.1 | sed -n 's/.* dev \\([^ ]*\\).*/\\1/p')"
     try:
         fleet.everywhere(lambda m: m.sh(f"tc qdisc add dev {nic} root netem delay 25ms loss 1%"), machines)
-        # each look-up is a trip of its own, so a copy answers a few requests a second here.
-        # Slower is accepted, a leak is not: the traffic around this looks for one
         time.sleep(5)
-        start = time.monotonic()
-        # at c: a and b also serve a gateway each, and fall far behind
-        lab.wait_for("a send is judged", lambda: h.send("c", agent()) == "ALLOW", 60)
-        one_send = time.monotonic() - start
-        time.sleep(20)
+        took = {}
+        for copy in "abc":  # a and b also serve a gateway each
+            start = time.monotonic()
+            lab.wait_for(f"{copy} judges a send", lambda c=copy: h.send(c, agent()) == "ALLOW", 30)
+            took[copy] = round(time.monotonic() - start, 1)
+        time.sleep(15)
     finally:
         fleet.everywhere(lambda m: m.sh(f"tc qdisc del dev {nic} root", check=False), machines)
-    return {"one_send_took_s": one_send, "judging_again_s": judging()}
+    return {"one_send_took_s": took, "judging_again_s": judging()}
 
 
 def database_disk_full() -> dict:
@@ -407,10 +406,12 @@ def write_unsafe() -> None:
     """Yukti with the commit check taken out, and the idle commits that usually hide the gap."""
     src = lab.RUN / "src-unsafe"
     shutil.copytree(os.environ["YUKTI_SRC"], src, dirs_exist_ok=True)
-    api, state = src / "yukti/serve/api.py", src / "yukti/serve/postgres_state.py"
-    text, n = re.subn(r"(?m)^( +)(shared\.db|db)\.prove\(\)$", r"\1pass", api.read_text())
-    assert n == 3, f"the check was found {n} times"
-    api.write_text(text)
+    state = src / "yukti/serve/postgres_state.py"
+    # look-ups are answered without the flushed commit behind them
+    text, n = re.subn(r"(def ask\((?:.|\n)*?with self\.transaction\()\)", r"\1flush=False)",
+                      state.read_text(), count=1)
+    assert n == 1, "the check was not found"
+    state.write_text(text)
     text, n = re.subn(r"if time\.monotonic\(\) - self\._proved > _PROOF_EVERY:", "if False:", state.read_text())
     assert n == 1
     state.write_text(text)

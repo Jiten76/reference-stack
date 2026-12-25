@@ -3,9 +3,11 @@
 Status: 2026-12-24, the preparation is built and run on a laptop. Nothing has been created or
 paid for.
 
-**Do not rent machines for part 3 yet.** The preparation showed that a copy of Yukti makes 13
-to 20 trips to the database for each request, one after another. At 1 ms a trip that is about
-50 sends a second, so the speed steps would only measure this. It is to be reduced first.
+**Part 3 no longer waits for the database trips.** The preparation showed 13 to 20 trips for
+each request, one after another. Since 2026-12-25 it is 2 for a send, 3 for a read, at most 4
+when a file or a hand-off passes data on, and 2 for a batch of 50, counted on the wire. What
+now limits events sent one at a time is the wait for the standby's disk in each commit. Batches
+share it. How long it takes on rented disks is the first thing part 3 has to measure.
 
 ## What it should settle
 

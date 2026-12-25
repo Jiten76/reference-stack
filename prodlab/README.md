@@ -49,8 +49,8 @@ export LAB_MACHINES=1 LAB_AGENTS=40000 YUKTI_SRC=<yukti>/src
 - An agent is used once, and an outage uses many: hence `LAB_AGENTS`.
 - On rented machines `cloud/main.tf` describes them, `fleet.py push` fills them, and
   everything else runs on the one called `load`. Nothing there has been applied yet.
-- With 50 ms of delay the copies that serve a gateway fall behind, because each request makes
-  many trips to the database. The test then asks the third copy, and looks for leaks.
+- With 50 ms of delay and lost packets every copy, also those that serve a gateway, must judge
+  a send within 30 s, and nothing may leak.
 - `measure.py` is for rented machines. On a laptop its figures mean nothing.
 
 ## What it does not show
