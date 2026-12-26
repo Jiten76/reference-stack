@@ -2,10 +2,16 @@
 # reads the file from the Anumati checkout and fails if its SHA-256 differs from this.
 # A new hash is reviewed by both sides before this line changes.
 path=../anumati/contract/gateway-contract.json
-sha256=20b8df23a35a4560a5a2548154c72ec1499596d93451a28e32d8efe83c9e2848
-anumati_commit=71f92ba
-pinned=2026-12-22
+sha256=bb1247237469c94cb0b0c7dd47979d39616bbce1b9c9bf038595beb9355f95c8
+anumati_commit=850626b
+pinned=2026-12-25
 # 2026-12-22: re-pinned after the owner signed off Anumati M6 (receipt schema v1). Reviewed
 # field by field against 4edb61f: only each case's receipt schema (anumati.receipt/0 to
 # anumati.receipt/1), receipt_id and leaf_hash changed; actions, verdicts, reasons and
 # the action_id vectors are identical.
+# 2026-12-25: re-pinned after the owner signed off Anumati decision 0025 (a signed limit is
+# enforced or refused). Reviewed field by field against 71f92ba: the single grant is now
+# split by currency, so the grants, the note on the grant field, the grant each action
+# names, and in the receipts the scope evaluated, delegation chain, receipt_id and
+# leaf_hash changed. The 17 cases, their verdicts and reasons, the receipt
+# schema and the action_id vectors are identical.
