@@ -265,11 +265,10 @@ an instruction's `span_id` names the call. Attributes:
 
 ## 7. What is not yet true end to end
 
-- **The Yukti side needs Yukti 0.7.0, not yet released.** Yukti ADR-0002 adds the
-  trusted-relay binding, instructions with acknowledgements (milestone Y1) and the log
-  check of section 3 item 4. With a local build of it, GW-02 to GW-04 pass on the
-  stack branch `feat/yukti-enforcement`. Yukti 0.6.6, which the stack still pins, judges
-  a copy as `reference-gateway` and issues no instructions.
+- **The Yukti side needs Yukti 0.7.0 or later.** Yukti ADR-0002 adds the trusted-relay
+  binding, instructions with acknowledgements (milestone Y1) and the log check of section
+  3 item 4. The stack pins 0.7.1, and GW-02 to GW-04 pass on it. Yukti 0.6.6 and earlier
+  judge a copy as `reference-gateway` and issue no instructions.
 - **An instruction outlives Yukti's knowledge of it only per run.** Each smoke run gives
   the gateway a fresh state directory and Yukti a fresh ledger and outbox (`GATEWAY_RUN`,
   `YUKTI_RUN`). If a gateway loses an instruction while Yukti keeps it, Yukti records the

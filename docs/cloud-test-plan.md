@@ -1,7 +1,8 @@
 # Plan: test Yukti on separate machines
 
-Status: 2026-12-24, the preparation is built and run on a laptop. Nothing has been created or
-paid for.
+Status: 2026-12-27, on hold and not run. The preparation is built and was run on a laptop.
+Nothing has been created or paid for, so nothing here shows how the stack behaves on
+separate machines.
 
 **Part 3 no longer waits for the database trips.** The preparation showed 13 to 20 trips for
 each request, one after another. Since 2026-12-25 it is 2 for a send, 3 for a read, at most 4

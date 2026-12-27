@@ -37,6 +37,14 @@ python3 scripts/bench_scale.py 1,2,4 6000 32 4                          # pool s
 
 The smoke run uses a pool of 2 workers; set `GATEWAY_PROCESSES` to change it.
 
+CONTRACT-1 reads Anumati's contract from a checkout of Anumati next to this one
+(`../anumati`). Without it that check is PENDING, which never counts as a pass.
+
+The tests in [prodlab/](prodlab/README.md) need the Yukti 0.8.0 review line, which is not
+released. The main stack does not use it.
+
+Licensed under Apache-2.0 ([LICENSE](LICENSE)). Components keep their own licenses.
+
 Components and pinned versions: [VERSIONS.md](VERSIONS.md). What this is not:
 [LIMITS.md](LIMITS.md). Design: [DESIGN.md](DESIGN.md). Gateway interface:
 [docs/gateway-interface.md](docs/gateway-interface.md).

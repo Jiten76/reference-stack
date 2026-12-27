@@ -21,11 +21,9 @@ Reference stack, production-equivalent components, laboratory scale. Not product
   allowed an egress outside the envelope until the stack set `YUKTI_MODE=dataflow`.
 - **Postgres is provisioned, not yet used by Yukti.** Yukti writes its evidence to a
   hash-chained file on a volume. The database backend is a later Yukti milestone.
-- **The closed loop needs Yukti 0.7.0, which is not yet released.** On branch
-  `feat/yukti-enforcement` the stack configures Yukti as ADR-0002 describes: the gateway
-  is a trusted relay, a DENY on its copy instructs it, and Yukti checks each instruction
-  against the gateway's own log. GW-02 to GW-04 pass only with Yukti 0.7.0 (tested with
-  a local build of Yukti commit de971f8); the image pin moves when 0.7.0 is published.
+- **The closed loop needs Yukti 0.7.0 or later; the stack pins 0.7.1.** The stack
+  configures Yukti as ADR-0002 describes: the gateway is a trusted relay, a DENY on its
+  copy instructs it, and Yukti checks each instruction against the gateway's own log.
   Yukti finds later calls through the gateway's span copies, so a call the gateway did
   not copy to Yukti is not checked against an instruction.
 - **Four vectors stay PENDING, and PENDING never counts as a pass:**

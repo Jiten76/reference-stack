@@ -2,7 +2,7 @@
 
 Reference stack, production-equivalent components, laboratory scale. Never "production."
 Holds no product logic: it wires the portfolio's repos to real components with one
-`docker compose up`. Local and private until the owner approves publishing.
+`docker compose up`.
 
 ## What step 1 delivers
 
@@ -45,8 +45,8 @@ does not place orders or move testnet funds on hosted sandboxes.
 4. Yukti verifies against the gateway log: decided, issued, acknowledged, verified. If
    the triggering call had already completed, that is recorded as
    `completed_before_enforcement`. A missing acknowledgement or log line is recorded as
-   `enforcement_unconfirmed`. This is Yukti milestone Y1, built in Yukti 0.7.0 (ADR-0002;
-   not yet released, so the stack's pin stays on 0.6.6 until it is).
+   `enforcement_unconfirmed`. This is Yukti milestone Y1 (ADR-0002), released in Yukti
+   0.7.0; the stack pins 0.7.1.
 
 ## Gateway ownership (settled with the Anumati session, owner approval pending)
 
