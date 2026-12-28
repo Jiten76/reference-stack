@@ -232,7 +232,8 @@ def open_items(agent: str) -> list[dict[str, Any]]:
     """Every open item for this agent: all pages of the queue, which the copies share."""
     found, offset = [], 0
     while True:
-        page = HTTP.get(YUKTI["a"] + "/api/actions/pending", params={"limit": 200, "offset": offset}).json()
+        page = HTTP.get(YUKTI["a"] + "/api/actions/pending", headers=OPERATOR,
+                        params={"limit": 200, "offset": offset}).json()
         found += [i for i in page["items"] if agent in (i.get("agent"), (i.get("payload") or {}).get("agent"))]
         offset += len(page["items"])
         if not page["items"] or offset >= page["total"]:
