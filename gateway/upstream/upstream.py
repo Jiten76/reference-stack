@@ -7,6 +7,11 @@ before-and-after checks under load), or with ?contains=TEXT how many paths held 
 a file that outlives a restart. ARRIVALS_KEEP limits the record in memory. A note id starting "slow-" is answered after 2 s:
 the test hook that lets the vectors fill the gateway's concurrency limit. Standard
 library only.
+
+The venue (venue.sandbox.internal, POST /orders) executes every order it receives, a
+repeated client_order_id included: a double payment must show, not be hidden by the venue.
+Market SYNTH-LOST executes and hangs up without an answer; SYNTH-SLOW executes and answers
+after 7 s, later than the gateway waits. GET :8081/orders is the venue's own record.
 """
 import json
 import os
@@ -20,6 +25,7 @@ from urllib.parse import parse_qs, urlsplit
 ARRIVALS: deque[dict] = deque(maxlen=int(os.environ.get("ARRIVALS_KEEP", "0")) or None)
 PATHS = open("/tmp/arrivals", "a+", buffering=1)  # noqa: SIM115 - open as long as this runs
 LOCK = threading.Lock()
+ORDERS: list[dict] = []
 
 
 class Upstream(BaseHTTPRequestHandler):
@@ -36,8 +42,7 @@ class Upstream(BaseHTTPRequestHandler):
 
     def _serve(self):
         n = int(self.headers.get("Content-Length") or 0)
-        if n:
-            self.rfile.read(n)
+        sent = self.rfile.read(n) if n else b""
         host = (self.headers.get("Host") or "").split(":")[0].lower()
         if self.path.startswith("/notes/slow-"):
             time.sleep(2.0)
@@ -45,7 +50,19 @@ class Upstream(BaseHTTPRequestHandler):
             ARRIVALS.append({"host": host, "method": self.command, "path": self.path, "ts": time.time(),
                              "request_id": self.headers.get("X-Request-Id")})
             PATHS.write(self.path + "\n")
-        body = json.dumps({"upstream": "refstack-lab", "host": host, "path": self.path, "synthetic": True}).encode()
+        answer = {"upstream": "refstack-lab", "host": host, "path": self.path, "synthetic": True}
+        if host == "venue.sandbox.internal" and self.command == "POST" and self.path == "/orders":
+            order = json.loads(sent)
+            with LOCK:
+                order = {**order, "order_id": f"V{len(ORDERS) + 1}", "cost_minor": order["qty"] * order["price_minor"], "at": time.time()}
+                ORDERS.append(order)
+            if order["market"] == "SYNTH-LOST":
+                self.close_connection = True
+                return
+            if order["market"] == "SYNTH-SLOW":
+                time.sleep(7.0)
+            answer["order"] = order
+        body = json.dumps(answer).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
@@ -75,12 +92,12 @@ class Control(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             return
-        if self.path != "/arrivals":
+        if self.path not in ("/arrivals", "/orders"):
             self.send_response(404)
             self.end_headers()
             return
         with LOCK:
-            body = json.dumps({"arrivals": list(ARRIVALS)}).encode()
+            body = json.dumps({"orders": ORDERS} if self.path == "/orders" else {"arrivals": list(ARRIVALS)}).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))

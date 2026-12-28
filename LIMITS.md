@@ -26,9 +26,22 @@ Reference stack, production-equivalent components, laboratory scale. Not product
   copy instructs it, and Yukti checks each instruction against the gateway's own log.
   Yukti finds later calls through the gateway's span copies, so a call the gateway did
   not copy to Yukti is not checked against an instruction.
-- **Four vectors stay PENDING, and PENDING never counts as a pass:**
-  - GW-11 to GW-14 need Anumati's `check()` wired. Until then every money-moving call
-    is blocked with `check_unavailable` and never leaves; the vectors check that.
+- **Payments go to a simulated venue.** Anumati's decider judges every payment and the tests
+  kill and pause its parts, but no real bank, exchange or sandbox account is behind them.
+  The venue executes every order it gets, twice if asked twice, so a double payment shows.
+- **The payment keys are lab keys.** Grants, revocations and receipts are signed with keys
+  that anyone can derive from Anumati's source. The gateway trusts its decider because of
+  the network and a token; it checks the receipt's hash, not a signature. The traffic
+  between them is plain HTTP inside the control network.
+- **One decider per region, on one machine.** While it is down or restarting, payments are
+  blocked. It does not fail over. Grants are read when it starts.
+- **An allowed payment that never left still uses up its part of the limit.** That happens
+  when the gateway dies, or the venue is unreachable, after the decision. The audit lists them.
+- **An agent that sends a new key after an unknown outcome can pay twice.** The gateway says
+  the outcome is unknown and not to do that. The grant's caps still hold.
+- **A killed worker can leave payments out of the gateway log.** Those it had sent and not yet
+  logged: 1 in one test run, 7 in another. Their receipts were already on disk and name the
+  orders, so the audit finds them; the gateway log alone would not.
 - **One call can be forwarded and not logged.** The gateway refuses calls once a log
   write fails, but the call whose write failed may already have reached the upstream.
   Closing that window needs a write before forwarding (two writes per call), not done.

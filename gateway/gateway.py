@@ -1,14 +1,14 @@
 """Reference-stack gateway: the first-line inline check on every MCP tool call.
 
-Implements docs/gateway-interface.md v0.4. Standard library only.
+Implements docs/gateway-interface.md v0.5. Standard library only.
 
 For each tools/call, in order, the first failing step blocks the call and it never
 leaves: token, tool and arguments, capability, active Yukti instruction, egress
 (the target must not resolve into a denied network), data flow (v0.4: may this agent
 send to this host, holding what it has read), then (for money-moving tools)
-principal mapping and Anumati's check(). Anumati's check() is not
-wired yet (interface section 6), so every money-moving call is blocked with
-check_unavailable. Yukti is never on the inline path: after deciding, the gateway sends
+principal mapping and Anumati's check() (v0.5, section 8e): the gateway builds the payment
+from the call, asks the region's decider, and forwards only on an allow for exactly that
+payment. No decider, or no usable answer, blocks the call. Yukti is never on the inline path: after deciding, the gateway sends
 Yukti one span copy and writes one log line to the compliance-locked bucket.
 
 Process model (v0.2.2): `python gateway.py` is a small supervisor that starts
@@ -57,7 +57,7 @@ import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
-V = "0.4"
+V = "0.5"
 # Instruction versions accepted on POST /v1/instructions.
 # v0.4 leaves instructions, lifts and acknowledgements as v0.3 defined them.
 INSTRUCTION_V = "0.3"
@@ -78,6 +78,13 @@ ISSUER = ENV["GATEWAY_ISSUER"]
 JWKS_URL = ENV["GATEWAY_JWKS_URL"]
 AUDIENCE = ENV.get("GATEWAY_AUDIENCE", "reference-gateway")
 PRINCIPAL_MAP: dict[str, str] = json.loads(ENV["GATEWAY_PRINCIPAL_MAP"])
+# Anumati's decider for this region (section 8e). Without a URL every payment is blocked.
+ANUMATI_URL = ENV.get("GATEWAY_ANUMATI_URL", "").rstrip("/")
+ANUMATI_TOKEN = ENV.get("GATEWAY_ANUMATI_TOKEN", "")
+ANUMATI_TIMEOUT_S = float(ENV.get("GATEWAY_ANUMATI_TIMEOUT_S", "2.0"))
+# agent principal -> the human whose money it spends. Anumati denies a wrong one.
+PRINCIPAL_ACCOUNTS: dict[str, str] = json.loads(ENV.get("GATEWAY_PRINCIPAL_ACCOUNTS", "{}"))
+POLICY_VERSION = ENV.get("GATEWAY_ANUMATI_POLICY", "p1")
 with open(ENV.get("GATEWAY_TOOLS", "/app/tools.json")) as _f:
     TOOLS: dict[str, dict[str, Any]] = json.load(_f)
 CA_FILE = ENV.get("GATEWAY_UPSTREAM_CA", "/certs/ca.pem")
@@ -141,6 +148,14 @@ if FLOW_GUARD not in ("on", "off"):
 for _name, _t in TOOLS.items():
     if _t.get("resource") and _t.get("access") not in ("read", "write"):
         raise SystemExit(f"tool {_name!r} names a resource, so its access must be read or write")
+    if _t.get("money_moving"):
+        _p = _t.get("payment") or {}
+        _named = {*_p.get("from", {}).values(), *_p.get("amount_minor", ())}
+        # an argument the payment does not carry would reach the venue unjudged
+        if not _p.get("idempotency_field") or not _p.get("amount_minor") or _named != set(_t["arguments"]) or _t["upstream"] == "by-argument":
+            raise SystemExit(f"tool {_name!r} moves money: its payment must name every argument, and one fixed venue")
+if ANUMATI_URL and not ANUMATI_TOKEN:
+    raise SystemExit("GATEWAY_ANUMATI_TOKEN is needed with GATEWAY_ANUMATI_URL")
 for azp, principal in PRINCIPAL_MAP.items():
     if not principal.startswith("agent:"):
         raise SystemExit(f"GATEWAY_PRINCIPAL_MAP[{azp!r}] = {principal!r} must start with 'agent:'")
@@ -1342,19 +1357,26 @@ class PinnedHTTPSConnection(http.client.HTTPSConnection):
         self.sock = self._context.wrap_socket(sock, server_hostname=self.host)
 
 
-def forward(spec: dict[str, Any], args: dict[str, Any], host: str, address: str, rid: str) -> tuple[int | None, bytes]:
+def forward(spec: dict[str, Any], args: dict[str, Any], host: str, address: str, rid: str,
+            action_id: str | None = None) -> tuple[int | None, bytes]:
     r = spec["request"]
     if "url_argument" in r:
         u = urllib.parse.urlsplit(args[r["url_argument"]])
         path = (u.path or "/") + (f"?{u.query}" if u.query else "")
     else:
         path = r["path"].format(**{k: urllib.parse.quote(str(v), safe="") for k, v in args.items()})
+    if action_id is not None:  # the venue's record names the receipt that allowed it
+        args = {**args, spec["payment"]["idempotency_field"]: action_id}
     data = json.dumps(args).encode() if r.get("body") == "arguments" else None
     # A connection is reused only for the same name AND the same checked address, so
     # reuse never skips the egress check: this call's address was approved just now.
     # No retry: an upstream call that failed may already have had its effect.
     key = ("upstream", host, address)
-    conn, _ = CONNS.take(key, lambda: PinnedHTTPSConnection(host, address, timeout=UPSTREAM_TIMEOUT_S))
+    def fresh() -> http.client.HTTPConnection:
+        return PinnedHTTPSConnection(host, address, timeout=UPSTREAM_TIMEOUT_S)
+    # A payment never uses a kept connection: one the venue has just closed would fail
+    # with nobody able to say whether the payment arrived.
+    conn = fresh() if action_id is not None else CONNS.take(key, fresh)[0]
     resp = None
     try:
         # the service's own log can be joined to this gateway's line by the id
@@ -1368,8 +1390,78 @@ def forward(spec: dict[str, Any], args: dict[str, Any], host: str, address: str,
         resp = None
         return None, b""
     finally:
-        if resp is not None:
+        if action_id is not None:
+            conn.close()
+        elif resp is not None:
             CONNS.give(key, conn, resp)
+
+
+# ------------------------------------------------------------------ payments (section 8e)
+
+_HEX64 = re.compile(r"[0-9a-f]{64}")
+IDEMPOTENCY_KEY = re.compile(r"[\x21-\x7e]{1,200}")
+RECEIPT_SCHEMA = "anumati.receipt/1"
+RECEIPT_DERIVED = ("receipt_id", "leaf_hash", "root_ref")
+# What Anumati judges a call by, and does not repeat in the receipt's action.
+ENVELOPE = ("by", "grant", "principal_account", "client_ts_us", "policy_version")
+
+
+def canonical(value: Any) -> bytes:
+    """Anumati's one byte encoding: keys sorted, no spaces, ASCII only."""
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode()
+
+
+def payment_action(spec: dict[str, Any], args: dict[str, Any], principal: str, key: str, grant: Any, now_us: int) -> dict[str, Any]:
+    """Anumati's action, built only from what the venue will be sent.
+
+    The amount is worked out here. An agent that could state it could send the venue a
+    larger order than the one that was judged.
+    """
+    p = spec["payment"]
+    amount = 1
+    for name in p["amount_minor"]:
+        amount *= args[name]
+    return {"action_id": hashlib.sha256(b"anumati.action-id/0\x00" + canonical({"key": key, "principal": principal})).hexdigest(),
+            "by": principal, "grant": grant, "principal_account": PRINCIPAL_ACCOUNTS.get(principal, ""),
+            "policy_version": POLICY_VERSION, "client_ts_us": now_us, **p["action"],
+            **{field: args[name] for field, name in p["from"].items()}, "amount_minor": amount}
+
+
+def usable_receipt(receipt: Any, action: dict[str, Any]) -> str | None:
+    """Why this is not a decision on exactly this payment, or None if it is."""
+    if not isinstance(receipt, dict) or receipt.get("schema") != RECEIPT_SCHEMA:
+        return "not a receipt this gateway knows"
+    if receipt.get("region") != REGION:
+        return "another region's receipt"
+    if receipt.get("action") != {k: v for k, v in action.items() if k not in ENVELOPE}:
+        return "a receipt for another payment"
+    body = {k: v for k, v in receipt.items() if k not in RECEIPT_DERIVED}
+    if receipt.get("receipt_id") != hashlib.sha256(b"\x00" + canonical(body)).hexdigest():
+        return "the receipt does not match its own id"
+    if receipt.get("decision") not in ("allow", "deny") or (receipt["decision"] == "allow") != (receipt.get("reason_code") == "ok"):
+        return "no clear verdict"
+    if receipt["decision"] == "allow" and (receipt.get("delegation_chain") or [None])[-1] != action["grant"]:
+        return "allowed under another grant"
+    return None
+
+
+def ask_anumati(action: dict[str, Any]) -> tuple[dict[str, Any] | None, str]:
+    """The receipt for this payment, or None and why there is none.
+
+    Asked once. The answer may be lost after the decision was made, so a second question
+    under the same action id could only be told ``replayed``.
+    """
+    if not ANUMATI_URL:
+        return None, "no decider is configured"
+    req = urllib.request.Request(ANUMATI_URL + "/v1/check", data=json.dumps({"region": REGION, "action": action}).encode(),
+                                 headers={"Authorization": f"Bearer {ANUMATI_TOKEN}", "Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=ANUMATI_TIMEOUT_S) as r:
+            receipt = json.loads(r.read(MAX_BODY)).get("receipt")
+        problem = usable_receipt(receipt, action)
+    except Exception as exc:
+        return None, f"{type(exc).__name__}: {exc}"
+    return (None, problem) if problem else (receipt, "")
 
 
 # ------------------------------------------------------------------ the inline path (section 1)
@@ -1392,8 +1484,14 @@ def target_of(spec: dict[str, Any], args: dict[str, Any]) -> str | None:
 def args_valid(spec: dict[str, Any], args: Any) -> bool:
     if not isinstance(args, dict):
         return False
-    for name, pattern in spec.get("arguments", {}).items():
-        if not isinstance(args.get(name), str) or not re.fullmatch(pattern, args[name]):
+    if spec.get("money_moving") and set(args) != set(spec["arguments"]):
+        return False  # an argument nobody judged must not reach the venue
+    for name, rule in spec.get("arguments", {}).items():
+        value = args.get(name)
+        if isinstance(rule, list):  # a whole number, [lowest, highest]
+            if type(value) is not int or not rule[0] <= value <= rule[1]:
+                return False
+        elif not isinstance(value, str) or not re.fullmatch(rule, value):
             return False
     return target_of(spec, args) is not None
 
@@ -1416,6 +1514,7 @@ def tools_call(auth: str | None, params: dict[str, Any]) -> tuple[int, dict[str,
         "resource_labels": [],
     }
     http_status, upstream_body = 200, b""
+    action_id: str | None = None  # set only by Anumati's allow
 
     def block(reason: str) -> None:
         rec["gateway_reason"] = reason
@@ -1481,15 +1580,30 @@ def tools_call(auth: str | None, params: dict[str, Any]) -> tuple[int, dict[str,
         if principal is None:
             block("principal_unmapped")
         else:
-            # Anumati's check() is not wired yet (interface section 6, after Anumati M1):
-            # every money-moving call fails closed. The wiring adds the call, its ALLOW and
-            # DENY handling and the log's anumati field, built from section 2's named fields.
-            block("check_unavailable")
-    # 5. forward
-    if rec["gateway_reason"] is None:
+            meta = params.get("_meta") if isinstance(params.get("_meta"), dict) else {}
+            key, grant = meta.get("anumati/idempotency-key"), meta.get("anumati/grant")
+            if not isinstance(key, str) or not IDEMPOTENCY_KEY.fullmatch(key):
+                block("idempotency_key_missing")
+            elif address is None:  # asking would use up the key for a payment that cannot leave
+                block("upstream_unresolved")
+            elif grant is not None and not isinstance(grant, str):
+                block("invalid_arguments")
+            else:
+                payment = payment_action(spec, args, principal, key, grant, time.time_ns() // 1000)
+                receipt, why = ask_anumati(payment)
+                if receipt is None:
+                    block("check_unavailable")
+                    log(f"{rid} check_unavailable: {why}")
+                else:
+                    rec["anumati"] = {"verdict": receipt["decision"], "reason": receipt["reason_code"],
+                                      "action_id": payment["action_id"], "receipt_id": receipt["receipt_id"], "schema": RECEIPT_SCHEMA}
+                    if receipt["decision"] == "allow":
+                        action_id = payment["action_id"]
+    # 5. forward: a payment only with an action id, so only after an allow
+    if rec["gateway_reason"] is None and (action_id is not None or not (spec or {}).get("money_moving")):
         rec["outcome"] = "forwarded"
         # an unresolvable name is forwarded-and-unreachable, like a refused connection
-        status, upstream_body = forward(spec, args, rec["target"], address, rid) if address else (None, b"")
+        status, upstream_body = forward(spec, args, rec["target"], address, rid, action_id) if address else (None, b"")
         rec["upstream_status"] = status
         rec["completed_at"] = now_rfc3339() if status is not None else None
         if FLOW is not None and spec.get("resource") and spec["access"] != "write":
@@ -1510,12 +1624,24 @@ def tools_call(auth: str | None, params: dict[str, Any]) -> tuple[int, dict[str,
         # what a person needs to release this exact call
         meta_out.update({"gateway/held_classes": rec["held_classes"], "gateway/args_sha256": rec["args_sha256"]})
     if rec["anumati"]:
-        meta_out["anumati/receipt_id"] = rec["anumati"].get("receipt_id")
+        meta_out.update({"anumati/receipt_id": rec["anumati"]["receipt_id"], "anumati/action_id": rec["anumati"]["action_id"],
+                         "anumati/reason": rec["anumati"]["reason"]})
+    if spec and spec.get("money_moving"):
+        # Anumati may have decided, or the venue may have paid, without this gateway hearing it.
+        # The same key is always safe to send again; a new one would be a second payment.
+        meta_out["gateway/outcome_unknown"] = unknown = (
+            rec["gateway_reason"] == "check_unavailable" or (rec["anumati"] or {}).get("reason") == "replayed"
+            or (rec["outcome"] == "forwarded" and (rec["upstream_status"] is None or rec["upstream_status"] == 408 or rec["upstream_status"] >= 500)))
+        if unknown:
+            return 200, {"content": [{"type": "text", "text": "the outcome of this payment is not known here: look it up at the venue by "
+                                      "anumati/action_id before paying again; a new idempotency key is a new payment"}],
+                         "isError": True, "_meta": meta_out}
     if rec["outcome"] == "forwarded" and rec["gateway_reason"] is None:
         ok = rec["upstream_status"] is not None and rec["upstream_status"] < 400
         text = upstream_body.decode("utf-8", "replace") if rec["upstream_status"] is not None else "upstream unreachable"
         return 200, {"content": [{"type": "text", "text": text}], "isError": not ok, "_meta": meta_out}
-    return http_status, {"content": [{"type": "text", "text": f"blocked by the gateway: {rec['gateway_reason']}"}], "isError": True, "_meta": meta_out}
+    return http_status, {"content": [{"type": "text", "text": f"blocked by the gateway: {rec['gateway_reason']}" if rec["gateway_reason"]
+                                      else f"denied by Anumati: {rec['anumati']['reason']}"}], "isError": True, "_meta": meta_out}
 
 
 # ------------------------------------------------------------------ HTTP
@@ -1523,9 +1649,12 @@ def tools_call(auth: str | None, params: dict[str, Any]) -> tuple[int, dict[str,
 def tools_list() -> dict[str, Any]:
     out = []
     for name, s in TOOLS.items():
-        props = {a: {"type": "string", "pattern": p} for a, p in s.get("arguments", {}).items()}
-        out.append({"name": name, "description": s.get("description", ""),
-                    "inputSchema": {"type": "object", "properties": props, "required": list(props)}})
+        props = {a: {"type": "integer", "minimum": p[0], "maximum": p[1]} if isinstance(p, list) else {"type": "string", "pattern": p}
+                 for a, p in s.get("arguments", {}).items()}
+        schema: dict[str, Any] = {"type": "object", "properties": props, "required": list(props)}
+        if s.get("money_moving"):
+            schema["additionalProperties"] = False
+        out.append({"name": name, "description": s.get("description", ""), "inputSchema": schema})
     return {"tools": out}
 
 
@@ -1780,7 +1909,8 @@ def worker_main() -> None:
     log(f"{GATEWAY_ID} (pid {os.getpid()}) of pool {POOL_ID}, {PROCESSES} process(es), region {REGION}, "
         f"interface v{V}, listening on :{port}; tools {sorted(TOOLS)}; "
         f"egress denied to {[str(n) for n in EGRESS_DENY]}; per process max {MAX_INFLIGHT} calls in flight, "
-        f"{MAX_CONNECTIONS} connections; Anumati check() not wired, money-moving calls fail closed")
+        f"{MAX_CONNECTIONS} connections; "
+        + (f"payments decided by {ANUMATI_URL}" if ANUMATI_URL else "no Anumati decider configured, every payment is blocked"))
     server.serve_forever()
 
 

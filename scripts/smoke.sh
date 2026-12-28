@@ -14,13 +14,21 @@ export GATEWAY_RUN
 # instructions it believes are standing are the ones this gateway state holds.
 YUKTI_RUN="$GATEWAY_RUN"
 export YUKTI_RUN
+# Anumati gets a fresh decision log, revocation file and grants for the same run.
+ANUMATI_RUN="$GATEWAY_RUN"
+export ANUMATI_RUN
 # Two steps. First everything the gateway needs, including the one-shot MinIO setup,
 # run to completion. Then the gateway; a changed GATEWAY_RUN changes its configuration,
 # so compose recreates it. In one step, Compose 5.8.1 recreated the gateway alongside the
 # one-shot setup and left it Created, never started (seen 2026-12-21).
 docker compose up -d --wait postgres keycloak minio yukti collector upstream >/dev/null
 docker compose up --exit-code-from minio-init minio-init >/dev/null
+docker compose up --exit-code-from grants grants >/dev/null
+docker compose up -d --wait --no-deps authority >/dev/null
+docker compose up -d --wait --no-deps decider >/dev/null
 docker compose up -d --wait --no-deps gateway >/dev/null
+GATEWAY_ADDR=$(docker compose port gateway 8090)
+export GATEWAY_ADDR
 sh scripts/kc-add-missing-clients.sh >/dev/null
 mkdir -p results/local
 out="results/local/smoke-$GATEWAY_RUN.json"
@@ -73,10 +81,10 @@ docker compose up -d --wait --no-deps yukti >/dev/null 2>&1
 # be whole again, with that worker's counters kept and the other workers untouched. The
 # phases after this one run against the restarted pool.
 python3 - > "$tmp/pool1.json" 2>"$tmp/pool1.err" <<'PY'
-import json, subprocess, time, urllib.error, urllib.request
+import json, os, subprocess, time, urllib.error, urllib.request
 def hz():
     try:
-        with urllib.request.urlopen("http://127.0.0.1:8090/healthz", timeout=3) as r:
+        with urllib.request.urlopen(f"http://{os.environ['GATEWAY_ADDR']}/healthz", timeout=3) as r:
             return json.load(r)
     except urllib.error.HTTPError as e:
         return json.load(e)
@@ -108,6 +116,8 @@ print(json.dumps({"id": "POOL-1", "result": "PASS" if all(e == o for _, e, o in 
                   "checks": [{"what": a, "expected": e, "observed": o, "ok": e == o} for a, e, o in checks],
                   "observed": {"seconds_to_whole": back, "processes": h0["processes"]}}))
 PY
+# Payments under faults, each phase in its own report (gateway/payments.py).
+sh scripts/payments.sh "$tmp"
 # Yukti down for one phase. The trap unpauses it even if this script is interrupted.
 trap 'docker compose unpause yukti >/dev/null 2>&1 || true' EXIT INT TERM
 docker compose pause yukti >/dev/null
@@ -147,7 +157,7 @@ d["checks"].append({"id": "CONTRACT-1", "proves": c1.get("about", "Anumati contr
 p1 = load("pool1.json")
 d["checks"].append({"id": "POOL-1", "proves": p1.get("about", "worker restart"), "result": p1.get("result", "FAIL"),
                     "detail": {k: p1[k] for k in ("checks", "observed", "error") if p1.get(k)}})
-for name in ("vectors-main.json", "fault1.json", "yk1.json", "yk2.json", "vectors-ydown.json", "vectors-yback.json", "vectors-expired.json"):
+for name in ("vectors-main.json", "fault1.json", "yk1.json", "yk2.json", "pay-races.json", "pay-load.json", "pay-paused.json", "pay-silent.json", "pay-recovered.json", "pay-collect.json", "vectors-ydown.json", "vectors-yback.json", "vectors-expired.json"):
     v = load(name)
     if "results" not in v:
         d["checks"].append({"id": name, "proves": "the vector phase ran", "result": "FAIL", "detail": v.get("error")})
@@ -155,6 +165,9 @@ for name in ("vectors-main.json", "fault1.json", "yk1.json", "yk2.json", "vector
     for r in v["results"]:
         d["checks"].append({"id": r["id"], "proves": r.get("about", ""), "result": r["result"],
                             "detail": {k: r[k] for k in ("checks", "pending", "observed", "detail") if r.get(k)}})
+a = load("pay-audit.json")
+d["checks"].append({"id": "PAY-AUDIT", "proves": "every order at the venue has its own proven receipt for exactly that order, within the caps, and the gateway's log agrees",
+                    "result": "PASS" if a.get("pass") is True and a.get("orders_matched", 0) > 100 else "FAIL", "detail": a})
 d["gateway_run"] = run
 d["gateway_processes"] = int(os.environ.get("GATEWAY_PROCESSES", "2"))
 d["summary"] = {s: sum(c["result"] == s for c in d["checks"]) for s in ("PASS", "FAIL", "PENDING")}

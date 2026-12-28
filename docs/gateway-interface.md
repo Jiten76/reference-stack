@@ -1,4 +1,4 @@
-# Gateway interface (v0.4)
+# Gateway interface (v0.5)
 
 > Status 2026-12-21: built in `gateway/` to this version, local only. v0.2 (2026-12-20)
 > was checked by the Anumati session against Anumati's SPEC.md, its addendum and
@@ -23,6 +23,8 @@
 > v0.4 (2026-12-24, built, awaiting the owner) adds the data flow check before a call
 > leaves and takes Yukti off the response path (section 8d). The Anumati surface is
 > unchanged. It needs a Yukti with `/v1/flow-policy`, which is not released.
+> v0.5 (2026-12-28, built, awaiting the owner) wires Anumati's `check()` for payments
+> (section 8e). Section 9 takes effect with it.
 
 ## 0. Who owns what
 
@@ -108,8 +110,8 @@ identity only through the signed chain (Anumati SPEC A1 to A7).
     chain's root human; a wrong value is denied `wrong_principal`, not trusted.
   - `region`: which of `r01` to `r12` this gateway instance is, from config
     (`GATEWAY_REGION`).
-  - `action_id`: unique per region; the gateway `request_id`.
-  - `client_ts`: the gateway's receive time, checked by Anumati against its region clock
+  - `action_id`: derived from the agent's idempotency key (section 9, item 3).
+  - `client_ts_us`: the gateway's receive time, checked by Anumati against its region clock
     within a 500 ms skew tolerance.
   - `policy_version`: currently `"p1"`.
   - amount and venue fields, as Anumati's schema defines them. `check()` judges
@@ -213,7 +215,7 @@ retention and the bucket's lock setting, and cannot write or delete.
 
 | Field | Meaning |
 |---|---|
-| `v` | `"0.4"` |
+| `v` | `"0.5"` |
 | `ts` | when the gateway received the call (RFC 3339, microseconds) |
 | `request_id`, `gateway_id` | gateway-assigned ids |
 | `principal` | token `azp` |
@@ -230,7 +232,7 @@ retention and the bucket's lock setting, and cannot write or delete.
 | `data_labels`, `resource`, `access` | from the tool table (v0.4): data the call brings in; the shared thing it reads or writes |
 | `held_classes`, `release_id` | data the agent held that stopped the call; the human release that let it go (v0.4) |
 
-- **Gateway vocabulary (v0.2.1, closed):** `token_invalid`, `unknown_tool`,
+- **Gateway vocabulary (closed; v0.4 adds the reasons in section 8d, v0.5 `idempotency_key_missing` and `upstream_unresolved` before a payment is judged):** `token_invalid`, `unknown_tool`,
   `invalid_arguments`, `capability_ambiguous`, `capability_mismatch`,
   `yukti_instruction`, `egress_denied`, `principal_unmapped`, `check_unavailable`.
   It is never written into Anumati receipts. Anumati's reason enum (its SPEC B4a) stays
@@ -258,7 +260,7 @@ an instruction's `span_id` names the call. Attributes:
 
 1. Now: the gateway with steps 1 to 3 and 5, the log, the span copy and the instruction
    path. Every money-moving tool is blocked with `check_unavailable`.
-2. Wire `check()` against receipt schema `anumati.receipt/1` (frozen in Anumati M6,
+2. Done in v0.5: wire `check()` against receipt schema `anumati.receipt/1` (frozen in Anumati M6,
    signed off 2026-12-22). `action.action_id` must be 64 lowercase hex; `check()` refuses
    anything else before deciding.
 3. A second-line repo may ingest Anumati receipts now that the M6 freeze is signed off.
@@ -366,10 +368,33 @@ an instruction's `span_id` names the call. Attributes:
 - `GATEWAY_FLOW_GUARD=off` turns the check off. The tool table of the main stack has no
   `data_labels` yet; the check has been run in `prodlab/` only.
 
-## 9. Money-moving calls (raised by the Anumati session 2026-12-21; approved by the owner as written 2026-12-22; no version assigned until `check()` is wired)
+## 8e. Changes in v0.5: payments are judged by Anumati
 
-Must be settled before `check()` is wired. Anumati's side is not yet committed and
-awaits its own owner sign-off.
+- **One decider per region.** `GATEWAY_ANUMATI_URL` names Anumati's decider for this
+  gateway's region (`python -m anumati.decider`). With no URL every payment is blocked with
+  `check_unavailable`, as before.
+- **The gateway builds the payment.** A money-moving tool's table entry says which arguments
+  become which fields, and which are multiplied into the amount. The agent never states an
+  amount. The arguments must be exactly the ones in the table: one more, and the call is
+  refused, because the venue would get something nobody judged. The gateway does not start
+  if the entry leaves an argument out.
+- **The agent sends** its grant (`_meta["anumati/grant"]`) and a key for this one payment
+  (`_meta["anumati/idempotency-key"]`, 1 to 200 visible ASCII characters). No usable key:
+  `idempotency_key_missing`.
+- **Only a complete answer counts.** The gateway forwards when the receipt is of the schema
+  it knows, for its region, for exactly the payment it sent, under the grant it sent,
+  matches its own id when hashed again, and says `allow` with reason `ok`. A deny is
+  `blocked` with `gateway_reason` null and Anumati's reason in the `anumati` field. Anything
+  else, or no answer within `GATEWAY_ANUMATI_TIMEOUT_S` (2 s), is `check_unavailable`. The
+  gateway asks once and never retries by itself.
+- **The venue gets the `action_id`** as the order's `client_order_id`, so its own records
+  can be matched to receipts. Each payment uses its own connection.
+- **An outcome the gateway does not know is said to be unknown.** After
+  `check_unavailable`, `replayed`, a venue that gave no answer, or a 408 or 5xx from it, the
+  answer carries `gateway/outcome_unknown: true`. The agent sends the same key again, or
+  looks the `action_id` up at the venue. A new key is a new payment.
+
+## 9. Money-moving calls (raised by the Anumati session 2026-12-21; approved by the owner as written 2026-12-22; in effect from v0.5)
 
 1. **`check()` is durable, so it takes milliseconds.** Anumati releases an answer only
    after its receipt is flushed to the region's decision log (one flush shared by all
@@ -384,8 +409,7 @@ awaits its own owner sign-off.
    flight, and a call waiting on `check()` uses no CPU, so the wait adds latency to the
    money-moving call and holds one in-flight slot; it does not serialize other calls.
    At 64 in flight, a 37.5 ms answer leaves room for about 1,700 money-moving calls per
-   second per worker, and a 146 ms answer about 440 (arithmetic, not measured; to be
-   measured when `check()` is wired).
+   second per worker, and a 146 ms answer about 440 (arithmetic, not measured).
 2. **One `action_id` per money-moving call, for its whole life.**
    - On a timeout or a lost answer, block; never forward.
    - A retry must reuse the same `action_id`. If the first attempt reached Anumati's log,
@@ -393,7 +417,7 @@ awaits its own owner sign-off.
      as outcome unknown: block, do not forward.
    - A retry under a new `action_id` is a new decision and could spend twice.
 3. **Idempotency key (raised by reference-stack; shape agreed with the Anumati session
-   2026-12-21; approved by the owner 2026-12-22).** Today `action_id` is the
+   2026-12-21; approved by the owner 2026-12-22).** Before v0.5 `action_id` was the
    gateway's `request_id`, new for every call, so an agent retrying after a timeout
    would get a new `action_id`: the double spend in item 2. The gateway cannot tell a
    retry from a new call by itself. So:
@@ -437,9 +461,9 @@ durable log, each with the exact action, the expected verdict and reason, and th
 sealed receipt, plus the action_id vectors. reference-stack pins its SHA-256 in
 `docs/anumati-contract.pin` (Anumati commit 850626b, receipt schema v1); smoke check CONTRACT-1 reads the
 file from the Anumati checkout, fails on any change, and recomputes the vectors with
-its own implementation. A new hash is reviewed by both sides. Not yet checked: that the
-gateway builds each case's action, because the gateway has no action builder until
-`check()` is wired.
+its own implementation. A new hash is reviewed by both sides. A gateway unit test builds
+the contract's order case with the gateway's own code and accepts its receipt. The other
+rails have no tool in this gateway, so their cases are not built.
 
 Where the contract differs from section 2 as written (it follows the proposals above,
 so these change only if the owner approves them):

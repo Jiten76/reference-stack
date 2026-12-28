@@ -47,8 +47,6 @@ SECRETS = {"agent-docs-helper": "KC_SECRET_DOCS_HELPER", "agent-notes-reader": "
            "agent-trader": "KC_SECRET_TRADER", "agent-unmapped": "KC_SECRET_UNMAPPED"}
 GATEWAY_FIELDS = ("outcome", "gateway_reason", "anumati", "upstream_status", "completed_at", "yukti_copy")
 
-WHY_ANUMATI = "Anumati's check() is not wired: interface section 6 step 2, after Anumati M1."
-
 RESULTS: list[dict[str, Any]] = []
 
 
@@ -331,19 +329,18 @@ def simple(vid: str) -> None:
 
 
 @guarded
-def money_after_m1(vid: str) -> None:
+def payment(vid: str) -> None:
+    """GW-11 to GW-14: a payment judged by Anumati's decider."""
     v = Vector(vid)
-    tok = token(v.v["token"]["client"], v.v["token"]["scopes"])
-    call = v.v["call"]
-    before = arrivals()
-    _, result = mcp_call(tok["raw"], call["tool"], call["arguments"], call.get("meta"))
-    time.sleep(0.3)
-    line, _ = read_log(result["_meta"]["gateway/log_object"])
-    v.observed = {"today": {"outcome": line["outcome"], "gateway_reason": line["gateway_reason"],
-                            "upstream_arrivals": arrivals() - before, "anumati": line["anumati"]}}
-    v.expect("today the call fails closed and never leaves", ["blocked", "check_unavailable", 0],
-             [line["outcome"], line["gateway_reason"], v.observed["today"]["upstream_arrivals"]])
-    v.wait_for(f"the vector's expectation {json.dumps(v.v['expect'], sort_keys=True)}", WHY_ANUMATI)
+    meta = v.v["call"]["meta"]
+    meta["anumati/idempotency-key"] = f"{vid}-{uuid.uuid4().hex}"
+    if "anumati/grant" in meta:
+        meta["anumati/grant"] = json.load(open(ENV["LAB_GRANTS"]))["names"]["vectors"]
+    want = v.v["expect"].pop("anumati")
+    line = v.run_call(token(v.v["token"]["client"], v.v["token"]["scopes"]))
+    got = line["anumati"] or {}
+    v.expect("log.anumati", {k: x for k, x in want.items() if k != "receipt_id"}, {k: got.get(k) for k in want if k != "receipt_id"})
+    v.expect("log.anumati.receipt_id is a leaf hash", True, len(got.get("receipt_id") or "") == 64)
     v.result()
 
 
@@ -411,7 +408,7 @@ def rpc_body(tool: str, args: dict[str, Any]) -> bytes:
 @guarded
 def egress_addresses() -> None:
     """Allowed calls connect to an edge address; denied ones name the control address they resolved to."""
-    edge, control = ipaddress.ip_network("10.231.1.0/24"), ipaddress.ip_network("10.231.0.0/24")
+    edge, control = ipaddress.ip_network(ENV.get("EDGE_SUBNET", "10.231.1.0/24")), ipaddress.ip_network(ENV.get("CONTROL_SUBNET", "10.231.0.0/24"))
     tok = token("agent-docs-helper", ["cap:http_get"])["raw"]
     _, ok_res = mcp_call(token("agent-docs-helper", ["cap:file_read"])["raw"], "read_note", {"note_id": "shared-a"})
     # A control-plane host no earlier vector calls: with Yukti enforcing, GW-X6's call
@@ -1039,7 +1036,7 @@ def main() -> None:
         for vid in ("GW-05", "GW-06", "GW-09", "GW-10"):
             simple(vid)
         for vid in ("GW-11", "GW-12", "GW-13", "GW-14"):
-            money_after_m1(vid)
+            payment(vid)
         extras()
         egress_addresses()
         transport()

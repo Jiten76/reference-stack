@@ -13,9 +13,10 @@ rerunning `scripts/smoke.sh`.
 | OpenTelemetry collector | otel/opentelemetry-collector-contrib:0.115.1 | sha256:d2da12c4336a79758826700be9e21ecf4a9f7d945b7f8a58ba55ee3fa45427c8 | 0.115.1 | 2026-12-20 |
 | Python (Yukti and tools base) | python:3.13-slim | sha256:608ead88b4be5e5f73e861b3fc7cc07076c9565a907051140a252e4d7be36534 | 3.13 | 2026-12-20 |
 | Yukti | built from github.com/Jiten76/yukti | commit dc49121873358a185ba8e9c5a9e9b6cc354711d7 (signed tag v0.7.1) | 0.7.1 | 2026-12-22 |
+| Anumati | built from github.com/Jiten76/anumati | commit 281b3fc276261cc00b854e637c7ecf2541e72045 | unreleased | 2026-12-28 |
 
-Built in this repo, not pulled: the gateway (`refstack-gateway:0.4.0`, from `gateway/`,
-interface v0.4) and the recording upstream (`refstack-upstream:local`, from
+Built in this repo, not pulled: the gateway (`refstack-gateway:0.5.0`, from `gateway/`,
+interface v0.5) and the recording upstream (`refstack-upstream:local`, from
 `gateway/upstream/`), both on the Python base above.
 
 MinIO images: on 2026-12-20 the `minio/minio` and `minio/mc` images on Docker Hub and

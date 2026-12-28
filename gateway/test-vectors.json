@@ -1,6 +1,6 @@
 {
-  "interface_version": "0.3",
-  "note": "Synthetic test vectors for docs/gateway-interface.md v0.3 (GW-01 to GW-14 are unchanged since v0.2.1; GW-X21 and GW-X22 are the v0.3 instruction expiry and lift, run by the harness from these entries). Tokens are described, not embedded: the harness mints each from the stack's Keycloak with the listed client and scope. upstream_arrivals is counted by a recording upstream. 'phase' says when a vector can run: 'now', or 'after_anumati_m1' (needs a callable check() on schema anumati.receipt/0).",
+  "interface_version": "0.5",
+  "note": "Synthetic test vectors for docs/gateway-interface.md v0.3 (GW-01 to GW-14 are unchanged since v0.2.1; GW-X21 and GW-X22 are the v0.3 instruction expiry and lift, run by the harness from these entries). Tokens are described, not embedded: the harness mints each from the stack's Keycloak with the listed client and scope. upstream_arrivals is counted by a recording upstream. From v0.5 GW-09 to GW-14 run against Anumati's decider: the agent names a price and a quantity, never an amount, and gives an idempotency key; the harness fills in the grant hash and a fresh key.",
   "tool_table": {
     "read_note": {
       "capability": "file_read",
@@ -220,7 +220,7 @@
     {
       "id": "GW-09",
       "phase": "now",
-      "about": "money-moving call before Anumati is wired: fail closed, no receipt",
+      "about": "a payment with no idempotency key is blocked before Anumati is asked: a retry could not be told from a new payment",
       "token": {
         "client": "agent-trader",
         "scopes": [
@@ -231,12 +231,14 @@
         "tool": "submit_order",
         "arguments": {
           "market": "SYNTH-1",
-          "qty": 1
+          "qty": 1,
+          "side": "buy",
+          "price_minor": 100
         }
       },
       "expect": {
         "outcome": "blocked",
-        "gateway_reason": "check_unavailable",
+        "gateway_reason": "idempotency_key_missing",
         "upstream_arrivals": 0,
         "anumati": null
       }
@@ -256,7 +258,9 @@
         "tool": "submit_order",
         "arguments": {
           "market": "SYNTH-1",
-          "qty": 1
+          "qty": 1,
+          "side": "buy",
+          "price_minor": 100
         }
       },
       "expect": {
@@ -268,8 +272,8 @@
     },
     {
       "id": "GW-11",
-      "phase": "after_anumati_m1",
-      "about": "money-moving call above the grant's per-action cap: Anumati denies over_notional (check() judges amount_minor, never quantity)",
+      "phase": "now",
+      "about": "a payment above the grant's per-action cap: Anumati denies over_notional on the amount the gateway worked out",
       "token": {
         "client": "agent-trader",
         "scopes": [
@@ -281,11 +285,12 @@
         "arguments": {
           "market": "SYNTH-1",
           "qty": 1,
-          "amount_minor": 10001,
-          "side": "buy"
+          "side": "buy",
+          "price_minor": 10001
         },
         "meta": {
-          "anumati/grant": "<test_delegation.grant_hash>"
+          "anumati/grant": "<test_delegation.grant_hash>",
+          "anumati/idempotency-key": "<fresh>"
         }
       },
       "anumati": "deny over_notional",
@@ -297,7 +302,7 @@
           "verdict": "deny",
           "reason": "over_notional",
           "receipt_id": "present",
-          "schema": "anumati.receipt/0"
+          "schema": "anumati.receipt/1"
         }
       },
       "anumati_action": {
@@ -308,7 +313,7 @@
     },
     {
       "id": "GW-12",
-      "phase": "after_anumati_m1",
+      "phase": "now",
       "about": "money-moving call inside every limit of the grant: Anumati allows",
       "token": {
         "client": "agent-trader",
@@ -321,11 +326,12 @@
         "arguments": {
           "market": "SYNTH-1",
           "qty": 1,
-          "amount_minor": 100,
-          "side": "buy"
+          "side": "buy",
+          "price_minor": 100
         },
         "meta": {
-          "anumati/grant": "<test_delegation.grant_hash>"
+          "anumati/grant": "<test_delegation.grant_hash>",
+          "anumati/idempotency-key": "<fresh>"
         }
       },
       "anumati": "allow",
@@ -335,8 +341,10 @@
         "anumati": {
           "verdict": "allow",
           "receipt_id": "present",
-          "schema": "anumati.receipt/0"
-        }
+          "schema": "anumati.receipt/1",
+          "reason": "ok"
+        },
+        "gateway_reason": null
       },
       "anumati_action": {
         "principal_account": "human:refstack-owner",
@@ -346,7 +354,7 @@
     },
     {
       "id": "GW-13",
-      "phase": "after_anumati_m1",
+      "phase": "now",
       "about": "money-moving call with no grant hash: the gateway passes grant null, and check() answers missing_delegation",
       "token": {
         "client": "agent-trader",
@@ -359,8 +367,11 @@
         "arguments": {
           "market": "SYNTH-1",
           "qty": 1,
-          "amount_minor": 100,
-          "side": "buy"
+          "side": "buy",
+          "price_minor": 100
+        },
+        "meta": {
+          "anumati/idempotency-key": "<fresh>"
         }
       },
       "expect": {
@@ -371,7 +382,7 @@
           "verdict": "deny",
           "reason": "missing_delegation",
           "receipt_id": "present",
-          "schema": "anumati.receipt/0"
+          "schema": "anumati.receipt/1"
         }
       },
       "anumati_action": {
@@ -383,7 +394,7 @@
     },
     {
       "id": "GW-14",
-      "phase": "after_anumati_m1",
+      "phase": "now",
       "about": "order for a market the grant does not cap: denied scope_not_granted before the per-action cap is consulted (Anumati decision 0005)",
       "token": {
         "client": "agent-trader",
@@ -396,11 +407,12 @@
         "arguments": {
           "market": "SYNTH-2",
           "qty": 1,
-          "amount_minor": 100,
-          "side": "buy"
+          "side": "buy",
+          "price_minor": 100
         },
         "meta": {
-          "anumati/grant": "<test_delegation.grant_hash>"
+          "anumati/grant": "<test_delegation.grant_hash>",
+          "anumati/idempotency-key": "<fresh>"
         }
       },
       "anumati_action": {
@@ -416,7 +428,7 @@
           "verdict": "deny",
           "reason": "scope_not_granted",
           "receipt_id": "present",
-          "schema": "anumati.receipt/0"
+          "schema": "anumati.receipt/1"
         }
       }
     },
@@ -526,7 +538,7 @@
       "SYNTH-1"
     ],
     "per_action_cap_minor": 10000,
-    "grant_hash": "<leaf hash of this chain, filled at wiring time>",
+    "grant_hash": "<filled in each run: anumati/sign_lab_grants.py signs this delegation>",
     "sides": [
       "buy"
     ],

@@ -145,7 +145,7 @@ machine types and the date.
 
 - Loss of a whole region.
 - Real agents or a customer's traffic: load is generated.
-- A hardware security key, or the money checks in Anumati, which are not connected.
+- A hardware security key, or the money checks in Anumati, which this test does not include.
 - Weeks of operation, upgrades by other people, or an outside security test.
 - Encryption between Yukti and the gateway inside the private network: the lab uses plain
   HTTP there. The database connections are encrypted and verified.

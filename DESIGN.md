@@ -15,7 +15,8 @@ One command brings up the stack, and a smoke test proves each component does its
 | MinIO | minio/minio | bucket created with Object Lock, compliance mode; an object written under retention; delete and overwrite from the agent's identity are refused |
 | OpenTelemetry collector | otel/opentelemetry-collector-contrib | an OTLP span sent to the collector reaches Yukti and gets a decision |
 | Yukti | built from the public v0.7.1 tag | authenticated ingest from the collector, decision recorded |
-| MCP gateway | built in this repo to docs/gateway-interface.md v0.2.2, as a pool of worker processes; Anumati's check for money-moving tools is not wired yet, so those calls fail closed | the gateway vectors: each call's outcome, upstream arrivals and the gateway's own locked log line |
+| MCP gateway | built in this repo to docs/gateway-interface.md, as a pool of worker processes | the gateway vectors: each call's outcome, upstream arrivals and the gateway's own locked log line |
+| Anumati | built from its public repository at one commit: a decider for the region, a revocation service, grants signed for the run | payments under faults, then an audit of the venue's own orders against proven receipts (PAY-1 to PAY-AUDIT) |
 | Load generator | reuses Yukti's committed benchmark workload, pointed at the collector | step 3 (Yukti Y4) runs it; step 1 only checks it can reach the collector |
 
 Venue adapters (Kalshi demo, Alpaca paper, x402, bank sandbox) are Tier C. The stack
@@ -54,7 +55,7 @@ does not place orders or move testnet funds on hosted sandboxes.
   its receipt schema. Yukti stays second line and is never on the inline path.
 - The Anumati session checked this split against its contract and found no conflict.
   Its four notes are in `docs/gateway-interface.md` v0.2.
-- Until Anumati's M1 is complete, every money-moving tool is blocked with
+- With no decider, or no usable answer from it, every money-moving call is blocked with
   `check_unavailable`.
 
 ## Networks and credentials

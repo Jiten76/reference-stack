@@ -35,5 +35,8 @@ add YUKTI_OPERATOR_TOKEN "$(r)"
 add YUKTI_OPERATOR_TOKENS "refstack-operator=$(val YUKTI_OPERATOR_TOKEN)"
 # The credential Yukti presents when it sends the gateway an enforcement instruction.
 add GATEWAY_INSTRUCTION_TOKEN "$(r)"
+# The gateway's credential at Anumati's decider, and the operator's at its revocation authority.
+add ANUMATI_GATEWAY_TOKEN "$(r)"
+add ANUMATI_OPERATOR_TOKEN "$(r)"
 add LAB_RETENTION 1d
 echo ".env ready (mode 600)"

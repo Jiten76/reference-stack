@@ -148,9 +148,55 @@ services:
       MALLOC_ARENA_MAX: "2"
     mem_limit: 128m
 
+  # Anumati, the first line for money: lab grants signed once per run, the revocation
+  # authority, and one decider for this gateway's region. On the control network only: an
+  # agent reaches them only through the gateway. The image is built from Anumati's public
+  # repository at one commit; ANUMATI_CONTEXT names a local checkout instead.
+  grants:
+    build: &anumati_build
+      context: ${ANUMATI_CONTEXT:-https://github.com/Jiten76/anumati.git#281b3fc276261cc00b854e637c7ecf2541e72045}
+      args: {PYTHON_IMAGE: *python_image}
+    image: &anumati_image refstack-anumati:281b3fc27626
+    command: ["python", "/work/sign_lab_grants.py", "/work/test-vectors.json", "/data/${ANUMATI_RUN:-default}/grants/lab.json"]
+    volumes: ["anumatidata:/data", "./anumati/sign_lab_grants.py:/work/sign_lab_grants.py:ro", "./gateway/test-vectors.json:/work/test-vectors.json:ro"]
+    network_mode: none
+    restart: "no"
+
+  authority:
+    image: *anumati_image
+    command: ["python", "-m", "anumati.authority", "--file", "/data/${ANUMATI_RUN:-default}/revocations.jsonl"]
+    environment:
+      ANUMATI_OPERATOR_TOKENS: lab-operator=${ANUMATI_OPERATOR_TOKEN:?set in .env}
+    volumes: ["anumatidata:/data"]
+    networks: [control]
+    depends_on:
+      grants: {condition: service_completed_successfully}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8096/healthz', timeout=2)"]
+      interval: 1s
+      retries: 30
+    restart: unless-stopped
+    mem_limit: 256m
+
+  decider:
+    image: *anumati_image
+    command: ["python", "-m", "anumati.decider", "--region", "r01", "--data", "/data/${ANUMATI_RUN:-default}", "--grants", "/data/${ANUMATI_RUN:-default}/grants", "--policy", "/app/frozen/policy.json", "--authority", "http://authority:8096"]
+    environment:
+      ANUMATI_GATEWAY_TOKENS: gw-r01=${ANUMATI_GATEWAY_TOKEN:?set in .env}
+    volumes: ["anumatidata:/data"]
+    networks: [control]
+    depends_on:
+      authority: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8095/healthz', timeout=2)"]
+      interval: 1s
+      retries: 30
+    restart: unless-stopped
+    mem_limit: 256m
+
   gateway:
     build: {context: ./gateway, args: {PYTHON_IMAGE: *python_image}}
-    image: refstack-gateway:0.4.0
+    image: refstack-gateway:0.5.0
     environment:
       # One pool: a supervisor and GATEWAY_PROCESSES workers sharing port 8090, with ids
       # gw-r01-a, gw-r01-b, ... The smoke run uses 2 so every check runs against a pool.
@@ -161,6 +207,10 @@ services:
       GATEWAY_JWKS_URL: http://keycloak:8080/realms/reference/protocol/openid-connect/certs
       GATEWAY_AUDIENCE: reference-gateway
       GATEWAY_PRINCIPAL_MAP: *principal_map
+      # Payments: Anumati's decider for this region, and whose money each agent spends.
+      GATEWAY_ANUMATI_URL: http://decider:8095
+      GATEWAY_ANUMATI_TOKEN: ${ANUMATI_GATEWAY_TOKEN:?set in .env}
+      GATEWAY_PRINCIPAL_ACCOUNTS: '{"agent:trader":"human:refstack-owner"}'
       GATEWAY_YUKTI_URL: http://yukti:8000
       GATEWAY_YUKTI_TOKEN: ${YUKTI_INGEST_TOKEN_GATEWAY:?set in .env}
       GATEWAY_INSTRUCTION_TOKENS: yukti=${GATEWAY_INSTRUCTION_TOKEN:?set in .env}
@@ -183,6 +233,7 @@ services:
       keycloak: {condition: service_healthy}
       upstream: {condition: service_healthy}
       minio-init: {condition: service_completed_successfully}
+      decider: {condition: service_healthy}
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8090/healthz', timeout=2)"]
       interval: 2s
@@ -206,13 +257,43 @@ services:
       MINIO_LOGREADER_ACCESS_KEY: ${MINIO_LOGREADER_ACCESS_KEY}
       MINIO_LOGREADER_SECRET_KEY: ${MINIO_LOGREADER_SECRET_KEY}
       YUKTI_LEDGER: /yukti-data/${YUKTI_RUN:+${YUKTI_RUN}/}ledger.jsonl
+      LAB_GRANTS: /anumati-data/${ANUMATI_RUN:-default}/grants/lab.json
     networks: [control, edge]
     volumes:
       - ./gateway:/work/gateway:ro
       - yuktidata:/yukti-data:ro
       - vectorstate:/state
+      - anumatidata:/anumati-data:ro
     depends_on:
       gateway: {condition: service_healthy}
+
+  payments:
+    image: refstack-tools:local
+    profiles: ["smoke"]
+    entrypoint: ["python", "-I", "/work/gateway/payments.py"]
+    # The paying agent's client secret, Anumati's operator credential (it stands in for the
+    # human who revokes) and the read-only log reader.
+    environment:
+      GATEWAY_PRINCIPAL_MAP: *principal_map
+      KC_SECRET_TRADER: ${KC_SECRET_TRADER}
+      ANUMATI_OPERATOR_TOKEN: ${ANUMATI_OPERATOR_TOKEN}
+      MINIO_LOGREADER_ACCESS_KEY: ${MINIO_LOGREADER_ACCESS_KEY}
+      MINIO_LOGREADER_SECRET_KEY: ${MINIO_LOGREADER_SECRET_KEY}
+      LAB_GRANTS: /anumati-data/${ANUMATI_RUN:-default}/grants/lab.json
+    networks: [control, edge]
+    volumes:
+      - ./gateway:/work/gateway:ro
+      - vectorstate:/state
+      - anumatidata:/anumati-data:ro
+
+  payment-audit:
+    image: *anumati_image
+    profiles: ["smoke"]
+    # Reads three records and writes nothing: the decision log, the venue's orders and the
+    # gateway's lines, the last two as the payments runner collected them.
+    command: ["python", "-m", "anumati.payment_audit", "--log", "/data/${ANUMATI_RUN:-default}/r01.log", "--grants", "/data/${ANUMATI_RUN:-default}/grants", "--orders", "/state/orders.json", "--gateway", "/state/gateway.jsonl"]
+    volumes: ["anumatidata:/data:ro", "vectorstate:/state:ro"]
+    network_mode: none
 
   lifecycle:
     image: refstack-tools:local
@@ -310,3 +391,4 @@ volumes:
   labca:
   gatewaydata:
   vectorstate:
+  anumatidata:

@@ -5,6 +5,7 @@ Standard library only: `python3 -I gateway/test_units.py` (no stack needed).
 
 from __future__ import annotations
 
+import hashlib
 import http.server
 import importlib.util
 import json
@@ -97,7 +98,7 @@ class DataFlow(unittest.TestCase):
                 (gw, "TOOLS", self.TOOLS), (gw, "FLOW", self.flow),
                 (gw, "verify_token", lambda raw: {"azp": self.agent, "scope": "cap:w"}),
                 (gw, "resolve_egress", lambda host: ("ok", "192.0.2.1")),
-                (gw, "forward", lambda spec, args, host, addr, rid: self.sent.append((host, rid)) or (200, b"{}")),
+                (gw, "forward", lambda spec, args, host, addr, rid, action_id=None: self.sent.append((host, rid)) or (200, b"{}")),
                 (gw, "span_copy", lambda rec, action: self.copies.append(rec) or True)):
             p = mock.patch.object(target, name, value)
             p.start()
@@ -264,7 +265,7 @@ class DataFlow(unittest.TestCase):
             self.assertTrue(self.flow._pages("0")["history_incomplete"])
 
     def test_a_file_written_while_it_is_being_read(self):
-        def race(spec, args, host, addr, rid):
+        def race(spec, args, host, addr, rid, action_id=None):
             self.sent.append((host, rid))
             if spec["request"]["path"] == "/g":  # the upstream answers after a's write
                 self.call("read")
@@ -335,6 +336,161 @@ class DataFlow(unittest.TestCase):
         self.addCleanup(p.stop)
         self.assertIsNone(self.send())
         self.assertEqual(self.send(), "data_flow_held")
+
+
+class Payments(unittest.TestCase):
+    """tools_call for a money-moving tool, against a stand-in decider that answers over real HTTP."""
+
+    META = {"anumati/grant": "9" * 64, "anumati/idempotency-key": "k-1"}
+    ARGS = {"market": "SYNTH-1", "side": "buy", "qty": 3, "price_minor": 40}
+
+    def setUp(self):
+        test = self
+        self.asked, self.sent, self.lines = [], [], []
+        self.edit = lambda receipt: receipt  # what the decider gets wrong in this test
+        self.status, self.delay = 200, 0.0
+
+        class Decider(gw.BaseHTTPRequestHandler):
+            def log_message(self, *a): pass
+
+            def do_POST(self):
+                doc = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                test.asked.append((self.headers["Authorization"], doc))
+                time.sleep(test.delay)
+                body = json.dumps({"receipt": test.edit(test.receipt(doc["action"]))}).encode()
+                try:
+                    self.send_response(test.status)
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                except OSError:
+                    pass
+        srv = gw.ThreadingHTTPServer(("127.0.0.1", 0), Decider)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+        self.venue = (200, b"{}")
+        for name, value in (
+                ("ANUMATI_URL", f"http://127.0.0.1:{srv.server_port}"), ("ANUMATI_TOKEN", "gw"), ("ANUMATI_TIMEOUT_S", 0.5),
+                ("PRINCIPAL_ACCOUNTS", {"agent:a": "human:h"}), ("FLOW", None),
+                ("INSTRUCTIONS", gw.Instructions(os.path.join(tempfile.mkdtemp(), "i.jsonl"))),
+                ("verify_token", lambda raw: {"azp": "a", "scope": "cap:order_submit"}),
+                ("resolve_egress", lambda host: ("ok", "192.0.2.1")),
+                ("forward", lambda spec, args, host, addr, rid, action_id=None: self.sent.append((args, action_id)) or self.venue),
+                ("span_copy", lambda rec, action: True)):
+            p = mock.patch.object(gw, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+        p = mock.patch.object(gw.GLOG, "write", lambda rec: self.lines.append(rec) or "k")
+        p.start()
+        self.addCleanup(p.stop)
+
+    @staticmethod
+    def reseal(r):
+        body = {k: v for k, v in r.items() if k not in gw.RECEIPT_DERIVED}
+        h = hashlib.sha256(b"\x00" + gw.canonical(body)).hexdigest()
+        return {**body, "receipt_id": h, "leaf_hash": h, "root_ref": None}
+
+    def receipt(self, action, decision="allow", reason="ok"):
+        return self.reseal({"schema": "anumati.receipt/1", "region": "r01", "decision": decision, "reason_code": reason,
+                            "delegation_chain": [action["grant"]], "action": {k: v for k, v in action.items() if k not in gw.ENVELOPE}})
+
+    def pay(self, args=None, meta=None):
+        _, result = gw.tools_call("Bearer t", {"name": "submit_order", "arguments": args or self.ARGS,
+                                               "_meta": self.META if meta is None else meta})
+        return result
+
+    def test_an_allow_sends_the_judged_order_with_its_action_id(self):
+        r = self.pay()
+        self.assertFalse(r["isError"])
+        auth, doc = self.asked[0]
+        a = doc["action"]
+        self.assertEqual((auth, doc["region"], a["amount_minor"], a["quantity"], a["by"], a["principal_account"]),
+                         ("Bearer gw", "r01", 120, 3, "agent:a", "human:h"))
+        self.assertEqual(self.sent, [(self.ARGS, a["action_id"])])
+        self.assertEqual(self.lines[0]["anumati"]["verdict"], "allow")
+        self.assertFalse(r["_meta"]["gateway/outcome_unknown"])
+
+    def test_the_same_key_gives_the_same_action_id_and_another_key_or_agent_does_not(self):
+        spec = gw.TOOLS["submit_order"]
+        def aid(principal, key): return gw.payment_action(spec, self.ARGS, principal, key, None, 0)["action_id"]
+        self.assertEqual(aid("agent:a", "k"), aid("agent:a", "k"))
+        self.assertEqual(len({aid("agent:a", "k"), aid("agent:a", "k2"), aid("agent:b", "k")}), 3)
+
+    def test_the_action_is_the_one_anumatis_contract_pins(self):
+        path = os.path.join(HERE, "..", "..", "anumati", "contract", "gateway-contract.json")
+        if not os.path.exists(path):
+            self.skipTest("no Anumati checkout next to this one")
+        doc = json.load(open(path))
+        case = next(c for c in doc["cases"] if c["name"] == "allow_event_order_capped_market")
+        want = case["action"]
+        spec = json.loads(json.dumps(gw.TOOLS["submit_order"]))
+        spec["payment"]["action"]["venue"] = want["venue"]
+        args = {"market": want["market"], "side": want["side"], "qty": want["quantity"], "price_minor": want["amount_minor"]}
+        with mock.patch.object(gw, "PRINCIPAL_ACCOUNTS", {want["by"]: want["principal_account"]}):
+            got = gw.payment_action(spec, args, want["by"], case["idempotency_key"], want["grant"], want["client_ts_us"])
+        self.assertEqual(got, want)
+        self.assertIsNone(gw.usable_receipt(case["receipt"], got))  # and its receipt is accepted by our own hash
+
+    def test_a_deny_and_a_replay_send_nothing(self):
+        for reason, unknown in (("over_notional", False), ("replayed", True)):
+            self.edit = lambda r, reason=reason: self.reseal({**r, "decision": "deny", "reason_code": reason})
+            r = self.pay()
+            self.assertTrue(r["isError"])
+            self.assertEqual((self.lines[-1]["outcome"], self.lines[-1]["gateway_reason"], self.lines[-1]["anumati"]["reason"],
+                              r["_meta"]["gateway/outcome_unknown"]), ("blocked", None, reason, unknown))
+        self.assertEqual(self.sent, [])
+
+    def test_anything_but_a_whole_receipt_for_this_payment_sends_nothing(self):
+        def other(r): return self.reseal({**r, "action": {**r["action"], "amount_minor": 1}})
+        wrong = {"another payment": other, "edited after sealing": lambda r: {**r, "decision": "allow", "region": "r01", "x": 1},
+                 "another region": lambda r: self.reseal({**r, "region": "r02"}), "nothing": lambda r: None, "a word": lambda r: "allow",
+                 "allow with a deny reason": lambda r: self.reseal({**r, "reason_code": "revoked"}),
+                 "no verdict": lambda r: self.reseal({**r, "decision": "maybe"}),
+                 "another grant": lambda r: self.reseal({**r, "delegation_chain": ["8" * 64]}),
+                 "another schema": lambda r: self.reseal({**r, "schema": "anumati.receipt/9"})}
+        for what, edit in wrong.items():
+            self.edit = edit
+            self.pay()
+            self.assertEqual(self.lines[-1]["gateway_reason"], "check_unavailable", what)
+        self.assertEqual(self.sent, [])
+
+    def test_no_answer_sends_nothing_and_is_not_asked_again(self):
+        self.delay = 1.0
+        self.assertTrue(self.pay()["_meta"]["gateway/outcome_unknown"])
+        self.assertEqual(len(self.asked), 1)
+        self.delay, self.status = 0.0, 503
+        self.pay()
+        with mock.patch.object(gw, "ANUMATI_URL", "http://127.0.0.1:9"):
+            self.pay()
+        with mock.patch.object(gw, "ANUMATI_URL", ""):
+            self.pay()
+        self.assertEqual([x["gateway_reason"] for x in self.lines], ["check_unavailable"] * 4)
+        self.assertEqual(self.sent, [])
+
+    def test_an_argument_nobody_judges_is_refused_before_anumati(self):
+        bad = [{**self.ARGS, "notional": 10**9}, {**self.ARGS, "client_order_id": "x"}, {**self.ARGS, "qty": "3"}, {**self.ARGS, "qty": 3.0},
+               {**self.ARGS, "qty": True}, {**self.ARGS, "qty": -3}, {**self.ARGS, "qty": 0}, {k: v for k, v in self.ARGS.items() if k != "side"}]
+        for args in bad:
+            self.pay(args)
+            self.assertEqual(self.lines[-1]["gateway_reason"], "invalid_arguments", args)
+        self.assertEqual((self.asked, self.sent), ([], []))
+
+    def test_a_payment_without_a_usable_key_is_refused_before_anumati(self):
+        for key in (None, "", " ", "a b", "x" * 201, 7, "k\n"):
+            self.pay(meta={**self.META, "anumati/idempotency-key": key})
+            self.assertEqual(self.lines[-1]["gateway_reason"], "idempotency_key_missing", repr(key))
+        self.assertEqual((self.asked, self.sent), ([], []))
+
+    def test_an_unresolved_venue_does_not_use_up_the_key(self):
+        with mock.patch.object(gw, "resolve_egress", lambda host: ("unresolved", None)):
+            self.pay()
+        self.assertEqual((self.lines[-1]["gateway_reason"], self.asked), ("upstream_unresolved", []))
+
+    def test_a_venue_that_does_not_say_is_reported_as_unknown(self):
+        for venue, unknown in (((None, b""), True), ((503, b"{}"), True), ((408, b"{}"), True), ((422, b"{}"), False), ((201, b"{}"), False)):
+            self.venue = venue
+            self.assertEqual(self.pay()["_meta"]["gateway/outcome_unknown"], unknown, venue)
 
 
 class CopiesToYukti(unittest.TestCase):
