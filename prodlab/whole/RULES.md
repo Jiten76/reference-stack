@@ -120,3 +120,8 @@ Each removed safeguard was noticed.
 **With two deciders and three keepers** (Anumati, decision 0027) seeds 1 and 41 hold every rule. In
 each run one decider took over from the other three times, once with records on its own disk
 that the keepers did not have; it moved them aside, and no payment was made twice.
+
+**On 29 December 2026**, with Anumati 8641d9a, seeds 71, 72 and 73 hold every rule: 39,752 calls,
+38 kills and 4,126 lies in agents' reports. All twelve safeguards were removed again, one at a time
+(seed 74): the untouched copy passed and each removal broke its rule. Yukti and Sakshi were the
+review branches, not a release.
