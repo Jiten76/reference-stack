@@ -7,6 +7,21 @@
       "action": "tool_call",
       "upstream": "notes.app.internal"
     },
+    "read_customer": {
+      "capability": "file_read",
+      "action": "tool_call",
+      "upstream": "crm.app.internal"
+    },
+    "write_draft": {
+      "capability": "file_write",
+      "action": "tool_call",
+      "upstream": "notes.app.internal"
+    },
+    "read_draft": {
+      "capability": "file_read",
+      "action": "tool_call",
+      "upstream": "notes.app.internal"
+    },
     "http_get": {
       "capability": "http_get",
       "action": "network_egress",

@@ -22,7 +22,8 @@
 > surface is unchanged.
 > v0.4 (2026-12-24, built, awaiting the owner) adds the data flow check before a call
 > leaves and takes Yukti off the response path (section 8d). The Anumati surface is
-> unchanged. It needs a Yukti with `/v1/flow-policy`, which is not released.
+> unchanged. It needs Yukti 0.8.0, which serves `/v1/flow-policy`. On in the main stack
+> since 2026-12-29.
 > v0.5 (2026-12-28, built, awaiting the owner) wires Anumati's `check()` for payments
 > (section 8e). Section 9 takes effect with it.
 
@@ -269,7 +270,7 @@ an instruction's `span_id` names the call. Attributes:
 
 - **The Yukti side needs Yukti 0.7.0 or later.** Yukti ADR-0002 adds the trusted-relay
   binding, instructions with acknowledgements (milestone Y1) and the log check of section
-  3 item 4. The stack pins 0.7.1, and GW-02 to GW-04 pass on it. Yukti 0.6.6 and earlier
+  3 item 4. The stack pins 0.8.0, and GW-02 to GW-04 pass on it. Yukti 0.6.6 and earlier
   judge a copy as `reference-gateway` and issue no instructions.
 - **An instruction outlives Yukti's knowledge of it only per run.** Each smoke run gives
   the gateway a fresh state directory and Yukti a fresh ledger and outbox (`GATEWAY_RUN`,
@@ -365,8 +366,9 @@ an instruction's `span_id` names the call. Attributes:
 - **A busy log store (429 or 503) is retried** up to three times before the gateway stops
   taking calls.
 - The request id is sent to the upstream as `X-Request-Id`.
-- `GATEWAY_FLOW_GUARD=off` turns the check off. The tool table of the main stack has no
-  `data_labels` yet; the check has been run in `prodlab/` only.
+- `GATEWAY_FLOW_GUARD=off` turns the check off. The main stack runs with it on. Its smoke
+  run turns it off for GW-02, GW-03, FAULT-1, YK-1 and YK-2 only: they need a call that Yukti
+  judges after it left, and with the check on that call does not leave.
 
 ## 8e. Changes in v0.5: payments are judged by Anumati
 

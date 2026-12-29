@@ -14,7 +14,7 @@ One command brings up the stack, and a smoke test proves each component does its
 | Postgres | postgres:17 | Yukti's evidence tables accept and return a decision (backend lands in Yukti Y3; step 1 only provisions it) |
 | MinIO | minio/minio | bucket created with Object Lock, compliance mode; an object written under retention; delete and overwrite from the agent's identity are refused |
 | OpenTelemetry collector | otel/opentelemetry-collector-contrib | an OTLP span sent to the collector reaches Yukti and gets a decision |
-| Yukti | built from the public v0.7.1 tag | authenticated ingest from the collector, decision recorded |
+| Yukti | built from the public v0.8.0 tag | authenticated ingest from the collector, decision recorded |
 | MCP gateway | built in this repo to docs/gateway-interface.md, as a pool of worker processes | the gateway vectors: each call's outcome, upstream arrivals and the gateway's own locked log line |
 | Anumati | built from its public repository at one commit: a decider for the region, a revocation service, grants signed for the run | payments under faults, then an audit of the venue's own orders against proven receipts (PAY-1 to PAY-AUDIT) |
 | Load generator | reuses Yukti's committed benchmark workload, pointed at the collector | step 3 (Yukti Y4) runs it; step 1 only checks it can reach the collector |
@@ -38,8 +38,8 @@ does not place orders or move testnet funds on hosted sandboxes.
 
 1. An agent's tool call goes to the gateway with its Keycloak token.
 2. The gateway decides inline, first line only: token, the token's one capability
-   against the tool, any standing Yukti instruction, and Anumati's check for
-   money-moving tools. A blocked call never leaves. It writes its own log under an
+   against the tool, any standing Yukti instruction, whether the call would carry data out that the agent may
+   not send, and Anumati's check for money-moving tools. A blocked call never leaves. It writes its own log under an
    identity the agent cannot assume.
 3. The gateway copies every call to Yukti. Yukti decides after the fact. On a DENY it
    issues an instruction that the gateway applies to later calls and acknowledges.
@@ -47,7 +47,7 @@ does not place orders or move testnet funds on hosted sandboxes.
    the triggering call had already completed, that is recorded as
    `completed_before_enforcement`. A missing acknowledgement or log line is recorded as
    `enforcement_unconfirmed`. This is Yukti milestone Y1 (ADR-0002), released in Yukti
-   0.7.0; the stack pins 0.7.1.
+   0.7.0; the stack pins 0.8.0.
 
 ## Gateway ownership (settled with the Anumati session, owner approval pending)
 

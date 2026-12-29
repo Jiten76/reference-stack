@@ -1,6 +1,6 @@
 """Run gateway/test-vectors.json against the running gateway. Standard library plus mc.
 
-Usage: vectors.py main | yukti-down | expired
+Usage: vectors.py loop | main | yukti-down | expired
 
 Each vector's expectations are split by who must meet them:
 - gateway: checked here against the gateway's own log line (read from the
@@ -934,12 +934,13 @@ def connection_cap() -> None:
             socks.append(socket.create_connection((host, port), timeout=5))
         except OSError:
             break
-    # Watch all sockets together until no more close for 1 s (the gateway accepts its
-    # pending connections one by one), stopping by 5 s: well inside the gateway's 15 s
+    # Watch all sockets together until the excess is closed and no more close for 1 s (the
+    # gateway accepts its pending connections one by one, slowly on a busy computer; until
+    # 2026-12-29 this gave up after 1 s in which none had closed yet), stopping by 5 s: well inside the gateway's 15 s
     # idle timeout, so a closed socket here was closed by the cap, not by the timeout.
     opened_in, last_change = time.time(), time.time()
     open_socks, closed = list(socks), 0
-    while time.time() - opened_in < 5 and time.time() - last_change < 1:
+    while time.time() - opened_in < 5 and (closed < 20 or time.time() - last_change < 1):
         readable, _, _ = select.select(open_socks, [], [], 0.2)
         for s in readable:
             s.setblocking(False)
@@ -1029,10 +1030,11 @@ def gw07_expired() -> None:
 def main() -> None:
     phase = sys.argv[1] if len(sys.argv) > 1 else "main"
     mc("alias", "set", "logr", "http://minio:9000", ENV["MINIO_LOGREADER_ACCESS_KEY"], ENV["MINIO_LOGREADER_SECRET_KEY"])
-    if phase == "main":
+    if phase == "loop":  # Yukti's own loop, with the gateway's data flow check off
+        gw02_gw03()
+    elif phase == "main":
         preflight()
         gw01_and_gw07_setup()
-        gw02_gw03()
         gw04()
         for vid in ("GW-05", "GW-06", "GW-09", "GW-10"):
             simple(vid)

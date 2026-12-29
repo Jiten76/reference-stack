@@ -41,6 +41,8 @@ services:
       KC_SECRET_TRADER: ${KC_SECRET_TRADER:?set in .env}
       KC_SECRET_UNMAPPED: ${KC_SECRET_UNMAPPED:?set in .env}
       KC_SECRET_BILL_PAYER: ${KC_SECRET_BILL_PAYER:?set in .env}
+      KC_SECRET_SUPPORT: ${KC_SECRET_SUPPORT:?set in .env}
+      KC_SECRET_PUBLISHER: ${KC_SECRET_PUBLISHER:?set in .env}
     volumes:
       - ./keycloak/realm-reference.json:/opt/keycloak/data/import/realm-reference.json:ro
     ports: ["127.0.0.1:18080:8080"]
@@ -86,7 +88,7 @@ services:
 
   yukti:
     build: {context: ./yukti, args: {PYTHON_IMAGE: *python_image}}
-    image: refstack-yukti:0.7.1
+    image: refstack-yukti:0.8.0
     environment:
       YUKTI_INGEST_TOKENS: ${YUKTI_INGEST_TOKENS:?set in .env}
       YUKTI_OPERATOR_TOKENS: ${YUKTI_OPERATOR_TOKENS:?set in .env}
@@ -97,7 +99,7 @@ services:
       # ADR-0002 (Yukti 0.7.0): the gateway is a trusted relay for the mapped agents; a
       # DENY on its span copy instructs it, and each instruction is checked against the
       # gateway's own log with the read-only logreader identity.
-      YUKTI_RELAYS: reference-gateway=agent-docs-helper|agent-notes-reader|agent-trader|agent-bill-payer
+      YUKTI_RELAYS: reference-gateway=agent-docs-helper|agent-notes-reader|agent-trader|agent-bill-payer|agent-support|agent-publisher
       YUKTI_INSTRUCTION_TARGETS: reference-gateway=http://gateway:8090
       YUKTI_INSTRUCTION_TOKEN_REFERENCE_GATEWAY: ${GATEWAY_INSTRUCTION_TOKEN:?set in .env}
       YUKTI_GATEWAY_LOGS: reference-gateway=http://minio:9000/gateway-logs
@@ -108,6 +110,10 @@ services:
       YUKTI_MODE: dataflow
       # ADR-0002 stage 4: how long a block lasts. A smoke run sets 60 for one phase (YK-2).
       YUKTI_BLOCK_SECONDS: ${YUKTI_BLOCK_SECONDS:-900}
+      # How far the clocks of the gateways may be apart. One pool on one host has one clock.
+      # With the default of 1 s, an agent that read a clean draft was held for an hour because
+      # its writer read a customer record 0.94 s after writing it (2026-12-29).
+      YUKTI_CLOCK_SKEW_SECONDS: "0"
     volumes: ["yuktidata:/data"]
     ports: ["127.0.0.1:8000:8000"]
     networks: [control]
@@ -136,7 +142,7 @@ services:
     # the identity provider, the log bucket, Yukti or the database.
     networks:
       edge:
-        aliases: [notes.app.internal, api.sanctioned.internal, policy.corp.example, venue.sandbox.internal, bank.sandbox.internal]
+        aliases: [notes.app.internal, crm.app.internal, api.sanctioned.internal, policy.corp.example, venue.sandbox.internal, bank.sandbox.internal]
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8081/arrivals', timeout=2)"]
       interval: 2s
@@ -305,7 +311,7 @@ services:
 
   gateway:
     build: {context: ./gateway, args: {PYTHON_IMAGE: *python_image}}
-    image: refstack-gateway:0.6.0
+    image: refstack-gateway:0.6.1
     environment:
       # One pool: a supervisor and GATEWAY_PROCESSES workers sharing port 8090, with ids
       # gw-r01-a, gw-r01-b, ... The smoke run uses 2 so every check runs against a pool.
@@ -323,9 +329,9 @@ services:
       GATEWAY_YUKTI_URL: http://yukti:8000
       GATEWAY_YUKTI_TOKEN: ${YUKTI_INGEST_TOKEN_GATEWAY:?set in .env}
       GATEWAY_INSTRUCTION_TOKENS: yukti=${GATEWAY_INSTRUCTION_TOKEN:?set in .env}
-      # The data flow check needs GET /v1/flow-policy, which Yukti serves from 0.8.0 on. With
-      # the Yukti pinned here it would stop every send, so it is off until that pin moves.
-      GATEWAY_FLOW_GUARD: ${GATEWAY_FLOW_GUARD:-off}
+      # The data flow check stops the first call that would carry data out. smoke.sh turns it
+      # off for one phase, to see that Yukti alone still finds such a call and blocks the next.
+      GATEWAY_FLOW_GUARD: ${GATEWAY_FLOW_GUARD:-on}
       GATEWAY_S3_ENDPOINT: http://minio:9000
       GATEWAY_S3_BUCKET: gateway-logs
       GATEWAY_S3_ACCESS_KEY: ${MINIO_LOGWRITER_ACCESS_KEY}
@@ -449,6 +455,22 @@ services:
       - yuktidata:/yukti-data:ro
     depends_on:
       gateway: {condition: service_healthy}
+
+  leaks:
+    image: refstack-tools:local
+    profiles: ["smoke"]
+    entrypoint: ["python", "-I", "/work/gateway/leaks.py"]
+    # Three agents' client secrets, the read-only log reader, and Yukti's operator
+    # credential: it stands in for the person who declares what an agent may do.
+    environment:
+      KC_SECRET_DOCS_HELPER: ${KC_SECRET_DOCS_HELPER}
+      KC_SECRET_SUPPORT: ${KC_SECRET_SUPPORT}
+      KC_SECRET_PUBLISHER: ${KC_SECRET_PUBLISHER}
+      YUKTI_OPERATOR_TOKEN: ${YUKTI_OPERATOR_TOKEN}
+      MINIO_LOGREADER_ACCESS_KEY: ${MINIO_LOGREADER_ACCESS_KEY}
+      MINIO_LOGREADER_SECRET_KEY: ${MINIO_LOGREADER_SECRET_KEY}
+    networks: [control, edge]
+    volumes: ["./gateway:/work/gateway:ro"]
 
   fault:
     image: refstack-tools:local

@@ -20,6 +20,8 @@ add KC_SECRET_NOTES_READER "$(r)"
 add KC_SECRET_TRADER "$(r)"
 add KC_SECRET_UNMAPPED "$(r)"
 add KC_SECRET_BILL_PAYER "$(r)"
+add KC_SECRET_SUPPORT "$(r)"
+add KC_SECRET_PUBLISHER "$(r)"
 add MINIO_ROOT_USER "root-$(r | cut -c1-8)"
 add MINIO_ROOT_PASSWORD "$(r)"
 add MINIO_LOGWRITER_ACCESS_KEY logwriter

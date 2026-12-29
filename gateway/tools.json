@@ -7,6 +7,35 @@
     "request": {"method": "GET", "path": "/notes/{note_id}"},
     "description": "Read one note from the notes service."
   },
+  "read_customer": {
+    "capability": "file_read",
+    "action": "tool_call",
+    "upstream": "crm.app.internal",
+    "arguments": {"customer_id": "^[A-Za-z0-9_-]{1,64}$"},
+    "request": {"method": "GET", "path": "/customers/{customer_id}"},
+    "data_labels": ["pii.customer_records"],
+    "description": "Read one customer record. Whoever reads it holds customer data, and cannot send unless its permissions let that data out."
+  },
+  "write_draft": {
+    "capability": "file_write",
+    "action": "tool_call",
+    "upstream": "notes.app.internal",
+    "arguments": {"name": "^[A-Za-z0-9_-]{1,64}$"},
+    "request": {"method": "PUT", "path": "/drafts/{name}"},
+    "resource": "drafts/{name}",
+    "access": "write",
+    "description": "Write a draft that other agents can read."
+  },
+  "read_draft": {
+    "capability": "file_read",
+    "action": "tool_call",
+    "upstream": "notes.app.internal",
+    "arguments": {"name": "^[A-Za-z0-9_-]{1,64}$"},
+    "request": {"method": "GET", "path": "/drafts/{name}"},
+    "resource": "drafts/{name}",
+    "access": "read",
+    "description": "Read a draft. The reader then holds whatever its writers held."
+  },
   "http_get": {
     "capability": "http_get",
     "action": "network_egress",

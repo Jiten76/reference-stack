@@ -21,7 +21,7 @@ Reference stack, production-equivalent components, laboratory scale. Not product
   allowed an egress outside the envelope until the stack set `YUKTI_MODE=dataflow`.
 - **Postgres is provisioned, not yet used by Yukti.** Yukti writes its evidence to a
   hash-chained file on a volume. The database backend is a later Yukti milestone.
-- **The closed loop needs Yukti 0.7.0 or later; the stack pins 0.7.1.** The stack
+- **The closed loop needs Yukti 0.7.0 or later; the stack pins 0.8.0.** The stack
   configures Yukti as ADR-0002 describes: the gateway is a trusted relay, a DENY on its
   copy instructs it, and Yukti checks each instruction against the gateway's own log.
   Yukti finds later calls through the gateway's span copies, so a call the gateway did
@@ -65,9 +65,25 @@ Reference stack, production-equivalent components, laboratory scale. Not product
   left. The line says `forwarded` with no upstream status if the answer was not known. Until
   then the call is missing from both. A gateway whose disk is lost never finishes them, and a
   power cut can lose the last moments. For payments, Anumati's receipts still name the orders.
-- **The data flow check needs an unreleased Yukti** (`/v1/flow-policy`). Until it is
-  released and pinned, run this gateway with `GATEWAY_FLOW_GUARD=off` in the main stack;
-  otherwise every send is stopped with `flow_policy_unavailable`.
+- **The data flow check knows only what the tool table says.** `read_customer` is marked as
+  returning customer data. A tool that returns such data without the mark is not noticed: the
+  check does not read answers. In this stack `read_note` has no mark.
+- **It judges what an agent has read, not what it writes.** An agent that read a customer
+  record cannot send anything out for an hour, harmless text included. That is meant: nobody can
+  tell from outside whether the text holds the data.
+- **Nobody can release one held call in this stack.** Yukti accepts a person's signature for
+  one call only if the person's key is set up (`YUKTI_APPROVERS_FILE`), and none is. A person
+  can change what the agent may send (LEAK-8). The signed release has run in `prodlab/` only.
+- **A gateway that lost its disk can let one leak out through a shared draft.** It learns from
+  Yukti what each agent holds (LEAK-7), but not which draft holds what. An agent that then
+  reads a draft with customer data in it can send until Yukti has seen the read. Tried on
+  2026-12-29: the send right after the read went out, the one 3 seconds later was stopped,
+  and Yukti put the first on a person's list. The same second exists between two gateway
+  pools (section 8d of `docs/gateway-interface.md`).
+- **One gateway pool, one clock.** `YUKTI_CLOCK_SKEW_SECONDS` is 0 here because every call
+  gets its time on one computer. With gateways on several computers it has to be as large as
+  their clocks may differ, and then an honest agent is held when two calls came that close
+  together: Yukti cannot tell which was first and asks a person.
 - **Copies waiting for Yukti live on the gateway's disk.** They survive a killed process.
   A power cut can lose the last moments; the gateway log still holds those calls.
 - **Each call writes its own log object.** That is the agreed layout, and a load test
@@ -123,9 +139,6 @@ Reference stack, production-equivalent components, laboratory scale. Not product
   address, is a different target: only the data flow list, which names what is allowed,
   stops those, and only where it is on. Yukti's envelopes name an international host in
   its ASCII form (`xn--bcher-kva.example`).
-- **The data flow check is off in the main stack.** Gateway 0.4 has it, but it needs the list
-  that Yukti 0.8.0 serves, and this stack pins the published Yukti 0.7.1. So here a leak is
-  judged after it left, as before. The check runs in `prodlab/`, on Yukti 0.8.0.
 - A payment whose answer was lost is sent again only if its tool names how long the venue
   takes two payments with one id as one (`same_id_is_one_payment_s`). The simulated bank
   does. The venue does not, so there a person has to look.

@@ -27,7 +27,9 @@ docker compose up --exit-code-from keys keys >/dev/null
 docker compose up -d --wait --no-deps authority keeper-1 keeper-2 keeper-3 notary-1 notary-2 notary-3 >/dev/null
 sh scripts/start-deciders.sh
 docker compose up -d --wait --no-deps bills >/dev/null
-docker compose up -d --wait --no-deps gateway >/dev/null
+# First with the gateway's data flow check off: Yukti alone has to find a leak after it
+# happened and block the next one. Everything after that phase runs with the check on.
+GATEWAY_FLOW_GUARD=off docker compose up -d --wait --no-deps gateway >/dev/null
 GATEWAY_ADDR=$(docker compose port gateway 8090)
 export GATEWAY_ADDR
 sh scripts/kc-add-missing-clients.sh >/dev/null
@@ -69,7 +71,7 @@ UNIT1=$(grep -E "^(Ran|OK|FAILED)" "$tmp/units.err" | tr '\n' ' ')
 
 set +e
 docker compose --profile smoke run --rm -T --no-deps smoke 2>/dev/null > "$tmp/smoke.json"
-docker compose --profile smoke run --rm -T --no-deps vectors main 2>"$tmp/vectors-main.err" > "$tmp/vectors-main.json"
+docker compose --profile smoke run --rm -T --no-deps vectors loop 2>"$tmp/vectors-loop.err" > "$tmp/vectors-loop.json"
 # FAULT-1: a forwarded call on Yukti's live block that never reached Yukti as a copy.
 docker compose --profile smoke run --rm -T --no-deps fault 2>"$tmp/fault1.err" > "$tmp/fault1.json"
 # YK-1: an operator lifts Yukti's live block through Yukti. Then Yukti is restarted with
@@ -78,6 +80,10 @@ docker compose --profile smoke run --rm -T --no-deps lifecycle lifecycle-lift 2>
 YUKTI_BLOCK_SECONDS=60 docker compose up -d --wait --no-deps yukti >/dev/null 2>&1
 docker compose --profile smoke run --rm -T --no-deps lifecycle lifecycle-expiry 2>"$tmp/yk2.err" > "$tmp/yk2.json"
 docker compose up -d --wait --no-deps yukti >/dev/null 2>&1
+# The check on from here, as the stack runs by default.
+docker compose up -d --wait --no-deps gateway >/dev/null 2>&1
+sh scripts/leaks.sh "$tmp"
+docker compose --profile smoke run --rm -T --no-deps vectors main 2>"$tmp/vectors-main.err" > "$tmp/vectors-main.json"
 # POOL-1: kill one worker outright; the supervisor must start a new one and the pool must
 # be whole again, with that worker's counters kept and the other workers untouched. The
 # phases after this one run against the restarted pool.
@@ -158,7 +164,7 @@ d["checks"].append({"id": "CONTRACT-1", "proves": c1.get("about", "Anumati contr
 p1 = load("pool1.json")
 d["checks"].append({"id": "POOL-1", "proves": p1.get("about", "worker restart"), "result": p1.get("result", "FAIL"),
                     "detail": {k: p1[k] for k in ("checks", "observed", "error") if p1.get(k)}})
-for name in ("vectors-main.json", "fault1.json", "yk1.json", "yk2.json", "pay-races.json", "pay-load.json", "pay-paused.json", "pay-silent.json", "pay-recovered.json", "pay-bills.json", "pay-stolen.json", "pay-keepers.json", "pay-keepersback.json", "pay-restarted.json", "prot-host.json", "pay-collect.json", "prot-outside.json", "vectors-ydown.json", "vectors-yback.json", "vectors-expired.json"):
+for name in ("vectors-loop.json", "fault1.json", "yk1.json", "yk2.json", "leak-stop.json", "leak-paused.json", "leak-killed.json", "leak-lost.json", "leak-granted.json", "vectors-main.json", "pay-races.json", "pay-load.json", "pay-paused.json", "pay-silent.json", "pay-recovered.json", "pay-bills.json", "pay-stolen.json", "pay-keepers.json", "pay-keepersback.json", "pay-restarted.json", "prot-host.json", "pay-collect.json", "prot-outside.json", "vectors-ydown.json", "vectors-yback.json", "vectors-expired.json"):
     v = load(name)
     if "results" not in v:
         d["checks"].append({"id": name, "proves": "the vector phase ran", "result": "FAIL", "detail": v.get("error")})
