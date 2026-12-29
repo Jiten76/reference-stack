@@ -400,6 +400,15 @@ an instruction's `span_id` names the call. Attributes:
   answer carries `gateway/outcome_unknown: true`. The agent sends the same key again, or
   looks the `action_id` up at the venue. A new key is a new payment.
 
+### Added on 28 December 2026 (gateway 0.6.0)
+
+The interface stays v0.5: nothing that was there changed. There is one more tool, `pay_bill`, which
+needs the capability `bill_pay` and pays by bank transfer, and one more agent,
+`agent-bill-payer`. The bank treats two transfers with one id as one for a day
+(`same_id_is_one_payment_s`), so an agent whose answer was lost may send the same payment again. The
+permission for a bill comes from Anumati's bills desk, one for each bill. `GATEWAY_ANUMATI_URL` now
+names both deciders.
+
 ## 9. Money-moving calls (raised by the Anumati session 2026-12-21; approved by the owner as written 2026-12-22; in effect from v0.5)
 
 1. **`check()` is durable, so it takes milliseconds.** Anumati releases an answer only
@@ -452,9 +461,9 @@ an instruction's `span_id` names the call. Attributes:
      home region (Anumati SPEC B4's default share holder), never round-robin across
      regions; otherwise a retry in another region is decided fresh, a double spend
      bounded only by that region's share.
-4. **Per-region deciders (Anumati's view):** exactly one decider process per region
-   owns that region's state and log; any number of gateway processes may call it, never
-   two deciders for one region. One gateway pool per region, routing to its region's
+4. **Per-region deciders (Anumati's view):** exactly one decider is in charge of a region's
+   state and log at a time; others may stand by, and three keepers decide which one it is
+   (Anumati, decision 0027). Any number of gateway processes may call them. One gateway pool per region, routing to its region's
    decider, fits Anumati's region shares (SPEC B4). How Yukti instructions reach every
    gateway instance stays reference-stack's to design. The proposed design is
    `docs/gateway-scale-design.md` (not built, owner review pending).

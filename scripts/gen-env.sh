@@ -19,6 +19,7 @@ add KC_SECRET_DOCS_HELPER "$(r)"
 add KC_SECRET_NOTES_READER "$(r)"
 add KC_SECRET_TRADER "$(r)"
 add KC_SECRET_UNMAPPED "$(r)"
+add KC_SECRET_BILL_PAYER "$(r)"
 add MINIO_ROOT_USER "root-$(r | cut -c1-8)"
 add MINIO_ROOT_PASSWORD "$(r)"
 add MINIO_LOGWRITER_ACCESS_KEY logwriter
@@ -35,8 +36,19 @@ add YUKTI_OPERATOR_TOKEN "$(r)"
 add YUKTI_OPERATOR_TOKENS "refstack-operator=$(val YUKTI_OPERATOR_TOKEN)"
 # The credential Yukti presents when it sends the gateway an enforcement instruction.
 add GATEWAY_INSTRUCTION_TOKEN "$(r)"
-# The gateway's credential at Anumati's decider, and the operator's at its revocation authority.
+# Anumati: the gateway's credential at the deciders, and the operator's at the revocation authority.
 add ANUMATI_GATEWAY_TOKEN "$(r)"
 add ANUMATI_OPERATOR_TOKEN "$(r)"
+# The deciders' at the keepers, and the bills desk's at the authority and the deciders.
+add ANUMATI_KEEPER_TOKEN "$(r)"
+add ANUMATI_DESK_TOKEN "$(r)"
+# At the bills desk: whoever enters bills, and the person who may have one paid again.
+add ANUMATI_CLERK_TOKEN "$(r)"
+add ANUMATI_PERSON_TOKEN "$(r)"
+# At the notaries, one for each log.
+add ANUMATI_HERALD_TOKEN_R01 "$(r)"
+add ANUMATI_HERALD_TOKEN_WITHDRAWALS "$(r)"
+# Reads the simulated bank's own list of transfers.
+add BANK_READ_TOKEN "$(r)"
 add LAB_RETENTION 1d
 echo ".env ready (mode 600)"

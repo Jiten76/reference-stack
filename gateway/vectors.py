@@ -44,7 +44,8 @@ LEDGER = os.environ.get("YUKTI_LEDGER", "/yukti-data/ledger.jsonl")
 STATE = "/state/gw07.json"
 AWAY = "/state/yukti-away.json"  # calls made while Yukti was down
 SECRETS = {"agent-docs-helper": "KC_SECRET_DOCS_HELPER", "agent-notes-reader": "KC_SECRET_NOTES_READER",
-           "agent-trader": "KC_SECRET_TRADER", "agent-unmapped": "KC_SECRET_UNMAPPED"}
+           "agent-trader": "KC_SECRET_TRADER", "agent-bill-payer": "KC_SECRET_BILL_PAYER",
+           "agent-unmapped": "KC_SECRET_UNMAPPED"}
 GATEWAY_FIELDS = ("outcome", "gateway_reason", "anumati", "upstream_status", "completed_at", "yukti_copy")
 
 RESULTS: list[dict[str, Any]] = []

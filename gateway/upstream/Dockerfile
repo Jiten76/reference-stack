@@ -1,5 +1,5 @@
 # Recording upstream: a test double for the services behind the gateway. It answers HTTPS
-# for the four lab hostnames and counts every request that reaches it, so a test can
+# for the five lab hostnames and counts every request that reaches it, so a test can
 # prove a blocked call never left the gateway.
 ARG PYTHON_IMAGE
 FROM ${PYTHON_IMAGE}

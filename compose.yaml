@@ -4,7 +4,7 @@
 name: refstack
 
 x-python: &python_image python@sha256:608ead88b4be5e5f73e861b3fc7cc07076c9565a907051140a252e4d7be36534
-x-principal-map: &principal_map '{"agent-docs-helper":"agent:docs-helper","agent-notes-reader":"agent:notes-reader","agent-trader":"agent:trader"}'
+x-principal-map: &principal_map '{"agent-docs-helper":"agent:docs-helper","agent-notes-reader":"agent:notes-reader","agent-trader":"agent:trader","agent-bill-payer":"agent:bill-payer"}'
 x-mc: &mc_image cgr.dev/chainguard/minio-client@sha256:42e12600bb3c827e81f6d65edd19d1f627f781963c614061b8b00d4453b02a86
 
 services:
@@ -40,6 +40,7 @@ services:
       KC_SECRET_NOTES_READER: ${KC_SECRET_NOTES_READER:?set in .env}
       KC_SECRET_TRADER: ${KC_SECRET_TRADER:?set in .env}
       KC_SECRET_UNMAPPED: ${KC_SECRET_UNMAPPED:?set in .env}
+      KC_SECRET_BILL_PAYER: ${KC_SECRET_BILL_PAYER:?set in .env}
     volumes:
       - ./keycloak/realm-reference.json:/opt/keycloak/data/import/realm-reference.json:ro
     ports: ["127.0.0.1:18080:8080"]
@@ -96,7 +97,7 @@ services:
       # ADR-0002 (Yukti 0.7.0): the gateway is a trusted relay for the mapped agents; a
       # DENY on its span copy instructs it, and each instruction is checked against the
       # gateway's own log with the read-only logreader identity.
-      YUKTI_RELAYS: reference-gateway=agent-docs-helper|agent-notes-reader|agent-trader
+      YUKTI_RELAYS: reference-gateway=agent-docs-helper|agent-notes-reader|agent-trader|agent-bill-payer
       YUKTI_INSTRUCTION_TARGETS: reference-gateway=http://gateway:8090
       YUKTI_INSTRUCTION_TOKEN_REFERENCE_GATEWAY: ${GATEWAY_INSTRUCTION_TOKEN:?set in .env}
       YUKTI_GATEWAY_LOGS: reference-gateway=http://minio:9000/gateway-logs
@@ -135,7 +136,7 @@ services:
     # the identity provider, the log bucket, Yukti or the database.
     networks:
       edge:
-        aliases: [notes.app.internal, api.sanctioned.internal, policy.corp.example, venue.sandbox.internal]
+        aliases: [notes.app.internal, api.sanctioned.internal, policy.corp.example, venue.sandbox.internal, bank.sandbox.internal]
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8081/arrivals', timeout=2)"]
       interval: 2s
@@ -146,31 +147,97 @@ services:
       # forwarded call and was killed at 128 MiB (2026-12-21). Two arenas: it levels
       # off at 36 to 47 MiB over 6,000 calls.
       MALLOC_ARENA_MAX: "2"
+      # who may read the simulated bank's list: the bills desk and the checks
+      BANK_READ_TOKEN: ${BANK_READ_TOKEN:?set in .env}
     mem_limit: 128m
 
-  # Anumati, the first line for money: lab grants signed once per run, the revocation
-  # authority, and one decider for this gateway's region. On the control network only: an
-  # agent reaches them only through the gateway. The image is built from Anumati's public
-  # repository at one commit; ANUMATI_CONTEXT names a local checkout instead.
-  grants:
+  # Anumati, the first line for money (docs/protected-payments.md). On the control network
+  # only: an agent reaches it only through the gateway. The image is built from Anumati's
+  # public repository at one commit; ANUMATI_CONTEXT names a local checkout instead.
+  #
+  # First the keys, once, and this run's permissions, signed by the person. No other service
+  # has more than one of these key volumes, and none has the person's.
+  keys:
     build: &anumati_build
-      context: ${ANUMATI_CONTEXT:-https://github.com/Jiten76/anumati.git#281b3fc276261cc00b854e637c7ecf2541e72045}
+      context: ${ANUMATI_CONTEXT:-https://github.com/Jiten76/anumati.git#6badab4c1d559a1ad00ca9b33c8bcf74c884516f}
       args: {PYTHON_IMAGE: *python_image}
-    image: &anumati_image refstack-anumati:281b3fc27626
-    command: ["python", "/work/sign_lab_grants.py", "/work/test-vectors.json", "/data/${ANUMATI_RUN:-default}/grants/lab.json"]
-    volumes: ["anumatidata:/data", "./anumati/sign_lab_grants.py:/work/sign_lab_grants.py:ro", "./gateway/test-vectors.json:/work/test-vectors.json:ro"]
+    image: &anumati_image refstack-anumati:6badab4c1d55
+    user: "0:0"  # to hand each key to the user the services run as
+    command: ["python", "/work/first_start.py", "/work/test-vectors.json", "${ANUMATI_RUN:-default}"]
+    volumes:
+      - ./anumati/first_start.py:/work/first_start.py:ro
+      - ./gateway/test-vectors.json:/work/test-vectors.json:ro
+      - anumati-public:/v/public
+      - person-key:/v/person
+      - authority-key:/v/authority
+      - desk-key:/v/desk
+      - notary-1:/v/notary-1
+      - notary-2:/v/notary-2
+      - notary-3:/v/notary-3
     network_mode: none
     restart: "no"
 
+  # Three notaries sign what they see of the logs. Here they share one machine, so they show
+  # how it works. They mean something about an operator only when others run them.
+  notary-1: &notary
+    image: *anumati_image
+    command: ["python", "-m", "anumati.notary", "--name", "notary-1", "--key", "/data/notary-1.key", "--data", "/data/${ANUMATI_RUN:-default}"]
+    environment: &notary_env
+      ANUMATI_HERALD_TOKENS: r01=${ANUMATI_HERALD_TOKEN_R01:?set in .env}-${ANUMATI_RUN:-default},withdrawals=${ANUMATI_HERALD_TOKEN_WITHDRAWALS:?set in .env}-${ANUMATI_RUN:-default}
+    volumes: ["notary-1:/data"]
+    networks: [control]
+    depends_on: &after_keys
+      keys: {condition: service_completed_successfully}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8099/v1/last?log=r01', timeout=2)"]
+      interval: 1s
+      retries: 30
+    restart: unless-stopped
+    mem_limit: 128m
+  notary-2:
+    <<: *notary
+    command: ["python", "-m", "anumati.notary", "--name", "notary-2", "--key", "/data/notary-2.key", "--data", "/data/${ANUMATI_RUN:-default}"]
+    volumes: ["notary-2:/data"]
+  notary-3:
+    <<: *notary
+    command: ["python", "-m", "anumati.notary", "--name", "notary-3", "--key", "/data/notary-3.key", "--data", "/data/${ANUMATI_RUN:-default}"]
+    volumes: ["notary-3:/data"]
+
+  # Three keepers hold the decision log. An answer leaves once two of them have it on disk.
+  # Their tokens and the notaries' end in the run's name: a decider still up from another run
+  # would otherwise fill a new run's empty keepers with its own log.
+  keeper-1: &keeper
+    image: *anumati_image
+    command: ["python", "-m", "anumati.keeper", "--region", "r01", "--data", "/data/${ANUMATI_RUN:-default}"]
+    environment:
+      ANUMATI_KEEPER_TOKENS: deciders=${ANUMATI_KEEPER_TOKEN:?set in .env}-${ANUMATI_RUN:-default}
+    volumes: ["keeper-1:/data"]
+    networks: [control]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 8097), 2)"]
+      interval: 1s
+      retries: 30
+    restart: unless-stopped
+    mem_limit: 128m
+  keeper-2:
+    <<: *keeper
+    volumes: ["keeper-2:/data"]
+  keeper-3:
+    <<: *keeper
+    volumes: ["keeper-3:/data"]
+
+  # Withdraws permissions, with a key of its own, and hands out the desk's grants.
   authority:
     image: *anumati_image
-    command: ["python", "-m", "anumati.authority", "--file", "/data/${ANUMATI_RUN:-default}/revocations.jsonl"]
+    command: ["python", "-m", "anumati.authority", "--file", "/data/${ANUMATI_RUN:-default}/revocations.jsonl", "--key", "/keys/authority.key"]
     environment:
       ANUMATI_OPERATOR_TOKENS: lab-operator=${ANUMATI_OPERATOR_TOKEN:?set in .env}
-    volumes: ["anumatidata:/data"]
+      ANUMATI_DESK_TOKENS: desk=${ANUMATI_DESK_TOKEN:?set in .env}
+      ANUMATI_NOTARIES: &notaries http://notary-1:8099,http://notary-2:8099,http://notary-3:8099
+      ANUMATI_HERALD_TOKEN: ${ANUMATI_HERALD_TOKEN_WITHDRAWALS}-${ANUMATI_RUN:-default}
+    volumes: ["authority:/data", "authority-key:/keys:ro"]
     networks: [control]
-    depends_on:
-      grants: {condition: service_completed_successfully}
+    depends_on: *after_keys
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8096/healthz', timeout=2)"]
       interval: 1s
@@ -178,25 +245,67 @@ services:
     restart: unless-stopped
     mem_limit: 256m
 
-  decider:
+  # Two deciders for this gateway's region. One is in charge; the other stands by and takes
+  # over by itself. One that was replaced stops, is started again, and stands by.
+  decider-1: &decider
     image: *anumati_image
-    command: ["python", "-m", "anumati.decider", "--region", "r01", "--data", "/data/${ANUMATI_RUN:-default}", "--grants", "/data/${ANUMATI_RUN:-default}/grants", "--policy", "/app/frozen/policy.json", "--authority", "http://authority:8096"]
+    command:
+      - sh
+      - -c
+      - >-
+        exec python -m anumati.decider --region r01 --data /data/${ANUMATI_RUN:-default}
+        --grants /public/${ANUMATI_RUN:-default}/grants --policy /app/frozen/policy.json --authority http://authority:8096
+        --authority-key "$$(cat /public/keys/authority.pub)" --keepers http://keeper-1:8097,http://keeper-2:8097,http://keeper-3:8097
     environment:
       ANUMATI_GATEWAY_TOKENS: gw-r01=${ANUMATI_GATEWAY_TOKEN:?set in .env}
-    volumes: ["anumatidata:/data"]
+      ANUMATI_KEEPER_TOKEN: ${ANUMATI_KEEPER_TOKEN}-${ANUMATI_RUN:-default}
+      ANUMATI_DESK_TOKENS: desk=${ANUMATI_DESK_TOKEN}
+      ANUMATI_NOTARIES: *notaries
+      ANUMATI_HERALD_TOKEN: ${ANUMATI_HERALD_TOKEN_R01}-${ANUMATI_RUN:-default}
+    volumes: ["decider-1:/data", "anumati-public:/public:ro"]
     networks: [control]
     depends_on:
+      keys: {condition: service_completed_successfully}
       authority: {condition: service_healthy}
+      keeper-1: {condition: service_healthy}
+      keeper-2: {condition: service_healthy}
+      keeper-3: {condition: service_healthy}
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8095/healthz', timeout=2)"]
       interval: 1s
       retries: 30
     restart: unless-stopped
     mem_limit: 256m
+  decider-2:
+    <<: *decider
+    volumes: ["decider-2:/data", "anumati-public:/public:ro"]
+
+  # Signs one permission for each bill, so an agent pays only what is owed. It reads the
+  # bank's own list on the edge network, with a credential that no agent and no gateway has.
+  bills:
+    image: *anumati_image
+    command: ["python", "-m", "anumati.bills", "--root", "/public/${ANUMATI_RUN:-default}/desk/root.json", "--agent", "agent:bill-payer", "--region", "r01",
+              "--file", "/data/${ANUMATI_RUN:-default}/bills.jsonl", "--authority", "http://authority:8096", "--key", "/keys/desk.key",
+              "--deciders", "http://decider-1:8095,http://decider-2:8095", "--bank", "http://upstream:8081"]
+    environment:
+      ANUMATI_DESK_TOKEN: ${ANUMATI_DESK_TOKEN}
+      ANUMATI_CLERK_TOKENS: lab-clerk=${ANUMATI_CLERK_TOKEN:?set in .env}
+      ANUMATI_PERSON_TOKENS: lab-person=${ANUMATI_PERSON_TOKEN:?set in .env}
+      ANUMATI_BANK_TOKEN: ${BANK_READ_TOKEN:?set in .env}
+    volumes: ["bills:/data", "desk-key:/keys:ro", "anumati-public:/public:ro"]
+    networks: [control, edge]
+    depends_on:
+      authority: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8098/healthz', timeout=2)"]
+      interval: 1s
+      retries: 30
+    restart: unless-stopped
+    mem_limit: 128m
 
   gateway:
     build: {context: ./gateway, args: {PYTHON_IMAGE: *python_image}}
-    image: refstack-gateway:0.5.0
+    image: refstack-gateway:0.6.0
     environment:
       # One pool: a supervisor and GATEWAY_PROCESSES workers sharing port 8090, with ids
       # gw-r01-a, gw-r01-b, ... The smoke run uses 2 so every check runs against a pool.
@@ -207,10 +316,10 @@ services:
       GATEWAY_JWKS_URL: http://keycloak:8080/realms/reference/protocol/openid-connect/certs
       GATEWAY_AUDIENCE: reference-gateway
       GATEWAY_PRINCIPAL_MAP: *principal_map
-      # Payments: Anumati's decider for this region, and whose money each agent spends.
-      GATEWAY_ANUMATI_URL: http://decider:8095
+      # Payments: Anumati's deciders for this region, and whose money each agent spends.
+      GATEWAY_ANUMATI_URL: http://decider-1:8095,http://decider-2:8095
       GATEWAY_ANUMATI_TOKEN: ${ANUMATI_GATEWAY_TOKEN:?set in .env}
-      GATEWAY_PRINCIPAL_ACCOUNTS: '{"agent:trader":"human:refstack-owner"}'
+      GATEWAY_PRINCIPAL_ACCOUNTS: '{"agent:trader":"human:refstack-owner","agent:bill-payer":"human:refstack-owner"}'
       GATEWAY_YUKTI_URL: http://yukti:8000
       GATEWAY_YUKTI_TOKEN: ${YUKTI_INGEST_TOKEN_GATEWAY:?set in .env}
       GATEWAY_INSTRUCTION_TOKENS: yukti=${GATEWAY_INSTRUCTION_TOKEN:?set in .env}
@@ -233,7 +342,8 @@ services:
       keycloak: {condition: service_healthy}
       upstream: {condition: service_healthy}
       minio-init: {condition: service_completed_successfully}
-      decider: {condition: service_healthy}
+      decider-1: {condition: service_healthy}
+      decider-2: {condition: service_healthy}
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8090/healthz', timeout=2)"]
       interval: 2s
@@ -263,7 +373,7 @@ services:
       - ./gateway:/work/gateway:ro
       - yuktidata:/yukti-data:ro
       - vectorstate:/state
-      - anumatidata:/anumati-data:ro
+      - anumati-public:/anumati-data:ro
     depends_on:
       gateway: {condition: service_healthy}
 
@@ -271,11 +381,16 @@ services:
     image: refstack-tools:local
     profiles: ["smoke"]
     entrypoint: ["python", "-I", "/work/gateway/payments.py"]
-    # The paying agent's client secret, Anumati's operator credential (it stands in for the
-    # human who revokes) and the read-only log reader.
+    # The paying agents' client secrets, the read-only log reader and the bank's list, and
+    # three credentials with which it stands in for people: the one who revokes, the clerk
+    # who enters bills, and the person who has one paid again.
     environment:
       GATEWAY_PRINCIPAL_MAP: *principal_map
       KC_SECRET_TRADER: ${KC_SECRET_TRADER}
+      KC_SECRET_BILL_PAYER: ${KC_SECRET_BILL_PAYER}
+      ANUMATI_CLERK_TOKEN: ${ANUMATI_CLERK_TOKEN}
+      ANUMATI_PERSON_TOKEN: ${ANUMATI_PERSON_TOKEN}
+      BANK_READ_TOKEN: ${BANK_READ_TOKEN}
       ANUMATI_OPERATOR_TOKEN: ${ANUMATI_OPERATOR_TOKEN}
       MINIO_LOGREADER_ACCESS_KEY: ${MINIO_LOGREADER_ACCESS_KEY}
       MINIO_LOGREADER_SECRET_KEY: ${MINIO_LOGREADER_SECRET_KEY}
@@ -284,16 +399,35 @@ services:
     volumes:
       - ./gateway:/work/gateway:ro
       - vectorstate:/state
-      - anumatidata:/anumati-data:ro
+      - anumati-public:/anumati-data:ro
 
-  payment-audit:
+  audit:
     image: *anumati_image
     profiles: ["smoke"]
-    # Reads three records and writes nothing: the decision log, the venue's orders and the
-    # gateway's lines, the last two as the payments runner collected them.
-    command: ["python", "-m", "anumati.payment_audit", "--log", "/data/${ANUMATI_RUN:-default}/r01.log", "--grants", "/data/${ANUMATI_RUN:-default}/grants", "--orders", "/state/orders.json", "--gateway", "/state/gateway.jsonl"]
-    volumes: ["anumatidata:/data:ro", "vectorstate:/state:ro"]
-    network_mode: none
+    # The auditor's place. It reads the logs, the bills and what the payments runner
+    # collected from the venue and the bank, asks the notaries, and has no key and no
+    # credential. What it changes to test itself are copies in its own memory.
+    entrypoint: ["python"]
+    environment: {PYTHONPATH: /work}
+    volumes:
+      - ./anumati:/work:ro
+      - anumati-public:/public:ro
+      - decider-1:/decider-1:ro
+      - decider-2:/decider-2:ro
+      - authority:/authority:ro
+      - bills:/bills:ro
+      - vectorstate:/state:ro
+    tmpfs: ["/tmp"]
+    networks: [control]
+
+  thief:
+    image: *anumati_image
+    profiles: ["smoke"]
+    # An attacker who stole the desk's token but not its key.
+    entrypoint: ["python", "/work/thief.py", "/public/${ANUMATI_RUN:-default}/grants/lab.json"]
+    environment: {ANUMATI_DESK_TOKEN: "${ANUMATI_DESK_TOKEN}"}
+    volumes: ["./anumati:/work:ro", "anumati-public:/public:ro"]
+    networks: [control]
 
   lifecycle:
     image: refstack-tools:local
@@ -391,4 +525,17 @@ volumes:
   labca:
   gatewaydata:
   vectorstate:
-  anumatidata:
+  anumati-public:
+  person-key:
+  authority-key:
+  authority:
+  desk-key:
+  bills:
+  decider-1:
+  decider-2:
+  keeper-1:
+  keeper-2:
+  keeper-3:
+  notary-1:
+  notary-2:
+  notary-3:

@@ -1,6 +1,6 @@
 """Payments through the whole path, under faults: agent, gateway, Anumati, venue.
 
-Usage: payments.py races | load SECONDS | paused | silent | recovered | collect
+Usage: payments.py races | load SECONDS | paused | silent | recovered ID | bills | stolen GRANT | keepers | collect
 
 scripts/payments.sh runs the phases and kills or pauses services from outside while ``load``
 runs. Each phase prints one JSON report. ``collect`` writes the venue's own orders and the
@@ -29,16 +29,15 @@ _spec.loader.exec_module(v)
 
 DOC = json.load(open(os.environ["LAB_GRANTS"]))
 GRANTS = DOC["names"]
-TOKEN: dict[str, Any] = {"exp": 0}
+TOKENS: dict[str, Any] = {}
 LOCK = threading.Lock()
 
 
-def token() -> str:
-    global TOKEN
+def token(client: str = "agent-trader", scope: str = "cap:order_submit") -> str:
     with LOCK:
-        if TOKEN["exp"] - time.time() < 60:
-            TOKEN = v.token("agent-trader", ["cap:order_submit"])
-        return TOKEN["raw"]
+        if TOKENS.get(client, {"exp": 0})["exp"] - time.time() < 60:
+            TOKENS[client] = v.token(client, [scope])
+        return TOKENS[client]["raw"]
 
 
 def pay(key: str, grant: str = "load", market: str = "SYNTH-1", price: int = 100) -> dict[str, Any]:
@@ -46,6 +45,25 @@ def pay(key: str, grant: str = "load", market: str = "SYNTH-1", price: int = 100
     _, result = v.mcp_call(token(), "submit_order", {"market": market, "side": "buy", "qty": 1, "price_minor": price},
                            {"anumati/grant": GRANTS[grant], "anumati/idempotency-key": key})
     return result["_meta"]
+
+
+def pay_bill(grant: str | None, payee: str, amount: int, key: str = "") -> dict[str, Any]:
+    """The bill-paying agent asks for one transfer, under whatever permission it says it has."""
+    _, result = v.mcp_call(token("agent-bill-payer", "cap:bill_pay"), "pay_bill", {"payee": payee, "amount_minor": amount},
+                           {**({"anumati/grant": grant} if grant else {}), "anumati/idempotency-key": key or uuid.uuid4().hex})
+    return result["_meta"]
+
+
+def transfers() -> list[dict[str, Any]]:
+    """The bank's own record, for this run."""
+    status, doc = v.http("GET", f"{v.UPSTREAM}/transfers", headers={"Authorization": f"Bearer {os.environ['BANK_READ_TOKEN']}"})
+    if status != 200:
+        raise AssertionError(f"the bank's list: HTTP {status}")
+    return [t for t in doc["transfers"] if t["at"] >= DOC["signed_at"]]
+
+
+def desk(path: str, doc: dict[str, Any], bearer: str) -> tuple[int, Any]:
+    return v.http("POST", f"http://bills:8098{path}", doc, {"Authorization": f"Bearer {bearer}"})
 
 
 def orders() -> list[dict[str, Any]]:
@@ -140,6 +158,57 @@ def load(seconds: float) -> None:
         v.chk("payments were made", True, seen["ok"] > 100)], {"outcomes": seen, "slowest_call_s": round(slowest[0], 2)})
 
 
+def bills() -> None:
+    clerk, person = os.environ["ANUMATI_CLERK_TOKEN"], os.environ["ANUMATI_PERSON_TOKEN"]
+    run, now = uuid.uuid4().hex[:8], time.time_ns() // 1000
+    amount = 10_000 + int(run[:4], 16) % 30_000  # so that this run's bills look like no earlier one's
+
+    def bill(payee: str, n: int, amount: int) -> dict[str, Any]:
+        return {"payee": payee, "number": f"{run}-{n}", "amount_minor": amount, "currency": "USD", "from_us": now, "until_us": now + 86_400_000_000}
+
+    before = len(transfers())
+    status, doc = desk("/v1/bills", bill("acct-power", 1, amount), clerk)
+    grant = (doc or {}).get("grant")
+    first = pay_bill(grant, "acct-power", amount)
+    with ThreadPoolExecutor(16) as pool:
+        again = collections.Counter(answer(m) for m in pool.map(lambda _: pay_bill(grant, "acct-power", amount), range(16)))
+    tricks = {"more than the bill": pay_bill(grant, "acct-power", amount + 1), "another supplier": pay_bill(grant, "acct-paper", amount),
+              "a payee nobody named": pay_bill(grant, "acct-attacker", amount), "no permission": pay_bill(None, "acct-power", amount),
+              "the desk's own permission": pay_bill(GRANTS["desk"], "acct-power", amount), "the trading permission": pay_bill(GRANTS["load"], "acct-power", 100)}
+    got = transfers()[before:]
+    v.record("PROT-3", "one bill is paid once, to its payee, for its amount, whatever the agent tries", [
+        v.chk("the desk took the bill", 201, status), v.chk("the first payment", "ok", answer(first)),
+        v.chk("16 more with new keys, allowed", 0, again["ok"]), v.chk("tricks allowed", [], [k for k, m in tricks.items() if answer(m) == "ok"]),
+        v.chk("at the bank", [["acct-power", amount]], [[t["payee"], t["paid_minor"]] for t in got])],
+        {"again": again, "tricks": {k: answer(m) for k, m in tricks.items()}})
+
+    agent = token("agent-bill-payer", "cap:bill_pay")
+    v.record("PROT-4", "an agent's credential cannot enter a bill or have one paid again, and a clerk's cannot do the second", [
+        v.chk("the agent enters one", 401, desk("/v1/bills", bill("acct-paper", 9, amount), agent)[0]),
+        v.chk("the agent wants one paid again", 401, desk("/v1/again", {"payee": "acct-power", "number": f"{run}-1", "until_us": now + 86_400_000_000}, agent)[0]),
+        v.chk("the clerk wants one paid again", 403, desk("/v1/again", {"payee": "acct-power", "number": f"{run}-1", "until_us": now + 86_400_000_000}, clerk)[0]),
+        v.chk("no bill was entered", 404, desk("/v1/withdraw", {"payee": "acct-paper", "number": f"{run}-9"}, clerk)[0])])
+
+    status, doc = desk("/v1/bills", bill("acct-returned", 2, amount + 7), clerk)
+    one = answer(pay_bill((doc or {}).get("grant"), "acct-returned", amount + 7))
+    rest = {"payee": "acct-returned", "number": f"{run}-2", "until_us": now + 86_400_000_000}
+    status, doc = desk("/v1/again", rest, person)
+    two = pay_bill((doc or {}).get("grant"), "acct-returned", amount + 7)
+    three = desk("/v1/again", rest, person)
+    got = [t for t in transfers() if t["payee"] == "acct-returned" and t["paid_minor"] == amount + 7]
+    v.record("PROT-6", "a payment that the bank sent back is made again, once, when a person says so", [
+        v.chk("first payment", "ok", one), v.chk("a person asks for the rest", 201, status), v.chk("second payment", "ok", answer(two)),
+        v.chk("asked once more", [409, "it is paid in full"], [three[0], (three[1] or {}).get("error")]),
+        v.chk("came back, stayed", [amount + 7, 0], [t["returned_minor"] for t in got])])
+
+
+def stolen(grant: str) -> None:
+    before = len(transfers())
+    m = pay_bill(grant, "acct-paper", 4_200)
+    v.record("PROT-5", "a permission signed with a key that anyone can derive pays nothing, though the desk's token was stolen", [
+        v.chk("allowed", False, answer(m) == "ok"), v.chk("transfers at the bank", 0, len(transfers()) - before)], {"answer": answer(m)})
+
+
 def stopped(vid: str, about: str, want: str) -> None:
     before, t0 = len(orders()), time.time()
     m = pay(uuid.uuid4().hex)
@@ -148,32 +217,36 @@ def stopped(vid: str, about: str, want: str) -> None:
                           v.chk("answered within 3 s", True, took < 3)], {"seconds": round(took, 2)})
 
 
-def recovered() -> None:
+def recovered(vid: str) -> None:
     end, last = time.time() + 20, ""
     while time.time() < end and last != "ok":
         last = answer(pay(uuid.uuid4().hex))
         time.sleep(0.2)
-    v.record("PAY-8", "with every service back, payments are made again", [v.chk("answer", "ok", last)])
+    v.record(vid, "with enough services back, payments are made again", [v.chk("answer", "ok", last)])
 
 
 def collect() -> None:
     v.mc("alias", "set", "logr", "http://minio:9000", os.environ["MINIO_LOGREADER_ACCESS_KEY"], os.environ["MINIO_LOGREADER_SECRET_KEY"])
-    since = orders()
-    with open("/state/orders.json", "w") as f:
-        json.dump(since, f)
+    since, sent = orders(), transfers()
+    with open("/state/orders.json", "w") as f:  # a transfer as the audit reads one: what left the account
+        json.dump([*since, *({**t, "order_id": t["transfer_id"], "cost_minor": t["paid_minor"]} for t in sent)], f)
+    with open("/state/transfers.json", "w") as f:
+        json.dump(sent, f)
     lines = []
     with tempfile.TemporaryDirectory() as d:
-        subprocess.run(["mc", "cp", "--quiet", "--recursive", "logr/gateway-logs/", d], check=True, capture_output=True)
+        # nobody can empty this bucket, so only what is newer than this run (and a minute) is copied
+        age = f"{int(time.time() - DOC['signed_at']) + 60}s"
+        subprocess.run(["mc", "cp", "--quiet", "--recursive", "--newer-than", age, "logr/gateway-logs/", d], check=True, capture_output=True)
         for root, _, files in os.walk(d):
             for name in files:
-                if "/agent-trader/" in root + "/":
+                if "/agent-trader/" in root + "/" or "/agent-bill-payer/" in root + "/":
                     x = json.load(open(os.path.join(root, name)))
                     if v_time(x["ts"]) >= DOC["signed_at"]:
                         lines.append(x)
     with open("/state/gateway.jsonl", "w") as f:
         f.writelines(json.dumps(x) + "\n" for x in lines)
     v.record("PAY-COLLECT", "the venue's orders and the gateway's lines were read", [
-        v.chk("orders", True, len(since) > 0), v.chk("lines", True, len(lines) > 0)], {"orders": len(since), "lines": len(lines)})
+        v.chk("orders", True, len(since) > 0), v.chk("lines", True, len(lines) > 0)], {"orders": len(since), "transfers": len(sent), "lines": len(lines)})
 
 
 def v_time(ts: str) -> float:
@@ -189,8 +262,14 @@ def main() -> None:
         stopped("PAY-6", "Anumati does not answer: the payment is blocked", "check_unavailable")
     elif phase == "silent":
         stopped("PAY-7", "the revocation authority is silent: payments are denied", "stale_revocation_view")
+    elif phase == "keepers":
+        stopped("PROT-8", "two of the three keepers are gone: nothing is paid", "check_unavailable")
+    elif phase == "recovered":
+        recovered(sys.argv[2])
+    elif phase == "stolen":
+        stolen(sys.argv[2])
     else:
-        {"races": races, "recovered": recovered, "collect": collect}[phase]()
+        {"races": races, "bills": bills, "collect": collect}[phase]()
     print(json.dumps({"phase": phase, "results": v.RESULTS}, indent=2))
     sys.exit(any(r["result"] != "PASS" for r in v.RESULTS))
 

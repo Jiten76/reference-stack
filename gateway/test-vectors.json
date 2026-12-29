@@ -17,12 +17,19 @@
       "action": "tool_call",
       "upstream": "venue.sandbox.internal",
       "money_moving": true
+    },
+    "pay_bill": {
+      "capability": "bill_pay",
+      "action": "tool_call",
+      "upstream": "bank.sandbox.internal",
+      "money_moving": true
     }
   },
   "principal_map": {
     "agent-docs-helper": "agent:docs-helper",
     "agent-notes-reader": "agent:notes-reader",
-    "agent-trader": "agent:trader"
+    "agent-trader": "agent:trader",
+    "agent-bill-payer": "agent:bill-payer"
   },
   "vectors": [
     {

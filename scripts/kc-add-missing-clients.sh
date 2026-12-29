@@ -1,12 +1,21 @@
 #!/bin/sh
 # Keycloak imports realm-reference.json only when the realm does not exist yet. For a
-# stack created before a client was added to that file, this creates each missing
-# client from the file, its secret taken from the keycloak container's environment
+# stack created before a client or a scope was added to that file, this creates each missing
+# one from the file, its secret taken from the keycloak container's environment
 # (the variable the file's placeholder names). Existing clients are left as they are.
 set -eu
 cd "$(dirname "$0")/.."
 kc() { docker compose exec -T keycloak /opt/keycloak/bin/kcadm.sh "$@"; }
 docker compose exec -T keycloak sh -c '/opt/keycloak/bin/kcadm.sh config credentials --server http://127.0.0.1:8080 --realm master --user admin --password "$KC_BOOTSTRAP_ADMIN_PASSWORD"' >/dev/null 2>&1
+# the scopes first: a client that names a missing one is created without it
+for name in $(python3 -c 'import json; print(" ".join(s["name"] for s in json.load(open("keycloak/realm-reference.json"))["clientScopes"]))'); do
+  if kc get client-scopes -r reference --fields name 2>/dev/null | grep -q "\"$name\""; then
+    echo "present: $name"; continue
+  fi
+  python3 -c 'import json,sys; print(json.dumps([s for s in json.load(open("keycloak/realm-reference.json"))["clientScopes"] if s["name"]==sys.argv[1]][0]))' "$name" |
+    docker compose exec -T keycloak /opt/keycloak/bin/kcadm.sh create client-scopes -r reference -f - >/dev/null
+  echo "created: $name"
+done
 for id in $(python3 -c 'import json; print(" ".join(c["clientId"] for c in json.load(open("keycloak/realm-reference.json"))["clients"]))'); do
   if kc get clients -r reference -q clientId="$id" --fields clientId 2>/dev/null | grep -q "\"$id\""; then
     echo "present: $id"; continue

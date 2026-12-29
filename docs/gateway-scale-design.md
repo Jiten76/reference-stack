@@ -29,7 +29,7 @@ single process gets for free:
 2. **Acknowledgements name the triggering call's log line** through a span index held
    in one process's memory. A call handled by process A cannot be named by process B.
 3. **Money-moving calls must reach one decider.** Anumati: each region has exactly one
-   decider process, a single writer of that region's state and log. Any number of
+   decider in charge, a single writer of that region's state and log (others may stand by). Any number of
    gateways may call it; two deciders for one region would split the ledger and break
    caps, velocity and replay protection. Replay protection lives in each region's own
    state, so a retry must reach the same region as its first attempt.

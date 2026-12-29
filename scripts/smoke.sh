@@ -1,7 +1,7 @@
 #!/bin/sh
 # Bring the stack up and run every smoke check and every gateway vector. Writes one report
 # to results/local/. Exit 1 if any check fails. PENDING checks do not fail the run, and are
-# never PASS. Takes about 8 minutes: the expired-token vector waits for a real expiry.
+# never PASS. Takes about 12 minutes: the expired-token vector waits for a real expiry.
 set -eu
 cd "$(dirname "$0")/.."
 [ -e .env ] || sh scripts/gen-env.sh
@@ -14,7 +14,7 @@ export GATEWAY_RUN
 # instructions it believes are standing are the ones this gateway state holds.
 YUKTI_RUN="$GATEWAY_RUN"
 export YUKTI_RUN
-# Anumati gets a fresh decision log, revocation file and grants for the same run.
+# Anumati gets fresh logs, bills and permissions; its keys stay for the same run.
 ANUMATI_RUN="$GATEWAY_RUN"
 export ANUMATI_RUN
 # Two steps. First everything the gateway needs, including the one-shot MinIO setup,
@@ -23,9 +23,10 @@ export ANUMATI_RUN
 # one-shot setup and left it Created, never started (seen 2026-12-21).
 docker compose up -d --wait postgres keycloak minio yukti collector upstream >/dev/null
 docker compose up --exit-code-from minio-init minio-init >/dev/null
-docker compose up --exit-code-from grants grants >/dev/null
-docker compose up -d --wait --no-deps authority >/dev/null
-docker compose up -d --wait --no-deps decider >/dev/null
+docker compose up --exit-code-from keys keys >/dev/null
+docker compose up -d --wait --no-deps authority keeper-1 keeper-2 keeper-3 notary-1 notary-2 notary-3 >/dev/null
+sh scripts/start-deciders.sh
+docker compose up -d --wait --no-deps bills >/dev/null
 docker compose up -d --wait --no-deps gateway >/dev/null
 GATEWAY_ADDR=$(docker compose port gateway 8090)
 export GATEWAY_ADDR
@@ -157,7 +158,7 @@ d["checks"].append({"id": "CONTRACT-1", "proves": c1.get("about", "Anumati contr
 p1 = load("pool1.json")
 d["checks"].append({"id": "POOL-1", "proves": p1.get("about", "worker restart"), "result": p1.get("result", "FAIL"),
                     "detail": {k: p1[k] for k in ("checks", "observed", "error") if p1.get(k)}})
-for name in ("vectors-main.json", "fault1.json", "yk1.json", "yk2.json", "pay-races.json", "pay-load.json", "pay-paused.json", "pay-silent.json", "pay-recovered.json", "pay-collect.json", "vectors-ydown.json", "vectors-yback.json", "vectors-expired.json"):
+for name in ("vectors-main.json", "fault1.json", "yk1.json", "yk2.json", "pay-races.json", "pay-load.json", "pay-paused.json", "pay-silent.json", "pay-recovered.json", "pay-bills.json", "pay-stolen.json", "pay-keepers.json", "pay-keepersback.json", "pay-restarted.json", "prot-host.json", "pay-collect.json", "prot-outside.json", "vectors-ydown.json", "vectors-yback.json", "vectors-expired.json"):
     v = load(name)
     if "results" not in v:
         d["checks"].append({"id": name, "proves": "the vector phase ran", "result": "FAIL", "detail": v.get("error")})
@@ -168,6 +169,9 @@ for name in ("vectors-main.json", "fault1.json", "yk1.json", "yk2.json", "pay-ra
 a = load("pay-audit.json")
 d["checks"].append({"id": "PAY-AUDIT", "proves": "every order at the venue has its own proven receipt for exactly that order, within the caps, and the gateway's log agrees",
                     "result": "PASS" if a.get("pass") is True and a.get("orders_matched", 0) > 100 else "FAIL", "detail": a})
+b = load("pay-life.json")
+d["checks"].append({"id": "PAY-LIFE", "proves": "every bill is paid in full and once by the bank's own list, or named",
+                    "result": "PASS" if b.get("pass") is True and len(b.get("bills", ())) == 2 else "FAIL", "detail": b})
 d["gateway_run"] = run
 d["gateway_processes"] = int(os.environ.get("GATEWAY_PROCESSES", "2"))
 d["summary"] = {s: sum(c["result"] == s for c in d["checks"]) for s in ("PASS", "FAIL", "PENDING")}

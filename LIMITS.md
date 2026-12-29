@@ -2,8 +2,8 @@
 
 Reference stack, production-equivalent components, laboratory scale. Not production.
 
-- **One machine.** Apart from the tests in `prodlab/`, every component runs as one container on one host. There is no high
-  availability, no replication and no failover. Results describe this machine only.
+- **One machine.** Apart from the tests in `prodlab/`, every component runs on one host. Only Anumati's deciders and keepers have more than
+  one copy, and they share that host. Results describe this machine only.
 - **Laboratory retention.** The `gateway-logs` and `independent-logs` buckets use MinIO
   Object Lock in compliance mode with a 1-day default retention (`LAB_RETENTION`).
   Compliance mode is real: the smoke test shows that neither the log writer nor the root
@@ -26,21 +26,32 @@ Reference stack, production-equivalent components, laboratory scale. Not product
   copy instructs it, and Yukti checks each instruction against the gateway's own log.
   Yukti finds later calls through the gateway's span copies, so a call the gateway did
   not copy to Yukti is not checked against an instruction.
-- **Payments go to a simulated venue.** Anumati's decider judges every payment and the tests
+- **Payments go to a simulated venue and a simulated bank.** Anumati's decider judges every payment and the tests
   kill and pause its parts, but no real bank, exchange or sandbox account is behind them.
-  The venue executes every order it gets, twice if asked twice, so a double payment shows.
-- **The payment keys are lab keys.** Grants, revocations and receipts are signed with keys
-  that anyone can derive from Anumati's source. The gateway trusts its decider because of
-  the network and a token; it checks the receipt's hash, not a signature. The traffic
-  between them is plain HTTP inside the control network.
-- **This stack runs one decider, on one machine.** While it is down or restarting, payments are
-  blocked. Anumati can fail over to a second machine, and the gateway takes several addresses,
-  but `compose.yaml` does not use it yet: it needs an Anumati that is not published. Grants
-  are read when the decider starts.
-- **A tricked agent can still place bad orders within its limit.** Here an agent's grant names
-  markets and amounts, not what the order is for. For bank transfers and wallet payments
-  Anumati has a bills desk that signs one grant for each bill (its decision 0028). This stack
-  has no bank, so it does not use the desk.
+  The venue executes every order it gets, twice if asked twice, so a double payment shows. The
+  bank takes two transfers with one id as one, as real ones with such an id do.
+- **The keys are files in Docker volumes.** The first start makes a key for the person, the
+  revocation service, the bills desk and each notary, and each service gets only its own. But
+  whoever controls this computer can read all of them. In real use the person's key is not on
+  this machine at all. The gateway trusts its decider because of the network and a token; it
+  checks the receipt's hash, not a signature. The traffic between them is plain HTTP inside
+  the control network.
+- **The notaries are not independent here.** Three of them sign what they see of the logs, and
+  the outside audit finds a changed history. All three run on the computer of the person they
+  should watch. They prove something about an operator only when other people run them.
+- **Two deciders and three keepers on one machine.** They survive a killed process, not the
+  loss of the machine. The permissions that the person signed are read when a decider starts;
+  bills are read while it runs.
+- **The lab's permissions run out after 7 days.** They are signed on the first start. After that
+  every payment is denied until `ANUMATI_RUN` names a new run. The gateway remembers the last
+  decision it saw, so give it a new `GATEWAY_RUN` as well.
+  Services of another run cannot write into the new one: their tokens end in the run's name.
+- **A tricked agent can still place bad orders within its limit.** The bills desk covers bank
+  transfers: one permission for each bill. An order has no bill, so there an agent's grant names
+  markets and amounts, not what the order is for. The desk does not tell a false bill from a
+  true one.
+- **Payments made before the protections were added are not carried over.** The new services
+  keep their own logs and believe only the new keys. The old volume stays as it is.
 - **An old copy of the decisions is found only by a gateway that remembers a newer one.** Each
   gateway keeps the last decision it saw. If all of them lose their disks as well, a decider
   put back from an old backup is not noticed.
@@ -116,5 +127,5 @@ Reference stack, production-equivalent components, laboratory scale. Not product
   that Yukti 0.8.0 serves, and this stack pins the published Yukti 0.7.1. So here a leak is
   judged after it left, as before. The check runs in `prodlab/`, on Yukti 0.8.0.
 - A payment whose answer was lost is sent again only if its tool names how long the venue
-  takes two payments with one id as one (`same_id_is_one_payment_s`). No tool here does, so
-  a person has to look.
+  takes two payments with one id as one (`same_id_is_one_payment_s`). The simulated bank
+  does. The venue does not, so there a person has to look.

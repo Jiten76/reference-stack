@@ -3,7 +3,7 @@
 # container's /tmp and is discarded after signing; only the CA certificate is shared
 # (volume labca), for the gateway to trust.
 set -eu
-NAMES="notes.app.internal api.sanctioned.internal policy.corp.example venue.sandbox.internal ${EXTRA_NAMES:-}"
+NAMES="notes.app.internal api.sanctioned.internal policy.corp.example venue.sandbox.internal bank.sandbox.internal ${EXTRA_NAMES:-}"
 cd /tmp
 openssl req -x509 -newkey rsa:2048 -nodes -days 2 -keyout ca.key -out ca.pem \
   -subj "/CN=refstack lab CA" \

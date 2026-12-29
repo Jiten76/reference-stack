@@ -12,6 +12,11 @@ The venue (venue.sandbox.internal, POST /orders) executes every order it receive
 repeated client_order_id included: a double payment must show, not be hidden by the venue.
 Market SYNTH-LOST executes and hangs up without an answer; SYNTH-SLOW executes and answers
 after 7 s, later than the gateway waits. GET :8081/orders is the venue's own record.
+
+The bank (bank.sandbox.internal, POST /transfers) takes two transfers with one
+client_order_id as one, as banks with an idempotency key do. It sends back the first transfer
+of each amount to the payee acct-returned. GET :8081/transfers (with ?client_order_id=) is its
+own record, for whoever has BANK_READ_TOKEN.
 """
 import json
 import os
@@ -26,6 +31,21 @@ ARRIVALS: deque[dict] = deque(maxlen=int(os.environ.get("ARRIVALS_KEEP", "0")) o
 PATHS = open("/tmp/arrivals", "a+", buffering=1)  # noqa: SIM115 - open as long as this runs
 LOCK = threading.Lock()
 ORDERS: list[dict] = []
+TRANSFERS: list[dict] = []
+BANK_READ_TOKEN = os.environ.get("BANK_READ_TOKEN", "")
+
+
+def transfer(t: dict) -> dict:
+    with LOCK:
+        for had in TRANSFERS:
+            if had["client_order_id"] == t["client_order_id"]:
+                return had
+        back = t["payee"] == "acct-returned" and not any(
+            (had["payee"], had["paid_minor"]) == (t["payee"], t["amount_minor"]) for had in TRANSFERS)
+        TRANSFERS.append({"transfer_id": f"B{len(TRANSFERS) + 1}", "client_order_id": t["client_order_id"], "payee": t["payee"],
+                          "direction": "credit", "currency": "USD", "paid_minor": t["amount_minor"],
+                          "returned_minor": t["amount_minor"] if back else 0, "final": True, "at": time.time()})
+        return TRANSFERS[-1]
 
 
 class Upstream(BaseHTTPRequestHandler):
@@ -62,6 +82,8 @@ class Upstream(BaseHTTPRequestHandler):
             if order["market"] == "SYNTH-SLOW":
                 time.sleep(7.0)
             answer["order"] = order
+        if host == "bank.sandbox.internal" and self.command == "POST" and self.path == "/transfers":
+            answer["transfer"] = transfer(json.loads(sent))
         body = json.dumps(answer).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
@@ -87,6 +109,18 @@ class Control(BaseHTTPRequestHandler):
                     count = len(ARRIVALS)
             body = json.dumps({"count": count}).encode()
             self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        if urlsplit(self.path).path == "/transfers":
+            known = bool(BANK_READ_TOKEN) and self.headers.get("Authorization") == f"Bearer {BANK_READ_TOKEN}"
+            wanted = parse_qs(urlsplit(self.path).query).get("client_order_id", [None])[0]
+            with LOCK:
+                body = json.dumps({"transfers": [t for t in TRANSFERS if wanted in (None, t["client_order_id"])]} if known
+                                  else {"error": "a credential of the account's owner is needed"}).encode()
+            self.send_response(200 if known else 401)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
