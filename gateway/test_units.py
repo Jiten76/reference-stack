@@ -515,6 +515,21 @@ class Payments(unittest.TestCase):
         self.pay(meta={**self.META, "anumati/idempotency-key": "s-9"})
         self.assertEqual(len(self.sent), 4)
 
+    def test_a_bank_payment_under_the_grant_of_one_bill_needs_only_a_table_entry(self):
+        tool = {"capability": "order_submit", "action": "tool_call", "upstream": "bank.sandbox.internal", "money_moving": True,
+                "arguments": {"payee": "^[a-z0-9-]{1,64}$", "amount_minor": [1, 1000000]},
+                "request": {"method": "POST", "path": "/transfers", "body": "arguments"},
+                "payment": {"action": {"rail": "ach", "venue": "bank.sandbox.internal", "currency": "USD", "direction": "credit", "payee_class": "supplier"},
+                            "from": {"payee": "payee"}, "amount_minor": ["amount_minor"], "idempotency_field": "reference"}}
+        args = {"payee": "acct-1", "amount_minor": 5000}
+        with mock.patch.dict(gw.TOOLS, {"pay_bill": tool}):
+            gw.tools_call("Bearer t", {"name": "pay_bill", "arguments": args, "_meta": self.META})
+            self.edit = lambda r: self.reseal({**r, "action": {**r["action"], "payee": "acct-2"}})
+            gw.tools_call("Bearer t", {"name": "pay_bill", "arguments": args, "_meta": {**self.META, "anumati/idempotency-key": "k-2"}})
+        a = self.asked[0][1]["action"]
+        self.assertEqual((a["rail"], a["payee"], a["amount_minor"], a["grant"]), ("ach", "acct-1", 5000, "9" * 64))
+        self.assertEqual(self.sent, [(args, a["action_id"])], "a receipt for another payee must send nothing")
+
     def test_an_argument_nobody_judges_is_refused_before_anumati(self):
         bad = [{**self.ARGS, "notional": 10**9}, {**self.ARGS, "client_order_id": "x"}, {**self.ARGS, "qty": "3"}, {**self.ARGS, "qty": 3.0},
                {**self.ARGS, "qty": True}, {**self.ARGS, "qty": -3}, {**self.ARGS, "qty": 0}, {k: v for k, v in self.ARGS.items() if k != "side"}]

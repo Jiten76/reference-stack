@@ -37,6 +37,10 @@ Reference stack, production-equivalent components, laboratory scale. Not product
   blocked. Anumati can fail over to a second machine, and the gateway takes several addresses,
   but `compose.yaml` does not use it yet: it needs an Anumati that is not published. Grants
   are read when the decider starts.
+- **A tricked agent can still place bad orders within its limit.** Here an agent's grant names
+  markets and amounts, not what the order is for. For bank transfers and wallet payments
+  Anumati has a bills desk that signs one grant for each bill (its decision 0028). This stack
+  has no bank, so it does not use the desk.
 - **An old copy of the decisions is found only by a gateway that remembers a newer one.** Each
   gateway keeps the last decision it saw. If all of them lose their disks as well, a decider
   put back from an old backup is not noticed.
