@@ -530,6 +530,33 @@ class Payments(unittest.TestCase):
         self.assertEqual((a["rail"], a["payee"], a["amount_minor"], a["grant"]), ("ach", "acct-1", 5000, "9" * 64))
         self.assertEqual(self.sent, [(args, a["action_id"])], "a receipt for another payee must send nothing")
 
+    def test_a_payment_that_may_not_have_left_is_sent_again_only_when_that_is_safe(self):
+        first = {}
+
+        def replayed(stands=True, age_s=0, **other):
+            def edit(r):
+                early = {**r, "action": {**r["action"], **other}, "decided_at": {"t_us": time.time_ns() // 1000 - int(age_s * 1e6)}}
+                self.more = {"earlier": {"receipt": self.reseal(early), "stands": stands}}
+                first["id"] = self.more["earlier"]["receipt"]["receipt_id"]
+                return self.reseal({**r, "decision": "deny", "reason_code": "replayed"})
+            return edit
+        spec = {**gw.TOOLS["submit_order"], "payment": {**gw.TOOLS["submit_order"]["payment"], "same_id_is_one_payment_s": 3600}}
+        cases = [("allowed before, still permitted", replayed(), 1), ("withdrawn since", replayed(stands=False), 0), ("no clear word", replayed(stands=1), 0),
+                 ("the venue may have forgotten it", replayed(age_s=3601), 0), ("from the future", replayed(age_s=-60), 0), ("another payment", replayed(amount_minor=1), 0)]
+        for what, edit, sent in cases:
+            self.edit = edit
+            with mock.patch.dict(gw.TOOLS, {"submit_order": spec}):
+                before = len(self.sent)
+                got = self.pay()
+            self.assertEqual(len(self.sent) - before, sent, what)
+            if sent:
+                self.assertEqual((self.lines[-1]["anumati"]["verdict"], self.lines[-1]["anumati"]["receipt_id"]), ("allow", first["id"]))
+            else:
+                self.assertTrue(got["_meta"]["gateway/outcome_unknown"], what)
+        self.edit = replayed()
+        self.pay()
+        self.assertEqual(len(self.sent), 1, "without the venue's promise in the tool table nothing goes twice")
+
     def test_an_argument_nobody_judges_is_refused_before_anumati(self):
         bad = [{**self.ARGS, "notional": 10**9}, {**self.ARGS, "client_order_id": "x"}, {**self.ARGS, "qty": "3"}, {**self.ARGS, "qty": 3.0},
                {**self.ARGS, "qty": True}, {**self.ARGS, "qty": -3}, {**self.ARGS, "qty": 0}, {k: v for k, v in self.ARGS.items() if k != "side"}]

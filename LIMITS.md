@@ -115,3 +115,6 @@ Reference stack, production-equivalent components, laboratory scale. Not product
 - **The data flow check is off in the main stack.** Gateway 0.4 has it, but it needs the list
   that Yukti 0.8.0 serves, and this stack pins the published Yukti 0.7.1. So here a leak is
   judged after it left, as before. The check runs in `prodlab/`, on Yukti 0.8.0.
+- A payment whose answer was lost is sent again only if its tool names how long the venue
+  takes two payments with one id as one (`same_id_is_one_payment_s`). No tool here does, so
+  a person has to look.

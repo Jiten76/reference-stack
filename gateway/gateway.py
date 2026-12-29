@@ -156,6 +156,9 @@ for _name, _t in TOOLS.items():
         # an argument the payment does not carry would reach the venue unjudged
         if not _p.get("idempotency_field") or not _p.get("amount_minor") or _named != set(_t["arguments"]) or _t["upstream"] == "by-argument":
             raise SystemExit(f"tool {_name!r} moves money: its payment must name every argument, and one fixed venue")
+        # for how long the venue is known to take two payments with one id as one; without it none is sent twice
+        if type(_p.get("same_id_is_one_payment_s", 0)) is not int or not 0 <= _p.get("same_id_is_one_payment_s", 0) <= 90 * 86400:
+            raise SystemExit(f"tool {_name!r}: same_id_is_one_payment_s must be whole seconds, at most 90 days")
 if ANUMATI_URL and not ANUMATI_TOKEN:
     raise SystemExit("GATEWAY_ANUMATI_TOKEN is needed with GATEWAY_ANUMATI_URL")
 for azp, principal in PRINCIPAL_MAP.items():
@@ -1520,6 +1523,21 @@ def payment_action(spec: dict[str, Any], args: dict[str, Any], principal: str, k
             **{field: args[name] for field, name in p["from"].items()}, "amount_minor": amount}
 
 
+def may_go_again(earlier: Any, action: dict[str, Any], spec: dict[str, Any], now_us: int) -> dict[str, Any] | None:
+    """The first receipt of a payment that was allowed and may never have left (Anumati, decision 0029).
+
+    Only if its permission still stands, it is this exact payment, and the venue still takes a
+    second one with this id as the first."""
+    window = spec["payment"].get("same_id_is_one_payment_s", 0)
+    if not window or not isinstance(earlier, dict) or earlier.get("stands") is not True:
+        return None
+    receipt = earlier.get("receipt")
+    if usable_receipt(receipt, action) or receipt["decision"] != "allow":
+        return None
+    at = (receipt.get("decided_at") or {}).get("t_us")
+    return receipt if type(at) is int and 0 <= now_us - at < window * 1_000_000 else None
+
+
 def usable_receipt(receipt: Any, action: dict[str, Any]) -> str | None:
     """Why this is not a decision on exactly this payment, or None if it is."""
     if not isinstance(receipt, dict) or receipt.get("schema") != RECEIPT_SCHEMA:
@@ -1569,8 +1587,8 @@ SEEN = SeenDecisions(os.path.join(STATE_DIR, "anumati.db"))
 _DECIDER = [0]  # which address answered last
 
 
-def ask_anumati(action: dict[str, Any]) -> tuple[dict[str, Any] | None, str]:
-    """The receipt for this payment, or None and why there is none.
+def ask_anumati(action: dict[str, Any]) -> tuple[dict[str, Any] | None, str, Any]:
+    """The receipt for this payment, or None and why there is none; and what is said of an earlier one.
 
     A region has one decider in charge and may have others standing by: the addresses in
     ``GATEWAY_ANUMATI_URL``, comma separated. The next one is asked only if this one cannot have
@@ -1580,7 +1598,7 @@ def ask_anumati(action: dict[str, Any]) -> tuple[dict[str, Any] | None, str]:
     """
     urls = [u.strip().rstrip("/") for u in ANUMATI_URL.split(",") if u.strip()]
     if not urls:
-        return None, "no decider is configured"
+        return None, "no decider is configured", None
     why = ""
     for _ in urls:
         n = _DECIDER[0] % len(urls)
@@ -1602,16 +1620,16 @@ def ask_anumati(action: dict[str, Any]) -> tuple[dict[str, Any] | None, str]:
                 _DECIDER[0] = n + 1
                 continue
             if r.status != 200:
-                return None, f"HTTP {r.status}: {str(doc.get('error'))[:200]}"
+                return None, f"HTTP {r.status}: {str(doc.get('error'))[:200]}", None
             SEEN.keep(doc.get("log"))
             problem = usable_receipt(doc.get("receipt"), action)
-            return (None, problem) if problem else (doc["receipt"], "")
+            return (None, problem, None) if problem else (doc["receipt"], "", doc.get("earlier"))
         except Exception as exc:
             _DECIDER[0] = n + 1  # for the next payment; this one may have been decided
-            return None, f"{type(exc).__name__}: {exc}"
+            return None, f"{type(exc).__name__}: {exc}", None
         finally:
             conn.close()
-    return None, why
+    return None, why, None
 
 
 # ------------------------------------------------------------------ the inline path (section 1)
@@ -1740,7 +1758,9 @@ def tools_call(auth: str | None, params: dict[str, Any]) -> tuple[int, dict[str,
                 block("invalid_arguments")
             else:
                 payment = payment_action(spec, args, principal, key, grant, time.time_ns() // 1000)
-                receipt, why = ask_anumati(payment)
+                receipt, why, earlier = ask_anumati(payment)
+                if receipt is not None and receipt["reason_code"] == "replayed":
+                    receipt = may_go_again(earlier, payment, spec, time.time_ns() // 1000) or receipt
                 if receipt is None:
                     block("check_unavailable")
                     log(f"{rid} check_unavailable: {why}")
