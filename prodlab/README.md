@@ -14,6 +14,20 @@ PYTHONPATH=$YUKTI_SRC <yukti>/.venv/bin/python prodlab/scale.py   # no lab neede
 `FLOW_GUARD=off` starts the gateways without the check. The leak tests must then fail; if
 they pass, they test nothing.
 
+## One attack through everything
+
+`whole/` adds Anumati and Sakshi: agents that read, share files, send and pay through two
+gateways while parts are killed, some of them lying about it and some going around the gateway.
+A separate judge compares what arrived with what each tool recorded. The rules were written
+before the first run, and [whole/RULES.md](whole/RULES.md) lists what it found.
+
+```bash
+cd prodlab
+export YUKTI_SRC=<yukti>/src ANUMATI_DIR=<anumati> PYTHONPATH=<sakshi>/src:<anumati>/src:.
+<yukti>/.venv/bin/python -m whole.drive run --seed 1 --seconds 30
+<yukti>/.venv/bin/python -m whole.drive remove --seed 3 --seconds 14   # one safeguard at a time
+```
+
 ## Yukti on separate hosts
 
 ```bash

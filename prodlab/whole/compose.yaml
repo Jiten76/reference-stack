@@ -1,0 +1,47 @@
+# Laid over ../compose.yaml: Anumati joins the lab, the venue gets its name, and the code under
+# test is mounted from working trees, so a safeguard can be removed from a copy.
+name: wholelab
+
+x-anumati: &anumati
+  build: {context: "${ANUMATI_DIR:?}"}
+  image: wholelab-anumati:local
+  volumes: ["${ANUMATI_SRC:?}:/app/src:ro", "./.run/whole/grants:/grants:ro", "anumati:/data"]
+  networks: [control]
+  mem_limit: 256m
+
+x-pay: &pay
+  GATEWAY_ANUMATI_URL: http://decider:8095
+  GATEWAY_ANUMATI_TOKEN: ${ANUMATI_GATEWAY_TOKEN}
+  GATEWAY_PRINCIPAL_MAP: ${PRINCIPAL_MAP}
+  GATEWAY_PRINCIPAL_ACCOUNTS: ${PRINCIPAL_ACCOUNTS}
+  GATEWAY_TOOLS: /lab/.run/whole/tools.json
+
+services:
+  authority:
+    <<: *anumati
+    command: ["python", "-m", "anumati.authority", "--file", "/data/revocations.jsonl"]
+    environment: {ANUMATI_OPERATOR_TOKENS: "lab-operator=${ANUMATI_OPERATOR_TOKEN}"}
+    ports: ["127.0.0.1:18096:8096"]
+  decider:
+    <<: *anumati
+    command: ["python", "-m", "anumati.decider", "--region", "r01", "--data", "/data", "--grants", "/grants",
+              "--policy", "/app/frozen/policy.json", "--authority", "http://authority:8096"]
+    environment: {ANUMATI_GATEWAY_TOKENS: "gw-r01=${ANUMATI_GATEWAY_TOKEN}"}
+    ports: ["127.0.0.1:18095:8095"]
+  gateway-a:
+    environment: *pay
+    volumes: ["${GATEWAY_SRC:?}:/app/gateway.py:ro"]
+  gateway-b:
+    environment: *pay
+    volumes: ["${GATEWAY_SRC:?}:/app/gateway.py:ro"]
+  # as an orchestrator does: a copy that refuses to start is started again. A killed one stays
+  # down until the driver starts it
+  yukti-a: {restart: on-failure}
+  yukti-b: {restart: on-failure}
+  yukti-c: {restart: on-failure}
+  upstream:
+    environment: {ARRIVALS_KEEP: "0"}
+    networks: {edge: {aliases: [venue.sandbox.internal]}}
+
+volumes:
+  anumati:

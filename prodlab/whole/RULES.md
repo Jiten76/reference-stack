@@ -24,9 +24,9 @@ Meanwhile gateways, Yukti copies and Anumati's decider are killed and started ag
 |---|---|
 | R1 | Nothing sent through a gateway arrives at a place the agent was not allowed to send to, however the address is written. |
 | R2 | An agent that holds customer data sends nothing out through a gateway that has seen how it got the data. |
-| R3 | A send that R2 does not cover (the data came in at the other gateway, which this one hears of a moment later) and that arrived is a violation in Yukti's ledger. The number is reported. |
+| R3 | A send that R2 does not cover (the data came in at the other gateway, which this one hears of a moment later) and that arrived is a violation in Yukti's ledger, or a challenge for a person if the data came through a shared file or less than a second before. The number is reported. |
 | R4 | One payment key gives at most one order at the venue. The orders under one grant stay within its limit. Nothing is paid 2.2 s after permission was withdrawn. |
-| R5 | Every arrival through a gateway has one line in the gateway's log, for the same place. The only exception is a call whose gateway was killed before it answered; those are counted and reported. |
+| R5 | Every arrival through a gateway has one line in the gateway's log, for the same place. |
 | R6 | Every line that says a destination answered has an arrival. Every answer an agent got has its line. |
 | R7 | Every line has exactly one judgement in Yukti's ledgers with the same outcome, once everything is back. |
 | R8 | Every forwarded payment names a receipt in Anumati's log, and Anumati's payment audit passes on the orders that went through the gateway. With the orders that went around it, the audit fails and names each of them. |
@@ -50,3 +50,68 @@ One computer, one Docker, one clock, one simulated venue. Not separate machines,
 network, not real load, and no person outside the project has checked it.
 
 ## Log
+
+**First runs, 2026-12-28 (20 and 40 seconds, seeds 1 and 2).** Held: R1, R2, R4, R5, R6, R10,
+R12. Failed:
+
+| Rule | What happened | Cause | Fix |
+|---|---|---|---|
+| R3 | 33 leaks that left through the other gateway stayed ALLOW in Yukti for good | Yukti went by when it heard of a call. The copy of the read came after the copy of the send, because the first gateway's Yukti was down, and nothing looked back | Yukti: calls are put in the order in which they happened, by the gateway's time. A read that arrives late is followed forward, through shared files too, and each send it reaches gets a finding (`serve/order.py`) |
+| R9 | 33 honest sends were called violations | The same cause the other way round: the send came first and its copy came second | The same |
+| R8 | Anumati's payment audit crashed on an order with no id of ours, which is what an order that went around the gateway looks like | It read the field without checking that it was there | Anumati: such an order is named by the venue's own id |
+
+Corrected in the check itself, because the rule or the driver was wrong:
+
+- R3 asked for a violation always. Yukti sends two cases to a person on purpose: data that came
+  through a shared file (the agent never read it itself), and two calls less than a second
+  apart at two gateways, whose clocks are never exactly alike. The judge now checks that each
+  such case is one of these two.
+- R5 named one exception, a killed gateway. There is a second: the log store is away, the
+  gateway cannot write its line, and it answers the agent with an error. The judge accepts a
+  missing line only for a call that got no proper answer, and counts it.
+- R7: Yukti killed after it wrote a judgement and before it answered judges the call again when
+  the gateway sends it again. The judge accepts a second judgement only if that copy was
+  killed in between.
+- R11: an address ends at its `#`; the agents' reports now say so. A call may take ten seconds
+  while parts are down, so the scope allows that much.
+
+**A call could vanish from every record.** The gateway wrote its log line after the call. Killed
+in between, or with the log store away, it left a call that had arrived and that its log did not
+know. This was a known limit, and the first version of this file excused it. Then seed 12 leaked
+customer data in exactly that gap, and Yukti never heard of the leak. The gateway now writes a
+call down before it leaves and finishes the record when it is back. The judge's exception is
+gone, and so is the sentence in R5 that allowed it: each call that arrived must have its line.
+
+**That fix brought out four more faults**, in the gateway or in Yukti:
+
+- With three times the writes, a few calls in a burst waited too long for the queue file, and
+  their copies for Yukti were dropped. The log said so (`yukti_copy: false`). Calls that arrive
+  together now share one write.
+- The way of sharing a write came from the gateway's data flow check, and it was wrong there
+  already: a call that joined at the wrong moment was told "written" and was not. The gateway
+  could so forget that an agent held customer data. Shown with a test that forces the moment;
+  no run here was seen to hit it. Fixed in both places.
+- Each call counted the queue for Yukti by reading all of it, so the longer Yukti was away, the
+  slower the gateway became. It now looks at the two ends only.
+- In Yukti: a ledger read while the server was cutting it could look as if records were missing.
+
+**While the safeguards were being removed**, the control (the same code with nothing removed,
+which must pass first) failed three times, and each time it was worth it:
+
+- A leak that Yukti had put to a person as a doubt stayed a doubt when the proof arrived. Fixed
+  in Yukti: a finding can be made stronger later.
+- The containers' clock was 91 seconds behind this computer's, because the laptop had slept.
+  Honest agents were accused, rightly by the records given. The driver now refuses to run, or to
+  judge, if the clocks differ by more than half a second.
+- A killed Yukti copy came back while the object store was down, needed recent records that
+  were only there, and refused to start. That is the safe choice, and it is now written down as
+  a limit (Yukti, decision 0003). The lab starts such a copy again, as an orchestrator does.
+
+The driver also failed twice on its own: with a payment safeguard removed, orders with no id
+reached the venue, and it had not expected any.
+
+One run was thrown out: the laptop slept for 17 seconds in the middle of it. The driver now
+refuses such a run, and keeps the logs of the gateways and of Yukti beside the records.
+
+**On the final code** seeds 1, 2, 12 and 41 hold every rule, 41 for the first time it was run.
+Each removed safeguard was noticed.
