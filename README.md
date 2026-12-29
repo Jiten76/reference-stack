@@ -42,8 +42,8 @@ python3 scripts/bench_scale.py 1,2,4 6000 32 4                          # pool s
 The smoke run uses a pool of 2 workers; set `GATEWAY_PROCESSES` to change it.
 
 To see that these checks would notice a missing protection, `python3 scripts/protections_off.py`
-switches off one at a time on a stack that the smoke run has started, and a check has to fail each
-time. It replaces the running Anumati services and removes its own when it is done; run the smoke
+switches off one at a time on a stack that the smoke run has started, and exactly the expected checks
+have to fail each time. It replaces the running Anumati services and removes its own when it is done; run the smoke
 script again to have them back.
 
 If your `.env` is older than 28 December 2026, run `sh scripts/gen-env.sh` once. It adds the new

@@ -2,8 +2,8 @@
 # Payments through a running stack while its parts are killed, paused and stopped, then the
 # audits from separate records. Writes one report per phase into the directory given. About
 # five minutes. Needs GATEWAY_RUN, YUKTI_RUN and ANUMATI_RUN as smoke.sh sets them. The rules are
-# in docs/protected-payments.md. ONLY names the steps to run: load faults bills keepers restart
-# audits. All of them if it is unset.
+# in docs/protected-payments.md. ONLY names the steps to run: races load faults bills keepers
+# restart audits. All of them if it is unset. The audits need races, which withdraws a permission.
 set -u
 cd "$(dirname "$0")/.."
 out=$1
@@ -34,9 +34,9 @@ print(json.load(urllib.request.urlopen('http://127.0.0.1:8095/healthz', timeout=
 }
 public_keys() { docker compose exec -T decider-1 sh -c 'cat /public/keys/*.pub' 2>/dev/null; }
 
-want() { case " ${ONLY:-load faults bills keepers restart audits} " in *" $1 "*) ;; *) return 1 ;; esac; }
+want() { case " ${ONLY:-races load faults bills keepers restart audits} " in *" $1 "*) ;; *) return 1 ;; esac; }
 
-[ -n "${SKIP_RACES:-}" ] || phase races races
+if want races; then phase races races; fi
 
 # While 16 agents pay: a keeper and a notary are lost, the decider in charge is killed twice,
 # and a gateway worker once.

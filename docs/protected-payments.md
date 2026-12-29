@@ -39,6 +39,48 @@ The bank's and the venue's own lists decide what was paid, not an agent and not 
 
 Then each protection is switched off, one at a time, and at least one rule has to fail.
 
+## Results, 29 December 2026
+
+One Mac, Docker with 8 GB. The smoke run passed: 92 checks, none failed, none pending.
+
+- 16 agents paid for 40 s while a keeper, a notary, the decider in charge (twice) and a gateway worker
+  were killed. The venue had 8,682 orders after the run. With the three bank transfers, each of the
+  8,685 had its own proven receipt, and none was paid twice.
+- Every notary had seen all 8,859 decisions. The outside audit found nothing in the untouched files,
+  and each of the five changes an operator made to a copy.
+
+| Switched off | What failed |
+|---|---|
+| nothing | nothing, 22 checks |
+| the deciders tell the notaries | P9, P10 |
+| the revocation authority's own key | P9, and the audit of unchanged copies |
+| the bills desk's own key | P5, P9, and the audit of unchanged copies |
+| one permission for each bill | P3 |
+| keepers | P8 |
+| the second decider | P7: 32 payments were given up, none was made twice |
+| a key is readable only by its owner | P1 |
+| a lost key stops the start | P11 |
+
+Each case failed these checks and no others.
+
+## What went wrong on the way
+
+- **An honest operator was accused.** The outside audit read the files before it asked the notaries,
+  who had seen newer records by then. Fixed in Anumati.
+- **A pass that said too little.** With the notaries told nothing, the outside audit still passed in
+  the first five minutes, because young records are excused. Anumati's report now counts them
+  (`not_seen_yet`). P9 here also compares the number of records with what each notary saw.
+- **A new run took over old decisions.** A decider of the run before filled the new, empty keepers.
+  The services' tokens now belong to one run.
+- **The script for this table ignored empty reports.** The outside audit had crashed, and the case
+  with nothing switched off still counted as passed. A missing report now fails, and so does any
+  check that fails without being expected.
+- **Gateway log lines were not read on a slow computer.** They were chosen by age, which went on
+  growing during the listing. The payment audit failed on it. They are now chosen by the time on each.
+- **An overloaded computer stops payments.** With Docker out of memory, log writes timed out and
+  withdrawals were heard late. Payments were refused, and none was wrong. How much a real
+  deployment needs was not measured.
+
 ## What it cannot show
 
 Everything runs on one computer that one person controls. That person can read every key and change

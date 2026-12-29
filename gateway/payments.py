@@ -16,7 +16,6 @@ import json
 import os
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 import uuid
@@ -232,21 +231,24 @@ def collect() -> None:
         json.dump([*since, *({**t, "order_id": t["transfer_id"], "cost_minor": t["paid_minor"]} for t in sent)], f)
     with open("/state/transfers.json", "w") as f:
         json.dump(sent, f)
-    lines = []
-    with tempfile.TemporaryDirectory() as d:
-        # nobody can empty this bucket, so only what is newer than this run (and a minute) is copied
-        age = f"{int(time.time() - DOC['signed_at']) + 60}s"
-        subprocess.run(["mc", "cp", "--quiet", "--recursive", "--newer-than", age, "logr/gateway-logs/", d], check=True, capture_output=True)
-        for root, _, files in os.walk(d):
-            for name in files:
-                if "/agent-trader/" in root + "/" or "/agent-bill-payer/" in root + "/":
-                    x = json.load(open(os.path.join(root, name)))
-                    if v_time(x["ts"]) >= DOC["signed_at"]:
-                        lines.append(x)
+    # nobody can empty this bucket, so only what was written since this run began is read. It is chosen
+    # by the time on each object: an age would be measured again and again while a slow listing goes on
+    listed = subprocess.run(["mc", "ls", "--recursive", "--json", "logr/gateway-logs/"], check=True, capture_output=True, text=True).stdout
+    names = [f"logr/gateway-logs/{x['key']}" for x in map(json.loads, listed.splitlines())
+             if v_time(x["lastModified"]) >= DOC["signed_at"] - 60 and {"agent-trader", "agent-bill-payer"} & set(x["key"].split("/"))]
+
+    def read(some: list[str]) -> list[dict[str, Any]]:
+        text = subprocess.run(["mc", "cat", *some], check=True, capture_output=True, text=True).stdout
+        return [json.loads(x) for x in text.splitlines() if x.strip()]
+
+    with ThreadPoolExecutor(8) as pool:
+        copied = [x for part in pool.map(read, [names[i:i + 100] for i in range(0, len(names), 100)]) for x in part]
+    lines = [x for x in copied if v_time(x["ts"]) >= DOC["signed_at"]]
     with open("/state/gateway.jsonl", "w") as f:
         f.writelines(json.dumps(x) + "\n" for x in lines)
     v.record("PAY-COLLECT", "the venue's orders and the gateway's lines were read", [
-        v.chk("orders", True, len(since) > 0), v.chk("lines", True, len(lines) > 0)], {"orders": len(since), "transfers": len(sent), "lines": len(lines)})
+        v.chk("orders", True, len(since) > 0), v.chk("lines", True, len(lines) > 0),
+        v.chk("objects read", len(names), len(copied))], {"orders": len(since), "transfers": len(sent), "lines": len(lines)})
 
 
 def v_time(ts: str) -> float:

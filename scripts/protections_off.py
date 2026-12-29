@@ -5,7 +5,7 @@ Usage: python3 scripts/protections_off.py [part of a name]
 Needs a stack that scripts/smoke.sh has started. Each case gets logs, bills and keys of its own, in
 volumes of its own, so the stack's are not touched; its Anumati services are replaced meanwhile, so
 do not run it beside anything you need. Run scripts/smoke.sh again after it to have them back. The
-first case changes nothing and has to pass, or the others would prove nothing. About fifteen
+first case changes nothing and has to pass, or the others would prove nothing. About ten
 minutes. The files are not edited: changed copies are mounted.
 """
 import json
@@ -50,19 +50,19 @@ DERIVED = ("    keys.new(path)\n", "    __import__('anumati.grants'); path.write
 OPEN = ('        write(out, json.dumps({**grants_doc', '''        names["load"] = grant(PAYER, "ach", {"venues": ["bank.sandbox.internal"], "directions": ["credit"], "counterparty_classes": ["supplier"],
                                              "currencies": ["USD"], "payee_allowlist": PAYEES}, 5_000_000, 100_000, fast)
         write(out, json.dumps({**grants_doc''')
-# name: (services changed, first_start.py changed, steps of payments.sh, the check that has to fail)
+# name: (services changed, first_start.py changed, steps of payments.sh, the checks that have to fail: these and no others)
 CASES: dict = {
-    "nothing": ({}, KEYS, "load bills keepers restart audits", None),
-    "the deciders tell no notary": ({d: {"environment": {"ANUMATI_NOTARIES": ""}} for d in ("decider-1", "decider-2")}, KEYS, "bills audits", "PROT-9"),
+    "nothing": ({}, KEYS, "races load bills keepers restart audits", ""),
+    "the deciders tell no notary": ({d: {"environment": {"ANUMATI_NOTARIES": ""}} for d in ("decider-1", "decider-2")}, KEYS, "races bills audits", "PROT-9 PROT-10"),
     "withdrawals are signed with a derived key": ({**without_key("authority", "--key"), **deciders(('--authority-key "$$(cat /public/keys/authority.pub)"', ""))},
-                                                  KEYS, "bills audits", "PROT-9"),
-    "the desk signs with a derived key": ({}, swap(KEYS, DERIVED), "bills audits", "PROT-5"),
+                                                  KEYS, "races bills audits", "PROT-9 PROT-10a"),
+    "the desk signs with a derived key": ({}, swap(KEYS, DERIVED), "races bills audits", "PROT-5 PROT-9 PROT-10a"),
     "an agent holds a permission to pay any supplier": (deciders(("--region r01", "--region r01 --allow-open-grants")), swap(KEYS, OPEN), "bills", "PROT-3"),
     "no keepers": (deciders((" --keepers http://keeper-1:8097,http://keeper-2:8097,http://keeper-3:8097", "")), KEYS, "keepers", "PROT-8"),
-    "one decider": ({"decider-2": {"command": ["sleep", "infinity"], "healthcheck": {"test": ["CMD", "true"]}}}, KEYS, "load restart", "PROT-7"),
-    "a decider can read the key for withdrawals": ({"decider-1": {"volumes": ["authority-key:/stray:ro"]}}, KEYS, "restart", "PROT-1"),
+    "one decider": ({"decider-2": {"command": ["sleep", "infinity"], "healthcheck": {"test": ["CMD", "true"]}}}, KEYS, "load restart", "PROT-7 PAY-LOAD"),
+    "a decider can read the key for withdrawals": ({"decider-1": {"volumes": ["authority-key:/stray:ro"]}}, KEYS, "bills restart", "PROT-1"),
     "a lost key is replaced by a new one": ({}, swap(KEYS, ("    if gone:\n", "    if False:\n"), ("        if known.exists():\n            sys.exit", "        if known.exists():\n            known.unlink()\n        if False:\n            sys.exit")),
-                                            "restart", "PROT-11"),
+                                            "bills restart", "PROT-11"),
 }
 
 
@@ -80,7 +80,7 @@ def main() -> None:
                     "volumes": {v: {"name": f"{project}_{run}_{v}"} for v in VOLUMES}}
             (Path(d) / "off.json").write_text(json.dumps(over))
             env = {**os.environ, "COMPOSE_FILE": f"{base}{os.pathsep}{d}/off.json", "ANUMATI_RUN": run, "GATEWAY_RUN": run,
-                   "SKIP_RACES": "1", "ONLY": steps}
+                   "ONLY": steps}
 
             def compose(*a: str) -> None:
                 p = subprocess.run(["docker", "compose", *a], cwd=ROOT, env=env, capture_output=True, text=True)  # noqa: B023
@@ -98,19 +98,24 @@ def main() -> None:
             out.mkdir()
             env["YUKTI_RUN"] = env.get("YUKTI_RUN", "")
             subprocess.run(["sh", "scripts/payments.sh", str(out)], cwd=ROOT, env=env)
-            got = {}
+            got: dict = {}
             for f in sorted(out.glob("*.json")):
-                doc = json.loads(f.read_text() or "{}")
-                got.update({r["id"]: r["result"] for r in doc.get("results", [])})
-                if "pass" in doc:
-                    got[f.stem] = "PASS" if doc["pass"] else "FAIL"
+                try:
+                    doc = json.loads(f.read_text())
+                    found = [(r["id"], r["result"]) for r in doc.get("results", [])]
+                    found += [(f.stem, "PASS" if doc["pass"] else "FAIL")] if "pass" in doc else []
+                except ValueError:
+                    found = []
+                # a step that left no result has failed, and a pass never hides a failure with the same name
+                for k, v in found or [(f"{f.stem} gave no result", "FAIL")]:
+                    got[k] = v if got.get(k, "PASS") == "PASS" else got[k]
             # what this case made is removed: its containers first, then its volumes by their exact names
             compose("rm", "-sf", "keys", "authority", "decider-1", "decider-2", "bills", *(f"{k}-{i}" for k in ("keeper", "notary") for i in (1, 2, 3)))
             subprocess.run(["docker", "volume", "rm", *(f"{project}_{run}_{v}" for v in VOLUMES)], capture_output=True)
             failed = sorted(k for k, v in got.items() if v != "PASS")
-            ok = bool(got) and (not failed if must_fail is None else must_fail in failed)
+            ok = bool(got) and failed == sorted(must_fail.split())
             bad += not ok
-            print(f"{'ok  ' if ok else 'BAD '} {name}: {len(got)} checks, failed {failed or 'none'}" + (f", needed {must_fail}" if must_fail else ""), flush=True)
+            print(f"{'ok  ' if ok else 'BAD '} {name}: {len(got)} checks, failed {failed or 'none'}" + f", needed {must_fail or 'none'}", flush=True)
     sys.exit(1 if bad else 0)
 
 
