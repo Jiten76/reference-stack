@@ -4,7 +4,9 @@
 # a key was added).
 set -eu
 cd "$(dirname "$0")/.."
-r() { python3 -c 'import secrets; print(secrets.token_urlsafe(24))'; }
+# Letters and digits only. Until 2026-12-29 a value could start with a dash; the MinIO client
+# took such a password for an option, and the first start waited for ever without a word.
+r() { python3 -c 'import secrets; print(secrets.token_hex(24))'; }
 umask 077
 touch .env
 has() { grep -q "^$1=" .env; }
@@ -53,4 +55,10 @@ add ANUMATI_HERALD_TOKEN_WITHDRAWALS "$(r)"
 # Reads the simulated bank's own list of transfers.
 add BANK_READ_TOKEN "$(r)"
 add LAB_RETENTION 1d
+bad=$(sed -n 's/^\(MINIO_[A-Z_]*\)=-.*/\1/p' .env | tr '\n' ' ')
+if [ -n "$bad" ]; then
+  echo "these values in .env start with a dash, and MinIO cannot be set up with them: $bad" >&2
+  echo "delete those lines from .env and run this again" >&2
+  exit 1
+fi
 echo ".env ready (mode 600)"

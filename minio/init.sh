@@ -5,7 +5,12 @@
 # Laboratory retention: 1 day, compliance mode (cannot be shortened or bypassed, even by
 # root). The load-test bucket has no lock, so lab disk can be reclaimed.
 set -eu
-until mc alias set root http://minio:9000 "$MINIO_ROOT_USER" "$MINIO_ROOT_PASSWORD" >/dev/null 2>&1; do sleep 1; done
+n=0
+until mc alias set root http://minio:9000 "$MINIO_ROOT_USER" "$MINIO_ROOT_PASSWORD" >/dev/null 2>&1; do
+  n=$((n + 1))
+  if [ "$n" -ge 60 ]; then echo "minio-init: MinIO did not accept the root credential for a minute" >&2; exit 1; fi
+  sleep 1
+done
 for b in gateway-logs independent-logs; do
   mc mb --ignore-existing --with-lock "root/$b"
   mc retention set --default compliance "${LAB_RETENTION:-1d}" "root/$b"
