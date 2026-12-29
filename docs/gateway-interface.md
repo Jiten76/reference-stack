@@ -370,8 +370,8 @@ an instruction's `span_id` names the call. Attributes:
 
 ## 8e. Changes in v0.5: payments are judged by Anumati
 
-- **One decider per region.** `GATEWAY_ANUMATI_URL` names Anumati's decider for this
-  gateway's region (`python -m anumati.decider`). With no URL every payment is blocked with
+- **One decider in charge per region.** `GATEWAY_ANUMATI_URL` names Anumati's decider for this
+  gateway's region, and those standing by, separated by commas (`python -m anumati.decider`). With no URL every payment is blocked with
   `check_unavailable`, as before.
 - **The gateway builds the payment.** A money-moving tool's table entry says which arguments
   become which fields, and which are multiplied into the amount. The agent never states an
@@ -386,7 +386,13 @@ an instruction's `span_id` names the call. Attributes:
   matches its own id when hashed again, and says `allow` with reason `ok`. A deny is
   `blocked` with `gateway_reason` null and Anumati's reason in the `anumati` field. Anything
   else, or no answer within `GATEWAY_ANUMATI_TIMEOUT_S` (2 s), is `check_unavailable`. The
-  gateway asks once and never retries by itself.
+  gateway asks once and never retries by itself. It moves to the next address only if this
+  one cannot have decided: it could not be reached, or it said `"standby": true`.
+- **The gateway remembers the last decision it saw.** The answer may carry
+  `"log": {"length", "mark"}`. The gateway keeps the longest on disk (`anumati.db`), before the
+  payment leaves, and sends it as `"seen"` with the next question. A decider whose log does not
+  hold it was put back from an older copy, and stops (Anumati, decision 0027). A region that
+  starts afresh needs a fresh gateway state as well.
 - **The venue gets the `action_id`** as the order's `client_order_id`, so its own records
   can be matched to receipts. Each payment uses its own connection.
 - **An outcome the gateway does not know is said to be unknown.** After

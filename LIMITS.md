@@ -33,8 +33,13 @@ Reference stack, production-equivalent components, laboratory scale. Not product
   that anyone can derive from Anumati's source. The gateway trusts its decider because of
   the network and a token; it checks the receipt's hash, not a signature. The traffic
   between them is plain HTTP inside the control network.
-- **One decider per region, on one machine.** While it is down or restarting, payments are
-  blocked. It does not fail over. Grants are read when it starts.
+- **This stack runs one decider, on one machine.** While it is down or restarting, payments are
+  blocked. Anumati can fail over to a second machine, and the gateway takes several addresses,
+  but `compose.yaml` does not use it yet: it needs an Anumati that is not published. Grants
+  are read when the decider starts.
+- **An old copy of the decisions is found only by a gateway that remembers a newer one.** Each
+  gateway keeps the last decision it saw. If all of them lose their disks as well, a decider
+  put back from an old backup is not noticed.
 - **An allowed payment that never left still uses up its part of the limit.** That happens
   when the gateway dies, or the venue is unreachable, after the decision. The audit lists them.
 - **An agent that sends a new key after an unknown outcome can pay twice.** The gateway says

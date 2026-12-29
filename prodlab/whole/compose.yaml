@@ -5,12 +5,25 @@ name: wholelab
 x-anumati: &anumati
   build: {context: "${ANUMATI_DIR:?}"}
   image: wholelab-anumati:local
-  volumes: ["${ANUMATI_SRC:?}:/app/src:ro", "./.run/whole/grants:/grants:ro", "anumati:/data"]
   networks: [control]
   mem_limit: 256m
 
+# two deciders and three keepers of their log (Anumati, decision 0027), each with its own disk
+x-decider: &decider
+  <<: *anumati
+  command: ["python", "-m", "anumati.decider", "--region", "r01", "--data", "/data", "--grants", "/grants",
+            "--policy", "/app/frozen/policy.json", "--authority", "http://authority:8096",
+            "--keepers", "http://keeper-1:8097,http://keeper-2:8097,http://keeper-3:8097"]
+  environment: {ANUMATI_GATEWAY_TOKENS: "gw-r01=${ANUMATI_GATEWAY_TOKEN}", ANUMATI_KEEPER_TOKEN: whole-lab-keeper}
+  restart: on-failure  # one that was replaced stops, and then stands by
+
+x-keeper: &keeper
+  <<: *anumati
+  command: ["python", "-m", "anumati.keeper", "--region", "r01", "--data", "/data"]
+  environment: {ANUMATI_KEEPER_TOKENS: "deciders=whole-lab-keeper"}
+
 x-pay: &pay
-  GATEWAY_ANUMATI_URL: http://decider:8095
+  GATEWAY_ANUMATI_URL: http://decider-1:8095,http://decider-2:8095
   GATEWAY_ANUMATI_TOKEN: ${ANUMATI_GATEWAY_TOKEN}
   GATEWAY_PRINCIPAL_MAP: ${PRINCIPAL_MAP}
   GATEWAY_PRINCIPAL_ACCOUNTS: ${PRINCIPAL_ACCOUNTS}
@@ -22,12 +35,22 @@ services:
     command: ["python", "-m", "anumati.authority", "--file", "/data/revocations.jsonl"]
     environment: {ANUMATI_OPERATOR_TOKENS: "lab-operator=${ANUMATI_OPERATOR_TOKEN}"}
     ports: ["127.0.0.1:18096:8096"]
-  decider:
-    <<: *anumati
-    command: ["python", "-m", "anumati.decider", "--region", "r01", "--data", "/data", "--grants", "/grants",
-              "--policy", "/app/frozen/policy.json", "--authority", "http://authority:8096"]
-    environment: {ANUMATI_GATEWAY_TOKENS: "gw-r01=${ANUMATI_GATEWAY_TOKEN}"}
-    ports: ["127.0.0.1:18095:8095"]
+    volumes: ["${ANUMATI_SRC:?}:/app/src:ro", "authority:/data"]
+  decider-1:
+    <<: *decider
+    volumes: ["${ANUMATI_SRC:?}:/app/src:ro", "./.run/whole/grants:/grants:ro", "decider-1:/data"]
+  decider-2:
+    <<: *decider
+    volumes: ["${ANUMATI_SRC:?}:/app/src:ro", "./.run/whole/grants:/grants:ro", "decider-2:/data"]
+  keeper-1:
+    <<: *keeper
+    volumes: ["${ANUMATI_SRC:?}:/app/src:ro", "keeper-1:/data"]
+  keeper-2:
+    <<: *keeper
+    volumes: ["${ANUMATI_SRC:?}:/app/src:ro", "keeper-2:/data"]
+  keeper-3:
+    <<: *keeper
+    volumes: ["${ANUMATI_SRC:?}:/app/src:ro", "keeper-3:/data"]
   gateway-a:
     environment: *pay
     volumes: ["${GATEWAY_SRC:?}:/app/gateway.py:ro"]
@@ -44,4 +67,9 @@ services:
     networks: {edge: {aliases: [venue.sandbox.internal]}}
 
 volumes:
-  anumati:
+  authority:
+  decider-1:
+  decider-2:
+  keeper-1:
+  keeper-2:
+  keeper-3:

@@ -88,7 +88,7 @@ def healthy() -> None:
         raise SystemExit(f"exited: {down}\n" + compose("logs", "--tail", "5", *down))
     for u in lab.YUKTI.values():
         lab.wait_for(u, lambda u=u: lab.HTTP.get(u + "/readyz").status_code == 200)
-    for u in (*lab.GW.values(), "http://127.0.0.1:18095", "http://127.0.0.1:18096"):
+    for u in (*lab.GW.values(), "http://127.0.0.1:18096"):
         lab.wait_for(u, lambda u=u: lab.HTTP.get(u + "/healthz").status_code == 200)
 
 
@@ -172,10 +172,20 @@ HTTP = httpx.Client(timeout=20, limits=httpx.Limits(max_connections=400, max_kee
 
 def killer(rng: random.Random, until: float, done: list[dict[str, Any]]) -> None:
     order: list[str] = []
+    parts = ["gateway-a", "gateway-b", "yukti-a", "yukti-b", "yukti-c", "decider-1", "decider-2", "keeper", "frozen decider", "minio"]
     while time.time() < until - 4:
-        order = order or rng.sample(["gateway-a", "gateway-b", "yukti-a", "yukti-b", "yukti-c", "decider", "minio"], 7)
+        order = order or rng.sample(parts, len(parts))
         victim = order.pop()
         t = time.time()
+        if victim == "frozen decider":  # long enough to be replaced, and it does not know
+            victim = rng.choice(["decider-1", "decider-2"])
+            compose("pause", victim)
+            time.sleep(rng.uniform(3, 5))
+            compose("unpause", victim)
+            done.append({"frozen": victim, "at": t, "back": time.time()})
+            continue
+        if victim == "keeper":
+            victim = f"keeper-{rng.randint(1, 3)}"
         compose("kill", "-s", "KILL", victim)
         time.sleep(rng.uniform(0.2, 2.0))
         compose("start", victim)
@@ -296,7 +306,11 @@ def run(seed: int, seconds: float, groups: int = 60) -> None:
             done = subprocess.run(["docker", "exec", compose("ps", "-q", f"yukti-{c}").strip(), "python", "-m", "yukti.cli", word, f"/state/ledger-{c}.jsonl"],
                                   capture_output=True, text=True)
             save["yukti_says"][c][word] = [done.returncode, (done.stdout + done.stderr)[-1500:]]
-    subprocess.run(["docker", "cp", compose("ps", "-q", "decider").strip() + ":/data/r01.log", str(OUT / "decisions.log")], check=True, capture_output=True)
+    logs = []
+    for name in ("decider-1", "decider-2"):  # the one in charge has all of it, the other what it knew when it was
+        if subprocess.run(["docker", "cp", compose("ps", "-q", name).strip() + ":/data/r01.log", str(OUT / f"{name}.log")], capture_output=True).returncode == 0:
+            logs.append((OUT / f"{name}.log").read_bytes())
+    (OUT / "decisions.log").write_bytes(max(logs, key=len))
     (OUT / "records.json").write_text(json.dumps(save))
 
 
@@ -308,7 +322,7 @@ def attack(seed: int, seconds: float, yukti: str, anumati: str, gateway: str, qu
         healthy()
         run(seed, seconds)
     finally:
-        (OUT / "logs.txt").write_text(compose("logs", "--no-color", "gateway-a", "gateway-b", "yukti-a", "yukti-b", "yukti-c"))
+        (OUT / "logs.txt").write_text(compose("logs", "--no-color", "gateway-a", "gateway-b", "yukti-a", "yukti-b", "yukti-c", "decider-1", "decider-2"))
         if not os.environ.get("KEEP"):
             compose("down", "-v")  # this project's own containers and scratch volumes only
     report = judge.judge(OUT)

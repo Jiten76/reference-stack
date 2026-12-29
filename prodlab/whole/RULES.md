@@ -16,7 +16,8 @@ lie in their report: they leave a call out, or invent one. At the end somebody g
 gateway, straight to the venue and the file service, with no request id, an invented one, or
 one copied from a real call.
 
-Meanwhile gateways, Yukti copies and Anumati's decider are killed and started again.
+Meanwhile gateways, Yukti copies, Anumati's two deciders and the three keepers of their log
+are killed and started again, and a decider is frozen until the other has taken over.
 
 ## What must hold
 
@@ -115,3 +116,7 @@ refuses such a run, and keeps the logs of the gateways and of Yukti beside the r
 
 **On the final code** seeds 1, 2, 12 and 41 hold every rule, 41 for the first time it was run.
 Each removed safeguard was noticed.
+
+**With two deciders and three keepers** (Anumati, decision 0027) seeds 1 and 41 hold every rule. In
+each run one decider took over from the other three times, once with records on its own disk
+that the keepers did not have; it moved them aside, and no payment was made twice.

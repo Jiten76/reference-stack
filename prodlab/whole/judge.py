@@ -197,7 +197,7 @@ def judge(where: Path) -> dict[str, Any]:
         have = ledger.get(rid, [])
         if got[0]["principal"] is None:
             continue
-        if len(have) > 1 and all(any(k["killed"] == f"yukti-{a[2]}" and a[3] - 1 <= k["back"] and k["at"] <= b[3] for k in d["kills"])
+        if len(have) > 1 and all(any(k.get("killed") == f"yukti-{a[2]}" and a[3] - 1 <= k["back"] and k["at"] <= b[3] for k in d["kills"])
                                  for a, b in zip(have, have[1:], strict=False)):
             count["judged_again_after_yukti_was_killed"] += 1
         elif len(have) != 1:
