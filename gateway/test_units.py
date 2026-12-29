@@ -349,6 +349,7 @@ class Payments(unittest.TestCase):
         self.asked, self.sent, self.lines = [], [], []
         self.edit = lambda receipt: receipt  # what the decider gets wrong in this test
         self.status, self.delay = 200, 0.0
+        self.more = {}
 
         class Decider(gw.BaseHTTPRequestHandler):
             def log_message(self, *a): pass
@@ -357,7 +358,7 @@ class Payments(unittest.TestCase):
                 doc = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
                 test.asked.append((self.headers["Authorization"], doc))
                 time.sleep(test.delay)
-                body = json.dumps({"receipt": test.edit(test.receipt(doc["action"]))}).encode()
+                body = json.dumps({"receipt": test.edit(test.receipt(doc["action"])), **test.more}).encode()
                 try:
                     self.send_response(test.status)
                     self.send_header("Content-Length", str(len(body)))
@@ -372,7 +373,8 @@ class Payments(unittest.TestCase):
         self.venue = (200, b"{}")
         for name, value in (
                 ("ANUMATI_URL", f"http://127.0.0.1:{srv.server_port}"), ("ANUMATI_TOKEN", "gw"), ("ANUMATI_TIMEOUT_S", 0.5),
-                ("PRINCIPAL_ACCOUNTS", {"agent:a": "human:h"}), ("FLOW", None),
+                ("PRINCIPAL_ACCOUNTS", {"agent:a": "human:h"}), ("FLOW", None), ("_DECIDER", [0]),
+                ("SEEN", gw.SeenDecisions(os.path.join(tempfile.mkdtemp(), "seen.db"))),
                 ("INSTRUCTIONS", gw.Instructions(os.path.join(tempfile.mkdtemp(), "i.jsonl"))),
                 ("verify_token", lambda raw: {"azp": "a", "scope": "cap:order_submit"}),
                 ("resolve_egress", lambda host: ("ok", "192.0.2.1")),
@@ -467,6 +469,51 @@ class Payments(unittest.TestCase):
             self.pay()
         self.assertEqual([x["gateway_reason"] for x in self.lines], ["check_unavailable"] * 4)
         self.assertEqual(self.sent, [])
+
+    def standby(self):
+        asked = []
+
+        class Standby(gw.BaseHTTPRequestHandler):
+            def log_message(self, *a): pass
+
+            def do_POST(self):
+                self.rfile.read(int(self.headers["Content-Length"]))
+                asked.append(1)
+                self.send_response(503)
+                self.end_headers()
+                self.wfile.write(b'{"error": "standing by", "standby": true}')
+        srv = gw.ThreadingHTTPServer(("127.0.0.1", 0), Standby)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+        return f"http://127.0.0.1:{srv.server_port}", asked
+
+    def test_the_next_decider_is_asked_only_if_this_one_cannot_have_decided(self):
+        other, asked = self.standby()
+        with mock.patch.object(gw, "ANUMATI_URL", f"http://127.0.0.1:9,{other},{gw.ANUMATI_URL}"):
+            self.pay()
+            self.assertEqual((len(asked), len(self.asked), len(self.sent)), (1, 1, 1))
+            self.pay(meta={**self.META, "anumati/idempotency-key": "k-2"})
+            self.assertEqual((len(asked), len(self.asked)), (1, 2), "it stays with the one that answers")
+            self.status = 503  # in charge, and no answer: it may have decided
+            self.pay(meta={**self.META, "anumati/idempotency-key": "k-3"})
+            self.delay, self.status = 1.0, 200
+            self.pay(meta={**self.META, "anumati/idempotency-key": "k-4"})
+            self.assertEqual((len(asked), len(self.asked), len(self.sent)), (1, 4, 2))
+        with mock.patch.object(gw, "ANUMATI_URL", f"{other},{other}"):
+            self.pay()
+        self.assertEqual(self.lines[-1]["gateway_reason"], "check_unavailable")
+
+    def test_the_last_log_seen_goes_back_with_the_question(self):
+        for n, (length, sent) in enumerate(((5, None), (3, 5), (9, 5), (9, 9))):
+            self.more = {"log": {"length": length, "mark": f"{length}" * 64}}
+            self.pay(meta={**self.META, "anumati/idempotency-key": f"s-{n}"})
+            self.assertEqual((self.asked[-1][1]["seen"] or {}).get("length"), sent)
+        self.assertEqual(gw.SeenDecisions(gw.SEEN.db.path).last(), {"length": 9, "mark": "9" * 64}, "also after a restart")
+        self.assertEqual(len(self.sent), 4)
+        self.more = {"log": {"length": "x", "mark": ""}}
+        self.pay(meta={**self.META, "anumati/idempotency-key": "s-9"})
+        self.assertEqual(len(self.sent), 4)
 
     def test_an_argument_nobody_judges_is_refused_before_anumati(self):
         bad = [{**self.ARGS, "notional": 10**9}, {**self.ARGS, "client_order_id": "x"}, {**self.ARGS, "qty": "3"}, {**self.ARGS, "qty": 3.0},

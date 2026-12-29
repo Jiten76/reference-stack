@@ -79,7 +79,8 @@ ISSUER = ENV["GATEWAY_ISSUER"]
 JWKS_URL = ENV["GATEWAY_JWKS_URL"]
 AUDIENCE = ENV.get("GATEWAY_AUDIENCE", "reference-gateway")
 PRINCIPAL_MAP: dict[str, str] = json.loads(ENV["GATEWAY_PRINCIPAL_MAP"])
-# Anumati's decider for this region (section 8e). Without a URL every payment is blocked.
+# Anumati's decider for this region, and those standing by, comma separated (section 8e).
+# Without a URL every payment is blocked.
 ANUMATI_URL = ENV.get("GATEWAY_ANUMATI_URL", "").rstrip("/")
 ANUMATI_TOKEN = ENV.get("GATEWAY_ANUMATI_TOKEN", "")
 ANUMATI_TIMEOUT_S = float(ENV.get("GATEWAY_ANUMATI_TIMEOUT_S", "2.0"))
@@ -1537,23 +1538,80 @@ def usable_receipt(receipt: Any, action: dict[str, Any]) -> str | None:
     return None
 
 
+class SeenDecisions:
+    """The last log of Anumati's decisions this pool was answered from, on disk.
+
+    It goes back with every question. A decider that was put back from an older copy of its
+    log does not hold it, and stops before it allows a payment twice (Anumati, decision 0027)."""
+
+    def __init__(self, path: str) -> None:
+        self.db = Database(path, "NORMAL")
+        with self.db.borrow() as db:
+            db.execute("CREATE TABLE IF NOT EXISTS seen (region TEXT PRIMARY KEY, length INTEGER NOT NULL, mark TEXT NOT NULL)")
+
+    def last(self) -> dict[str, Any] | None:
+        with self.db.borrow() as db:
+            row = db.execute("SELECT length, mark FROM seen WHERE region=?", (REGION,)).fetchone()
+        return None if row is None else {"length": row[0], "mark": row[1]}
+
+    def keep(self, log_: Any) -> None:
+        """Raises if it cannot be kept: then the payment is not sent."""
+        if log_ is None:
+            return  # an Anumati from before decision 0027
+        if type(log_.get("length")) is not int or not re.fullmatch(r"[0-9a-f]{64}", str(log_.get("mark"))):
+            raise ValueError("the decider's log is not named properly")
+        with self.db.borrow() as db:
+            db.execute("INSERT INTO seen VALUES (?,?,?) ON CONFLICT DO UPDATE SET length=excluded.length, mark=excluded.mark"
+                       " WHERE excluded.length > seen.length", (REGION, log_["length"], log_["mark"]))
+
+
+SEEN = SeenDecisions(os.path.join(STATE_DIR, "anumati.db"))
+_DECIDER = [0]  # which address answered last
+
+
 def ask_anumati(action: dict[str, Any]) -> tuple[dict[str, Any] | None, str]:
     """The receipt for this payment, or None and why there is none.
 
-    Asked once. The answer may be lost after the decision was made, so a second question
-    under the same action id could only be told ``replayed``.
+    A region has one decider in charge and may have others standing by: the addresses in
+    ``GATEWAY_ANUMATI_URL``, comma separated. The next one is asked only if this one cannot have
+    decided: it could not be reached, or it says it is standing by. After anything else the
+    answer may have been lost on the way back, and a second question under the same action id
+    could only be told ``replayed``.
     """
-    if not ANUMATI_URL:
+    urls = [u.strip().rstrip("/") for u in ANUMATI_URL.split(",") if u.strip()]
+    if not urls:
         return None, "no decider is configured"
-    req = urllib.request.Request(ANUMATI_URL + "/v1/check", data=json.dumps({"region": REGION, "action": action}).encode(),
-                                 headers={"Authorization": f"Bearer {ANUMATI_TOKEN}", "Content-Type": "application/json"})
-    try:
-        with urllib.request.urlopen(req, timeout=ANUMATI_TIMEOUT_S) as r:
-            receipt = json.loads(r.read(MAX_BODY)).get("receipt")
-        problem = usable_receipt(receipt, action)
-    except Exception as exc:
-        return None, f"{type(exc).__name__}: {exc}"
-    return (None, problem) if problem else (receipt, "")
+    why = ""
+    for _ in urls:
+        n = _DECIDER[0] % len(urls)
+        u = urllib.parse.urlsplit(urls[n])
+        conn = http.client.HTTPConnection(u.hostname or "", u.port or 80, timeout=ANUMATI_TIMEOUT_S)
+        try:
+            body = json.dumps({"region": REGION, "action": action, "seen": SEEN.last()}).encode()
+            try:
+                conn.connect()
+            except OSError as exc:
+                why = f"{type(exc).__name__}: {exc}"
+                _DECIDER[0] = n + 1
+                continue
+            conn.request("POST", "/v1/check", body, {"Authorization": f"Bearer {ANUMATI_TOKEN}", "Content-Type": "application/json"})
+            r = conn.getresponse()
+            doc = json.loads(r.read(MAX_BODY))
+            if r.status == 503 and doc.get("standby") is True:
+                why = "every decider is standing by"
+                _DECIDER[0] = n + 1
+                continue
+            if r.status != 200:
+                return None, f"HTTP {r.status}: {str(doc.get('error'))[:200]}"
+            SEEN.keep(doc.get("log"))
+            problem = usable_receipt(doc.get("receipt"), action)
+            return (None, problem) if problem else (doc["receipt"], "")
+        except Exception as exc:
+            _DECIDER[0] = n + 1  # for the next payment; this one may have been decided
+            return None, f"{type(exc).__name__}: {exc}"
+        finally:
+            conn.close()
+    return None, why
 
 
 # ------------------------------------------------------------------ the inline path (section 1)
