@@ -39,12 +39,12 @@ Reference stack, production-equivalent components, laboratory scale. Not product
   when the gateway dies, or the venue is unreachable, after the decision. The audit lists them.
 - **An agent that sends a new key after an unknown outcome can pay twice.** The gateway says
   the outcome is unknown and not to do that. The grant's caps still hold.
-- **A killed worker can leave payments out of the gateway log.** Those it had sent and not yet
-  logged: 1 in one test run, 7 in another. Their receipts were already on disk and name the
-  orders, so the audit finds them; the gateway log alone would not.
-- **One call can be forwarded and not logged.** The gateway refuses calls once a log
-  write fails, but the call whose write failed may already have reached the upstream.
-  Closing that window needs a write before forwarding (two writes per call), not done.
+- **A call that was cut off is logged late, not at once.** The gateway writes each call down
+  on its own disk before it leaves. If it is killed before it could log it, or the log store
+  is away, it writes the log line and Yukti's copy when it is back, with the time the call
+  left. The line says `forwarded` with no upstream status if the answer was not known. Until
+  then the call is missing from both. A gateway whose disk is lost never finishes them, and a
+  power cut can lose the last moments. For payments, Anumati's receipts still name the orders.
 - **The data flow check needs an unreleased Yukti** (`/v1/flow-policy`). Until it is
   released and pinned, run this gateway with `GATEWAY_FLOW_GUARD=off` in the main stack;
   otherwise every send is stopped with `flow_policy_unavailable`.

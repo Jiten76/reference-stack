@@ -99,7 +99,7 @@ class DataFlow(unittest.TestCase):
                 (gw, "verify_token", lambda raw: {"azp": self.agent, "scope": "cap:w"}),
                 (gw, "resolve_egress", lambda host: ("ok", "192.0.2.1")),
                 (gw, "forward", lambda spec, args, host, addr, rid, action_id=None: self.sent.append((host, rid)) or (200, b"{}")),
-                (gw, "span_copy", lambda rec, action: self.copies.append(rec) or True)):
+                (gw, "span_copy", lambda rec, action, at=None: self.copies.append(rec) or True)):
             p = mock.patch.object(target, name, value)
             p.start()
             self.addCleanup(p.stop)
@@ -377,7 +377,7 @@ class Payments(unittest.TestCase):
                 ("verify_token", lambda raw: {"azp": "a", "scope": "cap:order_submit"}),
                 ("resolve_egress", lambda host: ("ok", "192.0.2.1")),
                 ("forward", lambda spec, args, host, addr, rid, action_id=None: self.sent.append((args, action_id)) or self.venue),
-                ("span_copy", lambda rec, action: True)):
+                ("span_copy", lambda rec, action, at=None: True)):
             p = mock.patch.object(gw, name, value)
             p.start()
             self.addCleanup(p.stop)
@@ -560,10 +560,197 @@ class CopiesToYukti(unittest.TestCase):
         self.assertEqual((self.got, self.q.waiting()), ([2], 1))
         self.assertLess(self.q.oldest(time.time() + 9), time.time() + 1)
 
+    def test_a_long_queue_does_not_slow_a_call_down(self):
+        """Yukti away for an hour must not make every call read an hour of copies."""
+        steps = [0]
+        with self.q.db.borrow() as db:
+            db.executemany("INSERT INTO copies (body, at) VALUES (?,?)", [(b"x" * 500, 1.0)] * 20_000)
+            db.set_progress_handler(lambda: steps.__setitem__(0, steps[0] + 1), 100)
+            self.assertEqual(self.q.waiting(), 20_000)
+            self.assertEqual(self.q.oldest(5.0), 1.0)
+            self.assertTrue(self.q.send(b"x"))
+            db.set_progress_handler(None, 0)
+        self.assertLess(steps[0], 20)  # in hundreds of SQLite's own steps
+
     def test_a_full_queue_says_so(self):
         with mock.patch.object(self.q, "MAX_WAITING", 1):
             self.add(1)
             self.assertFalse(self.q.send(b"{}"))
+
+
+class CutOff(unittest.TestCase):
+    """A call that left and whose record the gateway could not finish. Found 2026-12-28 by
+    prodlab/whole: a leak had arrived, and neither the log nor Yukti ever heard of it."""
+
+    TOOLS = DataFlow.TOOLS
+
+    def setUp(self):
+        self.path = os.path.join(tempfile.mkdtemp(), "copies.db")
+        self.lines, self.sent, self.store, self.on_forward = {}, [], True, lambda: None
+        self.restart()
+
+        def write(rec):
+            if not self.store:
+                raise OSError("gateway log write failed: 503")
+            body = json.dumps(rec, sort_keys=True)
+            self.assertEqual(self.lines.setdefault(rec["request_id"], body), body, "one line, one content")
+            return "k"
+
+        def forward(spec, args, host, addr, rid, action_id=None):
+            self.sent.append(rid)
+            self.on_forward()
+            return 200, b"{}"
+        for target, name, value in ((gw, "TOOLS", self.TOOLS), (gw, "FLOW", None), (gw.GLOG, "write", write), (gw, "forward", forward),
+                                    (gw, "verify_token", lambda raw: {"azp": "a", "scope": "cap:w"}),
+                                    (gw, "resolve_egress", lambda host: ("ok", "192.0.2.1"))):
+            p = mock.patch.object(target, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def restart(self):
+        """A new process: all that is left is the file."""
+        p = mock.patch.object(gw, "YUKTI", gw.YuktiCopy(self.path))
+        p.start()
+        self.addCleanup(p.stop)
+
+    def call(self, tool="send", **args):
+        return gw.tools_call("Bearer t", {"name": tool, "arguments": args or {"url": "https://ok.example/x"} if tool == "send" else {}})
+
+    def copies(self):
+        with gw.YUKTI.db.borrow() as db:
+            spans = [json.loads(b)["resourceSpans"][0]["scopeSpans"][0]["spans"][0] for (b,) in db.execute("SELECT body FROM copies ORDER BY n")]
+        return {x["traceId"]: (int(x["startTimeUnixNano"]), {a["key"]: a["value"] for a in x["attributes"]}) for x in spans}, len(spans)
+
+    def killed(self, at):
+        class Killed(BaseException):
+            pass
+
+        def die(*a, **kw):
+            raise Killed
+        with mock.patch.object(*at, die), self.assertRaises(Killed):
+            self.call()
+        self.restart()
+
+    def test_killed_at_any_point_after_it_left(self):
+        for at in ((gw, "forward"), (gw, "span_copy"), (gw.GLOG, "write"), (gw.YuktiCopy, "logged")):
+            with self.subTest(at[1]):
+                before, n = time.time_ns(), len(self.lines)
+                self.killed(at)
+                after = time.time_ns()
+                time.sleep(0.01)
+                self.assertEqual(gw.YUKTI.finish_cut_off(), 1)
+                self.assertEqual(gw.YUKTI.finish_cut_off(), 0)
+                spans, total = self.copies()
+                self.assertEqual((len(self.lines), len(spans), total), (n + 1, n + 1, n + 1), "one line and one copy")
+                rid = list(self.lines)[-1]
+                self.assertEqual(json.loads(self.lines[rid])["outcome"], "forwarded")
+                self.assertTrue(json.loads(self.lines[rid])["yukti_copy"])
+                self.assertTrue(before <= spans[rid][0] <= after, "the time it left, not the time it was found")
+
+    def test_a_log_store_that_is_away_gets_the_line_later(self):
+        self.store = False
+        with self.assertRaises(OSError):
+            self.call()
+        with self.assertRaises(OSError):
+            gw.YUKTI.finish_cut_off()
+        self.store = True
+        self.assertEqual(gw.YUKTI.finish_cut_off(), 1)
+        self.assertEqual(json.loads(self.lines[self.sent[0]])["upstream_status"], 200, "the answer was known")
+        self.assertEqual(self.copies()[1], 1)
+
+    def test_a_call_that_is_still_running_is_left_alone(self):
+        self.on_forward = lambda: self.assertEqual(gw.YUKTI.finish_cut_off(), 0)
+        self.assertFalse(self.call()[1]["isError"])
+        self.assertEqual((len(self.lines), self.copies()[1], gw.YUKTI.finish_cut_off()), (1, 1, 0))
+
+    def test_nothing_leaves_that_cannot_be_written_down(self):
+        with mock.patch.object(gw.YuktiCopy, "leaves", side_effect=gw.sqlite3.OperationalError("disk full")):
+            result = self.call()[1]
+        self.assertEqual((self.sent, result["_meta"]["gateway/reason"], result["_meta"]["gateway/outcome"]), ([], "flow_state_unavailable", "blocked"))
+
+    def test_data_goes_out_when_the_call_leaves_and_comes_in_when_it_is_answered(self):
+        times = []
+        self.on_forward = lambda: (time.sleep(0.02), times.append(time.time_ns()), time.sleep(0.02))
+        self.call()
+        self.call("read")
+        got = {"destination" in a: t for t, a in self.copies()[0].values()}
+        self.assertLess(got[True], times[0])
+        self.assertGreater(got[False], times[1])
+
+
+class SharedWrites(unittest.TestCase):
+    """Calls that arrive together share one write. None may be told "written" when it was not."""
+
+    def many(self, one, threads=24, each=150):
+        errors = []
+
+        def work(i):
+            for j in range(each):
+                try:
+                    one(i, j)
+                except Exception as exc:
+                    errors.append(exc)
+        before = sys.getswitchinterval()
+        sys.setswitchinterval(1e-6)
+        try:
+            pool = [threading.Thread(target=work, args=(i,)) for i in range(threads)]
+            for t in pool:
+                t.start()
+            for t in pool:
+                t.join()
+        finally:
+            sys.setswitchinterval(before)
+        self.assertEqual(errors, [])
+        return threads * each
+
+    def late(self, owner, name):
+        """The list the calls wait in, with a thread that is always held up right before it
+        joins: until the one writing has finished with what was there."""
+        real, held = getattr(owner, name), threading.Event()
+
+        class Slow(type(real)):
+            def append(self, item):
+                if threading.current_thread().name == "late":
+                    held.set()
+                    time.sleep(0.2)
+                super().append(item)
+        setattr(owner, name, Slow(real))
+        return held
+
+    def test_every_copy_is_there(self):
+        q = gw.YuktiCopy(os.path.join(tempfile.mkdtemp(), "c.db"))
+        n = self.many(lambda i, j: self.assertTrue(q.send(b"x")))
+        with q.db.borrow() as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM copies").fetchone()[0], n)
+
+    def test_every_hold_is_there(self):
+        f = gw.FlowGuard(os.path.join(tempfile.mkdtemp(), "f.db"))
+
+        def one(i, j):
+            with f.db.borrow():
+                f._hold(f"{i}/{j}", ["pii"], True, 1.0)
+        n = self.many(one)
+        with f.db.borrow() as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM held").fetchone()[0], n)
+
+    def test_one_that_joins_late_is_written_too(self):
+        q = gw.YuktiCopy(os.path.join(tempfile.mkdtemp(), "c.db"))
+        f = gw.FlowGuard(os.path.join(tempfile.mkdtemp(), "f.db"))
+
+        def hold(who):
+            with f.db.borrow():
+                f._hold(who, ["pii"], True, 1.0)
+        for owner, name, one, table, db in ((q, "waiting_writes", lambda who: q.send(who.encode()), "copies", q.db),
+                                            (f, "queue", hold, "held", f.db)):
+            with self.subTest(table):
+                held = self.late(owner, name)
+                t = threading.Thread(target=one, args=("late",), name="late")
+                t.start()
+                held.wait()
+                one("first")
+                t.join()
+                with db.borrow() as c:
+                    self.assertEqual(c.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0], 2)
 
 
 class BusyLogStore(unittest.TestCase):
@@ -700,7 +887,7 @@ class LogObjectRules(unittest.TestCase):
                "target": "notes.app.internal", "outcome": "forwarded", "gateway_reason": None, "anumati": None,
                "principal": "agent-docs-helper"}
         sent = []
-        with mock.patch.object(gw.YUKTI, "send", lambda body: sent.append(json.loads(body)) or True):
+        with mock.patch.object(gw.YUKTI, "send", lambda body, rec=None: sent.append(json.loads(body)) or True):
             gw.span_copy(rec, "tool_call")
         attrs = {a["key"]: a["value"]["stringValue"] for a in sent[0]["resourceSpans"][0]["scopeSpans"][0]["spans"][0]["attributes"]}
         self.assertEqual(attrs["gateway.log_object"], gw.GatewayLog.key_for(rec))

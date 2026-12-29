@@ -25,6 +25,7 @@ file (health, refusals, Yukti backoff). Nothing per call is shared.
 from __future__ import annotations
 
 import base64
+import collections
 import contextlib
 import functools
 import datetime as dt
@@ -862,6 +863,16 @@ def borrows(method: Any) -> Any:
     return run
 
 
+def taken(waiting: collections.deque[Any]) -> list[Any]:
+    """All that wait in it now. It is emptied and never replaced: until 2026-12-28 a new list
+    took its place, and a call that still added itself to the old one was told "written" and
+    was not."""
+    out = []
+    while waiting:
+        out.append(waiting.popleft())
+    return out
+
+
 _HELD_LOCKS: list[Any] = []
 
 
@@ -896,7 +907,7 @@ class FlowGuard:
     def __init__(self, path: str) -> None:
         self.path = path
         self.round_at = ""
-        self.queue: list[dict[str, Any]] = []
+        self.queue: collections.deque[dict[str, Any]] = collections.deque()
         self.commit_lock = threading.Lock()
         self.db = Database(path, "FULL")  # every commit is flushed to disk
         with self.db.borrow() as db:
@@ -935,7 +946,7 @@ class FlowGuard:
         self.queue.append(mine)
         with self.commit_lock:
             if not mine["done"]:
-                batch, self.queue = self.queue, []
+                batch = taken(self.queue)
                 try:
                     self.db().execute("BEGIN IMMEDIATE")
                     self.db().executemany(
@@ -1136,7 +1147,8 @@ def ack_loop() -> None:
 
 # ------------------------------------------------------------------ span copy to Yukti (section 5)
 
-def span_copy(rec: dict[str, Any], action: str) -> bool:
+def span_copy(rec: dict[str, Any], action: str, at_ns: int | None = None) -> bool:
+    """``at_ns``: when the call happened, if that is not now. Yukti goes by this time."""
     rid = rec["request_id"]
     attrs = {
         "gen_ai.tool.name": rec["tool"],
@@ -1160,7 +1172,7 @@ def span_copy(rec: dict[str, Any], action: str) -> bool:
     if rec["principal"]:
         attrs["gen_ai.agent.name"] = rec["principal"]
         attrs["authenticated_principal"] = rec["principal"]
-    t = time.time_ns()
+    t = at_ns or time.time_ns()
     body = json.dumps({"resourceSpans": [{
         "resource": {"attributes": [{"key": "service.name", "value": {"stringValue": "reference-gateway"}}]},
         "scopeSpans": [{"scope": {"name": "reference-gateway", "version": V}, "spans": [{
@@ -1171,7 +1183,7 @@ def span_copy(rec: dict[str, Any], action: str) -> bool:
                            for k, v in attrs.items() if v is not None],
         }]}],
     }]}).encode()
-    return YUKTI.send(body)
+    return YUKTI.send(body, rec)
 
 
 class YuktiCopy:
@@ -1183,6 +1195,11 @@ class YuktiCopy:
     process), and one worker sends the queue in order, in batches. A span leaves the queue
     when Yukti has answered for it. One sent twice after a lost answer is recognised by
     its span id.
+
+    The same file holds the calls that are on their way (``leaving``). One is written down
+    before it leaves and struck out when its log line is written. A gateway that was killed in
+    between, or could not reach the log store, finishes the record later (``finish_cut_off``):
+    until 2026-12-28 such a call had arrived and neither the log nor Yukti knew of it.
     """
 
     BATCH = 100
@@ -1199,10 +1216,81 @@ class YuktiCopy:
         with self.db.borrow() as db:
             db.execute("CREATE TABLE IF NOT EXISTS copies"
                        " (n INTEGER PRIMARY KEY AUTOINCREMENT, body BLOB NOT NULL, at REAL NOT NULL)")
+            # copied: Yukti's copy is queued, and doc is the line exactly as it must be written
+            db.execute("CREATE TABLE IF NOT EXISTS leaving (rid TEXT PRIMARY KEY, worker INTEGER NOT NULL,"
+                       " action TEXT NOT NULL, at_ns INTEGER NOT NULL, doc TEXT NOT NULL, copied INTEGER NOT NULL)")
+        self.active: set[str] = set()  # this process is still working on these
+        self.waiting_writes: collections.deque[list[Any]] = collections.deque()
+        self.commit_lock = threading.Lock()
+
+    def _write(self, *statements: tuple[str, tuple[Any, ...]]) -> None:
+        """Run these together or not at all. Calls that arrive together share one commit:
+        whoever gets the lock writes for everyone waiting. Each on its own, SQLite let a few
+        of a burst wait past its limit, and their copies were lost ("database is locked")."""
+        mine: list[Any] = [statements, False, None]
+        self.waiting_writes.append(mine)
+        with self.commit_lock:
+            if not mine[1]:
+                batch = taken(self.waiting_writes)
+                error: Exception | None = None
+                with self.db.borrow() as db:
+                    try:
+                        db.execute("BEGIN IMMEDIATE")
+                        for one in batch:
+                            for sql, values in one[0]:
+                                db.execute(sql, values)
+                        db.execute("COMMIT")
+                    except Exception as exc:
+                        error = exc
+                        if db.in_transaction:
+                            db.execute("ROLLBACK")
+                for one in batch:
+                    one[1], one[2] = True, error
+        if mine[2] is not None:
+            raise mine[2]
+
+    def leaves(self, rec: dict[str, Any], action: str) -> int:
+        """Write down a call that is about to leave; raises if that fails. When it left."""
+        now = time.time_ns()
+        self.active.add(rec["request_id"])
+        self._write(("INSERT INTO leaving VALUES (?,?,?,?,?,0)", (rec["request_id"], SLOT, action, now, json.dumps(rec))))
+        return now
+
+    def logged(self, rid: str) -> None:
+        """Its line is written. If this fails, the same line is written once more later."""
+        try:
+            self._write(("DELETE FROM leaving WHERE rid=?", (rid,)))
+        except sqlite3.Error as exc:
+            log(f"{rid} not struck out: {exc}")
+
+    def finish_cut_off(self) -> int:
+        """Write the line, and queue the copy, of each call that nobody is working on any more.
+        What the destination answered is not known; that it was sent has to be assumed."""
+        done = 0
+        with self.db.borrow() as db:
+            rids = db.execute("SELECT rid FROM leaving WHERE worker=? OR (?=0 AND worker>=?)", (SLOT, SLOT, PROCESSES)).fetchall()
+        for (rid,) in rids:
+            if rid in self.active:
+                continue
+            # read only now: until it left ``active`` its own thread could still change it
+            with self.db.borrow() as db:
+                row = db.execute("SELECT action, at_ns, doc, copied FROM leaving WHERE rid=?", (rid,)).fetchone()
+            if row is None:
+                continue
+            rec = json.loads(row[2])
+            if not row[3]:
+                rec["yukti_copy"] = span_copy(rec, row[0], row[1])
+            GLOG.write(rec)
+            self.logged(rid)
+            log(f"{rid} was cut off after it left: recorded now")
+            count("calls")
+            done += 1
+        return done
 
     @borrows
     def waiting(self) -> int:
-        first, last = self.db().execute("SELECT MIN(n), MAX(n) FROM copies").fetchone()
+        first, last = self.db().execute(  # asked as one, SQLite reads the whole queue for it
+            "SELECT (SELECT MIN(n) FROM copies), (SELECT MAX(n) FROM copies)").fetchone()
         return 0 if first is None else last - first + 1  # at most: a kept copy leaves a gap
 
     @borrows
@@ -1211,13 +1299,17 @@ class YuktiCopy:
         row = self.db().execute("SELECT at FROM copies ORDER BY n LIMIT 1").fetchone()
         return now if row is None else row[0]
 
-    def send(self, body: bytes) -> bool:
-        """Queue one copy. False when it could not be: the log line then says so."""
+    def send(self, body: bytes, rec: dict[str, Any] | None = None) -> bool:
+        """Queue one copy, and with it the line that says so, both or neither: a copy sent
+        again with other content would be taken for a second call. False when it could not
+        be queued: the log line then says so."""
         try:
-            with self.db.borrow() as db:
-                if self.waiting() < self.MAX_WAITING:
-                    db.execute("INSERT INTO copies (body, at) VALUES (?,?)", (body, time.time()))
-                    return True
+            if self.waiting() < self.MAX_WAITING:
+                todo: list[tuple[str, tuple[Any, ...]]] = [("INSERT INTO copies (body, at) VALUES (?,?)", (body, time.time()))]
+                if rec is not None and rec.get("outcome") == "forwarded":
+                    todo.append(("UPDATE leaving SET copied=1, doc=? WHERE rid=?", (json.dumps({**rec, "yukti_copy": True}), rec["request_id"])))
+                self._write(*todo)
+                return True
             count("yukti_skipped")
         except sqlite3.Error as exc:
             count("yukti_failed")
@@ -1254,7 +1346,7 @@ class YuktiCopy:
             return self._one_by_one(rows)
         if status is None or not 200 <= status < 300:
             return None
-        self.db().execute("DELETE FROM copies WHERE n<=? AND n>=?", (rows[-1][0], rows[0][0]))
+        self._write(("DELETE FROM copies WHERE n<=? AND n>=?", (rows[-1][0], rows[0][0])))
         POOL.add(SLOT, "yukti_sent", len(rows))
         return len(rows)
 
@@ -1600,22 +1692,37 @@ def tools_call(auth: str | None, params: dict[str, Any]) -> tuple[int, dict[str,
                     if receipt["decision"] == "allow":
                         action_id = payment["action_id"]
     # 5. forward: a payment only with an action id, so only after an allow
+    action = spec["action"] if spec else "tool_call"
+    left_ns: int | None = None
     if rec["gateway_reason"] is None and (action_id is not None or not (spec or {}).get("money_moving")):
         rec["outcome"] = "forwarded"
-        # an unresolvable name is forwarded-and-unreachable, like a refused connection
-        status, upstream_body = forward(spec, args, rec["target"], address, rid, action_id) if address else (None, b"")
-        rec["upstream_status"] = status
-        rec["completed_at"] = now_rfc3339() if status is not None else None
-        if FLOW is not None and spec.get("resource") and spec["access"] != "write":
-            try:
-                FLOW.after(rec, spec)
-            except sqlite3.Error as exc:  # what it would bring in is unknown: keep the answer back
-                rec["gateway_reason"] = "flow_state_unavailable"
-                log(f"{rid} answer kept back: {exc}")
-
-    action = spec["action"] if spec else "tool_call"
-    rec["yukti_copy"] = span_copy(rec, action)
-    key = GLOG.write(rec)  # raises: the handler answers 500 and the gateway refuses new calls
+        try:
+            left_ns = YUKTI.leaves(rec, action)
+        except sqlite3.Error as exc:  # nothing leaves that could go unrecorded
+            rec["outcome"] = "blocked"
+            block("flow_state_unavailable")
+            log(f"{rid} not sent, it could not be written down: {exc}")
+    try:
+        if left_ns is not None:
+            # an unresolvable name is forwarded-and-unreachable, like a refused connection
+            status, upstream_body = forward(spec, args, rec["target"], address, rid, action_id) if address else (None, b"")
+            rec["upstream_status"] = status
+            rec["completed_at"] = now_rfc3339() if status is not None else None
+            if FLOW is not None and spec.get("resource") and spec["access"] != "write":
+                try:
+                    FLOW.after(rec, spec)
+                except sqlite3.Error as exc:  # what it would bring in is unknown: keep the answer back
+                    rec["gateway_reason"] = "flow_state_unavailable"
+                    log(f"{rid} answer kept back: {exc}")
+            # data goes out when the call leaves, and comes in when it is answered
+            if action != "network_egress" and (rec["data_labels"] or (rec["resource"] and rec["access"] != "write")):
+                left_ns = None
+        rec["yukti_copy"] = span_copy(rec, action, left_ns)
+        key = GLOG.write(rec)  # raises: the handler answers 500 and the gateway refuses new calls
+        if rec["outcome"] == "forwarded":
+            YUKTI.logged(rid)
+    finally:
+        YUKTI.active.discard(rid)  # what is not struck out by now is finished later
     count("calls")
 
     meta_out = {"gateway/request_id": rid, "gateway/outcome": rec["outcome"],
@@ -1814,8 +1921,14 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def probe_loop() -> None:
-    """While the log is unwritable, try a real test write every second; calls stay refused until one succeeds."""
+    """While the log is unwritable, try a real test write every second; calls stay refused until
+    one succeeds. While it is writable, finish what was cut off, first of all after a start."""
     while True:
+        try:
+            if GLOG.healthy:
+                YUKTI.finish_cut_off()
+        except Exception as exc:
+            log(f"calls that were cut off are not recorded yet: {type(exc).__name__}: {exc}")
         time.sleep(1)
         if not GLOG.healthy and GLOG.probe():
             log("gateway log writable again; accepting calls")

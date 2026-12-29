@@ -226,7 +226,7 @@ retention and the bucket's lock setting, and cannot write or delete.
 | `gateway_reason` | set when the gateway blocked: one of the gateway vocabulary below |
 | `anumati` | for money-moving calls that reached `check()`, deny included: `{"verdict", "reason", "action_id", "receipt_id", "schema": "anumati.receipt/1"}`; else null. `action_id` is derived, never minted, and is also the rail-facing idempotency key, so the second line can join rail records to receipts |
 | `instruction_id` | set when blocked by a Yukti instruction |
-| `upstream_status`, `completed_at` | upstream HTTP status and completion time when forwarded; null when blocked or unreachable |
+| `upstream_status`, `completed_at` | upstream HTTP status and completion time when forwarded; null when blocked, unreachable, or not known because the gateway was cut off (the line is then written later; `ts` is still when the call came) |
 | `upstream_address` | the address the egress step checked: the one connected to, or the denied one; null if not reached |
 | `yukti_copy` | whether the span copy to Yukti was queued on disk (v0.4; before that, delivered) |
 | `data_labels`, `resource`, `access` | from the tool table (v0.4): data the call brings in; the shared thing it reads or writes |
