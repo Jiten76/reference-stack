@@ -194,6 +194,7 @@ class Servers:
                 name = gone[0]
                 break
             time.sleep(0.1)
+        self.stop()  # nothing is left running after a failed start
         raise SystemExit(f"{name} did not start:\n{(self.dir / f'{name}.err').read_text()[-3000:]}")
 
     def stop(self) -> None:
