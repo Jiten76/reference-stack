@@ -16,14 +16,16 @@ they pass, they test nothing.
 
 ## One attack through everything
 
-`whole/` adds Anumati and Sakshi: agents that read, share files, send and pay through two
+`whole/` adds Anumati, Sakshi and Pramana: agents that read, share files, send and pay through two
 gateways while parts are killed, some of them lying about it and some going around the gateway.
-A separate judge compares what arrived with what each tool recorded. The rules were written
+A separate judge compares what arrived with what each tool recorded, and Pramana checks that the
+tools' own records agree with each other. The rules were written
 before the first run, and [whole/RULES.md](whole/RULES.md) lists what it found.
 
 ```bash
 cd prodlab
-export YUKTI_SRC=<yukti>/src ANUMATI_DIR=<anumati> PYTHONPATH=<sakshi>/src:<anumati>/src:.
+export YUKTI_SRC=<yukti>/src ANUMATI_DIR=<anumati> PRAMANA_DIR=<pramana>
+export PYTHONPATH=<sakshi>/src:<anumati>/src:<yukti>/src:.
 <yukti>/.venv/bin/python -m whole.drive run --seed 1 --seconds 30
 <yukti>/.venv/bin/python -m whole.drive remove --seed 3 --seconds 14   # one safeguard at a time
 ```
