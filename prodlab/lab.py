@@ -210,7 +210,7 @@ class Agent:
     def __init__(self, keys: Keys, name: str) -> None:
         self.name, self.headers = name, {"Authorization": f"Bearer {keys.token(name)}"}
 
-    def call(self, tool: str, gw: str = "a", **args: str) -> dict[str, Any]:
+    def call(self, tool: str, gw: str = "a", **args: str | int) -> dict[str, Any]:
         """``{"reason": None or why it was stopped, "meta": ...}``"""
         r = HTTP.post(GW[gw] + "/mcp", headers=self.headers, json={
             "jsonrpc": "2.0", "id": 1, "method": "tools/call",

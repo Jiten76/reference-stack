@@ -36,6 +36,26 @@ gw = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(gw)
 
 
+class ToolLists(unittest.TestCase):
+    def starts(self, tools):
+        return subprocess.run([sys.executable, "-c", "import runpy, sys; runpy.run_path(sys.argv[1])", os.path.join(HERE, "gateway.py")],
+                              env={**os.environ, "GATEWAY_TOOLS": tools}, capture_output=True, text=True, timeout=30)
+
+    def test_the_gateway_starts_with_the_labs_tools(self):
+        # until 2026-12-30 the lab's transfer lacked its payment, so no gateway of the lab started
+        lab = os.path.join(HERE, "..", "prodlab", "tools.json")
+        if not os.path.exists(lab):
+            self.skipTest("only the gateway's folder is here")
+        self.assertEqual(self.starts(lab).returncode, 0, self.starts(lab).stderr)
+        with open(lab) as f:
+            tools = json.load(f)
+        del tools["transfer"]["payment"]
+        with tempfile.NamedTemporaryFile("w", suffix=".json") as f:
+            json.dump(tools, f)
+            f.flush()
+            self.assertIn("'transfer' moves money", self.starts(f.name).stderr)
+
+
 class InstructionIndex(unittest.TestCase):
     def instr(self, i, principal="a", target="host.example"):
         return {"v": "0.2.2", "instruction_id": f"i{i}", "span_id": f"{i:016x}", "principal": principal,

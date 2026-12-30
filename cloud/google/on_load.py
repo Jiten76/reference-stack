@@ -113,10 +113,13 @@ def anumati() -> None:
         other = "ab".replace(first, "")
         # it is killed 20 s into a run of 60 s
         at(first).sh(f"systemd-run -q --on-active=20 --timer-property=AccuracySec=100ms systemctl kill -s KILL anumati-{first}")
-        load(4, "killed", f"--url {both} --answers {answers} --rates 100 --times 1 --patience 30")
+        load(4, "killed", f"--url {both} --answers {answers} --rates 100 --times 1 --once --patience 30")
         if "ab"[in_charge()] != other or "ok" in at(first).sh(f"curl -sf -m 3 http://127.0.0.1:{ON[first][1]}/healthz", check=False):
             raise RuntimeError(f"{first} was to be killed and {other} to take over, and that did not happen")
-        say(f"decider {first} was killed, {other} took over")
+        killed = next(x for x in map(json.loads, reversed((OUT / "anumati-speed.jsonl").read_text().splitlines())) if x.get("name"))
+        if set(killed["answers"]) != {"ok"}:
+            raise RuntimeError(f"not every call got its yes: {killed['answers']}")
+        say(f"decider {first} was killed, {other} took over, every call got its yes, the longest wait was {killed['slowest_ms']} ms")
         files = []
         for i in (1, 2, 3):
             files.append(str(TEST / f"keeper-{i}.kept"))
@@ -141,7 +144,7 @@ def main() -> None:
     if part("prepare", 15, prepare):
         part("Anumati: separate machines", 50, anumati)
         if part("Yukti: build and copy", 30, images) and part("Yukti: start", 12, lambda: run("python3 /lab/fleet.py deploy", 12)):
-            part("Yukti: the lab's own checks", 8, lambda: run("python3 /lab/lab.py test", 8))
+            part("Yukti: the lab's own checks", 8, lambda: run("python3 /lab/lab.py test && python3 /lab/scenarios.py", 8))
             part("Yukti: speed", 55, lambda: run("python3 /lab/measure.py steps", 55, **SPEED))
             left = (END - time.time()) / 60 - 8
             part("Yukti: machines that die, freeze and are cut off, once each", 20, lambda: run("python3 /lab/failures.py 1", left))

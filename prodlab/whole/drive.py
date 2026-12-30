@@ -73,7 +73,6 @@ def settings(yukti: str, anumati: str, gateway: str) -> None:
             "region_shares_minor": {"r01": CAP}, "not_before_us": now - 60_000_000, "expires_us": now + 86_400_000_000}, key))
     (OUT / "grants" / "lab.json").write_text(json.dumps(grants_doc(reg, names)))
     tools = json.loads((HERE.parent / "tools.json").read_text())
-    del tools["transfer"]  # moves money without Anumati: a gateway of this version refuses to start with it
     pay = json.loads((GATEWAY.parent / "tools.json").read_text())["submit_order"]
     (OUT / "tools.json").write_text(json.dumps({**tools, "submit_order": {**pay, "capability": "work"}}))
     ENV.update(YUKTI_SRC=yukti, ANUMATI_SRC=anumati, GATEWAY_SRC=gateway, ANUMATI_DIR=os.environ["ANUMATI_DIR"],
