@@ -138,6 +138,24 @@ def images() -> None:
     run(f"python3 {STACK}/prodlab/fleet.py push", 20, LAB_KEY=f"{TEST}/key", LAB_TOLD=str(TOLD))
 
 
+def failures() -> None:
+    """Every kind once, each by itself, so that one that fails does not keep the others from running."""
+    names = subprocess.run(["python3", "-c", "import failures as f; print(*[x.__name__ for x in f.FAILURES + f.CONTROLS])"], cwd="/lab",
+                           env={**os.environ, **BASE}, capture_output=True, text=True, check=True).stdout.split()
+    bad = []
+    for n in names:
+        if (left := (END - time.time()) / 60 - 5) < 5:
+            bad.append(f"{n} (not run: no time left)")
+            continue
+        try:
+            run(f"python3 /lab/failures.py 1 {n}", min(left, 12))
+        except subprocess.CalledProcessError:
+            bad.append(n)
+    say(f"{len(names) - len(bad)} of {len(names)} kinds passed")
+    if bad:
+        raise RuntimeError(f"not passed: {', '.join(bad)}")
+
+
 def main() -> None:
     OUT.mkdir(exist_ok=True)
     # "push" copies the lab to /lab on this machine too; from there it reaches the others with root's own key
@@ -146,8 +164,7 @@ def main() -> None:
         if part("Yukti: build and copy", 30, images) and part("Yukti: start", 12, lambda: run("python3 /lab/fleet.py deploy", 12)):
             part("Yukti: the lab's own checks", 8, lambda: run("python3 /lab/lab.py test && python3 /lab/scenarios.py", 8))
             part("Yukti: speed", 70, lambda: run("python3 /lab/measure.py steps", 70, **SPEED))
-            left = (END - time.time()) / 60 - 8
-            part("Yukti: machines that die, freeze and are cut off, once each", 20, lambda: run("python3 /lab/failures.py 1", left))
+            part("Yukti: machines that die, freeze and are cut off, once each", 20, failures)
     subprocess.run(["bash", "-c", f"cp /lab/.run/*.jsonl {OUT}/"], check=False, capture_output=True)
     (OUT / "FINISHED").write_text(time.strftime("%Y-%m-%dT%H:%M:%SZ\n", time.gmtime()))
     say("FINISHED")
