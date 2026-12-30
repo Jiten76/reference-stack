@@ -135,3 +135,24 @@ only asked whether the agent had reported its calls honestly. Pramana had never 
 run, and it had no check that reads two tools' records side by side. R13 and R14 were written
 before the first run that tests them. R11 still asks its own question, whether the report was
 honest, without Yukti.
+
+**Fixed the same day.** Sakshi now joins Yukti's ledgers to an agent's calls by the gateway's request
+id, and Pramana has a check that reads the raw records of all four (`tools/same_story.py`).
+
+- The first run with both (seed 81) broke R13 and R14. The gateway names an outside address
+  `destination` and one of its own `target`; both new readers knew only `target`. Their small tests
+  had the same wrong idea of the format. The packs of that run also had no check from before the
+  run, and Sakshi's replay rightly refused them. The driver now makes three real ones: a granted
+  call arrives, a call to a place that was not granted does not, and a call without a signed
+  identity is refused.
+- Seed 82 broke R14 once: a pack made clean went unnoticed. That agent had lied about its calls
+  and Yukti had allowed every one, so no comparison with Yukti can show it. Sakshi's replay does
+  show it. The check now forges both kinds.
+- Seeds 83, 84 and 85 then hold every rule: 28,737 calls, 20 kills, 118 agents that leaked, 2,212
+  packs, 21 forged records. No agent that leaked was clean.
+- Sakshi's stricter answer has a price: 108 of 1,533 agents that did nothing wrong are now a
+  challenge, because Yukti sent one of their calls to a person. None is a violation.
+- All safeguards were removed again, one at a time (seed 86), with eight new ones in Sakshi and
+  Pramana. The untouched copy passed and each removal broke its rule.
+
+Yukti was release 0.8.0 and Anumati 7d5ff25. Sakshi and Pramana were newer than their last release.
