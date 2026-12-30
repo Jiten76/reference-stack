@@ -112,7 +112,7 @@ def anumati() -> None:
         first = "ab"[in_charge()]
         other = "ab".replace(first, "")
         # it is killed 20 s into a run of 60 s
-        at(first).sh(f"systemd-run -q --on-active=20 systemctl kill -s KILL anumati-{first}")
+        at(first).sh(f"systemd-run -q --on-active=20 --timer-property=AccuracySec=100ms systemctl kill -s KILL anumati-{first}")
         load(4, "killed", f"--url {both} --answers {answers} --rates 100 --times 1 --patience 30")
         if "ab"[in_charge()] != other or "ok" in at(first).sh(f"curl -sf -m 3 http://127.0.0.1:{ON[first][1]}/healthz", check=False):
             raise RuntimeError(f"{first} was to be killed and {other} to take over, and that did not happen")
