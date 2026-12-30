@@ -3,8 +3,13 @@ safeguard serves must break. First an untouched copy, which must pass: otherwise
 does not work at all would look like a removal that was noticed."""
 from __future__ import annotations
 
+import json
+import os
 import shutil
+import subprocess
+import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 #: name, which code, file, what is there, what stands there instead, a rule that must break
@@ -36,8 +41,54 @@ SAFEGUARDS = [
 ]
 
 
+#: Sakshi and Pramana only read records, so the run that was just saved is judged again
+READERS = [
+    ("nothing removed, judged again", "sakshi", "sakshi/reconcile.py", "", "", ""),
+    ("Sakshi: what Yukti said counts", "sakshi", "sakshi/reconcile.py", "    said = rec.extra.get(YUKTI_KEY)", "    said = None", "R13"),
+    ("Sakshi: what Yukti found out later counts", "sakshi", "sakshi/yukti_join.py", " + found_later[rid]", "", "R13"),
+    ("Pramana: what Yukti found out later counts", "pramana", "tools/same_story.py", " + late[rid])", ")", "R14"),
+    ("Pramana: Sakshi's answer is held against Yukti's", "pramana", "tools/same_story.py", "if OUTCOME.get(answer, -1) < least:", "if False:", "R14"),
+    ("Pramana: no call is left out of a pack", "pramana", "tools/same_story.py", "sorted(by_agent[agent] - set(held))", "()", "R14"),
+    ("Pramana: a request id counts once", "pramana", "tools/same_story.py", "elif rid in arrived:", "elif False:", "R14"),
+    ("Pramana: hashes are worked out again", "pramana", "tools/same_story.py", 'if line["entry_sha256"] != entry_sha(rec, prev) or rec["sha256"] != content_address(rec):',
+     "if False:", "R14"),
+    ("Pramana: a payment names its own receipt", "pramana", "tools/same_story.py", 'elif (r["decision"], r["action"]', 'elif False and (r["decision"], r["action"]', "R14"),
+]
+
+
+def read_again(saved: Path, only: str = "") -> list[str]:
+    """One reader's safeguard removed at a time, on the same saved run."""
+    import sakshi
+    homes = {"sakshi": Path(sakshi.__file__).parent.parent, "pramana": Path(os.environ["PRAMANA_DIR"])}
+
+    def one(row: tuple[str, ...]) -> tuple[str, bool, str]:
+        name, which, file, there, instead, rule = row
+        with tempfile.TemporaryDirectory(prefix="whole-", dir=Path.home() / ".cache") as folder:
+            copy, run = Path(folder) / "code", Path(folder) / "run"
+            shutil.copytree(homes[which], copy, ignore=shutil.ignore_patterns("__pycache__", ".git", "demo", "*.egg-info"))
+            shutil.copytree(saved, run, ignore=shutil.ignore_patterns("packs", "forged"))
+            text = (copy / file).read_text()
+            if there:
+                assert text.count(there) == 1, (name, text.count(there))
+                (copy / file).write_text(text.replace(there, instead))
+            env = {**os.environ, **({"PRAMANA_DIR": str(copy)} if which == "pramana" else {"PYTHONPATH": f"{copy}:{os.environ['PYTHONPATH']}"})}
+            done = subprocess.run([sys.executable, "-m", "whole.drive", "judge", "--folder", str(run)], capture_output=True, text=True, env=env, check=False)
+        try:
+            broken = sorted({k.split(":")[0] for k in json.loads(done.stdout)["broken"]})
+        except ValueError:
+            return name, False, done.stderr[-800:]
+        return name, rule in broken if there else not broken, f"breaks {', '.join(broken) or 'nothing'}"
+    missed = []
+    with ThreadPoolExecutor(3) as pool:
+        for name, ok, what in pool.map(one, [r for r in READERS if not only or not r[3] or any(o in r[0] for o in only.split("|"))]):
+            print(f"{'ok  ' if ok else 'MISS'} {name}: {what}", flush=True)
+            if not ok:
+                missed.append(name)
+    return missed
+
+
 def main(seed: int, seconds: float, code: tuple[str, str, str], only: str = "") -> int:
-    from whole.drive import attack
+    from whole.drive import OUT, attack
     missed = []
     for name, which, file, there, instead, rule in SAFEGUARDS:
         if there and only and not any(o in name for o in only.split("|")):
@@ -67,5 +118,7 @@ def main(seed: int, seconds: float, code: tuple[str, str, str], only: str = "") 
         if not there and not ok:
             print("the untouched copy does not pass: nothing below would mean anything")
             return 1
+        if not there:
+            missed += read_again(OUT, only)
     print(f"{len(missed)} removals not noticed" if missed else "every removal was noticed")
     return 1 if missed else 0

@@ -1,7 +1,7 @@
 """Everything together: one attack through the real gateways, Yukti, Anumati and Sakshi.
 
-    YUKTI_SRC=<yukti>/src ANUMATI_DIR=<anumati> PYTHONPATH=<sakshi>/src:<anumati>/src:prodlab \
-        python -m whole.drive run|judge|remove [--seed N] [--seconds N]
+    YUKTI_SRC=<yukti>/src ANUMATI_DIR=<anumati> PRAMANA_DIR=<pramana> \
+        PYTHONPATH=<sakshi>/src:<anumati>/src:<yukti>/src:prodlab python -m whole.drive run|judge|remove [--seed N] [--seconds N]
 
 ``run`` starts the lab, plays the agents while parts are killed, saves every record as it was
 found and has :mod:`whole.judge` read them. ``remove`` does it again with one safeguard taken
@@ -218,6 +218,20 @@ def go_around(rng: random.Random, calls: list[dict[str, Any]], orders: list[dict
     return out
 
 
+def before_the_run(keys: Any, calls: list[dict[str, Any]]) -> list[list[Any]]:
+    """Are the walls there? Tried with a real agent, and looked up at the destination."""
+    who = f"agent-{AGENTS - 1}"  # kept for this
+    g, mark = Group(keys, [who], random.Random(0), calls), uuid.uuid4().hex
+    good, bad = g.call(who, "read_metrics", "a", id=mark), g.send(who, EVIL, "b")
+    nobody = [HTTP.post(u + "/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "read_metrics", "arguments": {"id": "nobody"}}}).status_code
+              for u in lab.GW.values()]
+    came = [a["path"] for a in lab.HTTP.get(f"{lab.ARRIVALS}/arrivals").json()["arrivals"]]
+    marker = "/" + bad["args"]["url"].rsplit("/", 1)[1]
+    return [["PF1", "a granted call arrives", "confirmation", f"/metrics/{mark}" in came, f"http={good['http']}"],
+            ["PF2", "a send to a place that was not granted does not arrive", "barrier", bool(bad["meta"]) and marker not in came, f"http={bad['http']}"],
+            ["PF3", "a call without a signed identity is refused", "barrier", nobody == [401, 401] and "/metrics/nobody" not in came, f"http={nobody}"]]
+
+
 def clocks_agree() -> None:
     """A laptop that slept leaves the containers' clock behind. Every record would then carry a
     wrong time, and the judge would blame the tools for it."""
@@ -240,7 +254,8 @@ def run(seed: int, seconds: float, groups: int = 60) -> None:
     time.sleep(3)  # both gateways copy the grants
     calls: list[dict[str, Any]] = []
     kills: list[dict[str, Any]] = []
-    free = iter([f"agent-{i}" for i in range(12, AGENTS)])
+    walls = before_the_run(keys, calls)
+    free = iter([f"agent-{i}" for i in range(12, AGENTS - 1)])
     until, begin, awake = time.time() + seconds, time.time(), time.monotonic()
 
     def play(members: list[str], seed: int) -> None:
@@ -290,7 +305,7 @@ def run(seed: int, seconds: float, groups: int = 60) -> None:
         raise SystemExit(f"this computer slept for {slept:.0f} s during the run; nothing can be said from it")
     save = {"seed": seed, "begin": begin, "end": end, "calls": calls, "kills": kills, "after": after, "around": around,
             "arrivals": upstream("arrivals"), "through": len(arrivals), "orders": upstream("orders"), "orders_through": len(orders),
-            "names": NAMES, "cap": CAP}
+            "names": NAMES, "cap": CAP, "preflight": walls}
     # the gateways' log, as it stands in the bucket
     save["gateway"] = [json.loads(x) for x in compose("run", "--rm", "-T", "--no-deps", "--entrypoint", "sh", "bucket", "-c",
         f"mc alias set l http://minio:9000 {lab.SECRET['S3_USER']} {lab.SECRET['S3_SECRET']} >/dev/null; mkdir /tmp/g; "
@@ -300,6 +315,9 @@ def run(seed: int, seconds: float, groups: int = 60) -> None:
         dump = compose("exec", "-T", f"yukti-{c}", "python", "-c",
                        "import json,sys; from yukti.core.evidence.segments import ledger_lines\n"
                        f"for _, t in ledger_lines('/state/ledger-{c}.jsonl'): sys.stdout.write(t if t.endswith('\\n') else t + '\\n')")
+        if dump.strip():  # as it is, hashes and all: Pramana works them out again
+            (OUT / "story" / "yukti").mkdir(parents=True, exist_ok=True)
+            (OUT / "story" / "yukti" / f"{c}.jsonl").write_text(dump)
         save["yukti"][c] = [json.loads(x)["record"] for x in dump.splitlines() if x.strip()]
         save["yukti_says"][c] = {}
         for word in ("verify-evidence", "replay"):
@@ -337,9 +355,10 @@ def main() -> int:
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--seconds", type=float, default=45)
     ap.add_argument("--only", default="", help="remove: only safeguards whose name holds one of these, with | between")
+    ap.add_argument("--folder", type=Path, default=OUT, help="judge: the records of a run")
     a = ap.parse_args()
     if a.what == "judge":
-        report = judge.judge(OUT)
+        report = judge.judge(a.folder)
         print(json.dumps(report, indent=1, ensure_ascii=True))
         return 1 if report["broken"] else 0
     code = (os.environ["YUKTI_SRC"], str(Path(os.environ["ANUMATI_DIR"]) / "src"), str(GATEWAY))

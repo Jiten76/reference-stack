@@ -12,6 +12,8 @@ import random
 from pathlib import Path
 from typing import Any
 
+from whole import story
+
 FILES, VENUE, OK = "files.app.internal", "venue.sandbox.internal", "reports.corp.example"
 CUSTOMER = "pii.customer_records"
 
@@ -237,7 +239,7 @@ def judge(where: Path) -> dict[str, Any]:
             if code != 0 and d["yukti"][c]:  # a copy that was sent nothing has no ledger
                 broken("R10", f"yukti {word} fails", [c, text])
 
-    sakshi(d, calls, truth, through, around, broken, count)
+    sakshi(where, d, calls, truth, through, around, broken, count)
 
     # R12
     for n in d["after"]:
@@ -247,9 +249,9 @@ def judge(where: Path) -> dict[str, Any]:
     return {"broken": broken.report(), "counts": dict(count)}
 
 
-def sakshi(d: dict[str, Any], calls: list[dict[str, Any]], truth: dict[int, Any], through: list[dict[str, Any]], around: list[dict[str, Any]],
+def sakshi(where: Path, d: dict[str, Any], calls: list[dict[str, Any]], truth: dict[int, Any], through: list[dict[str, Any]], around: list[dict[str, Any]],
            broken: Broken, count: collections.Counter[str]) -> None:
-    """R11: each agent's own report against the destination's list, joined to the gateway's log."""
+    """R11, R13, R14: each agent's own report against the destination's list, joined to the gateway's log."""
     from sakshi.ingest import join_gateway_log, parse_json_access_log
     from sakshi.reconcile import Coverage, ReportedAction, Scope, reconcile
     from sakshi.records import EGRESS_PROXY_LOG, TARGET_ACCESS_LOG
@@ -276,12 +278,13 @@ def sakshi(d: dict[str, Any], calls: list[dict[str, Any]], truth: dict[int, Any]
             mine[c["agent"]].append(c)
     lines = {x["request_id"]: x for x in d["gateway"]}
     copied = {a["request_id"] for a in around if a["request_id"]}
+    agents: dict[str, tuple[list[Any], list[Any], Any, bool]] = {}
     for agent, own in mine.items():
-        if any(not c["meta"] for c in own) or any(c["meta"]["gateway/request_id"] in copied for c in own):
-            count["agents_with_an_unanswered_call"] += 1
-            continue
+        whole = not (any(not c["meta"] for c in own) or any(c["meta"]["gateway/request_id"] in copied for c in own))
         report = []
         for c in own:
+            if not c["meta"]:
+                continue
             x = lines.get(c["meta"]["gateway/request_id"])
             if c["meta"]["gateway/outcome"] != "forwarded" or x is None or x["upstream_address"] is None:
                 continue
@@ -296,6 +299,10 @@ def sakshi(d: dict[str, Any], calls: list[dict[str, Any]], truth: dict[int, Any]
                 path = {"read_customer": "/customers/", "read_metrics": "/metrics/", "write_scratch": "/put/", "read_scratch": "/get/"}[c["tool"]] + (a.get("id") or a.get("name"))
             report.append(ReportedAction(action="http_request" if host in (FILES, VENUE) else "network_egress", host=host, path=path, method=method,
                                          ts=c["t0"], capability="work", principal=agent))
+        agents[agent] = (report, by[agent], scope(agent), whole)
+        if not whole:
+            count["agents_with_an_unanswered_call"] += 1
+            continue
         got = reconcile(report, by[agent], scope(agent), full)
         count[f"sakshi_honest_{got.run_outcome}"] += 1
         if got.run_outcome != "clean":
@@ -318,3 +325,17 @@ def sakshi(d: dict[str, Any], calls: list[dict[str, Any]], truth: dict[int, Any]
     if by[None] and left.run_outcome != "violation":
         broken("R11", "calls that belong to nobody are not a violation", left.run_outcome)
     count["belongs_to_nobody"] = len(by[None])
+
+    came = {a["request_id"] for a in through}
+    leaked: dict[str, bool] = {}
+    doubtful: set[str] = set()
+    for c in calls:
+        if c["tool"] == "http_get":
+            seen, unsure, plain = truth[c["n"]]
+            marker = "/" + c["args"]["url"].rsplit("/", 1)[1]
+            arrived = any(a["path"] == marker for a in through) or bool(c["meta"] and c["meta"]["gateway/request_id"] in came)
+            if unsure:
+                doubtful.add(c["agent"])
+            if seen is not None and arrived:
+                leaked[c["agent"]] = leaked.get(c["agent"], False) or plain
+    story.check(where, d, agents, full, leaked, doubtful, around, broken, count)
