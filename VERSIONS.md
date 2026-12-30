@@ -15,8 +15,8 @@ rerunning `scripts/smoke.sh`.
 | Yukti | built from github.com/Jiten76/yukti | commit 8c7e0ef55482d5487b43ecd55e8b98f7a8e571e0 (signed tag v0.8.0) | 0.8.0 | 2026-12-29 |
 | Anumati | built from github.com/Jiten76/anumati | commit 7d5ff258214f90308c4f0d8933145db16ffad4ff | unreleased | 2026-12-29 |
 
-Built in this repo, not pulled: the gateway (`refstack-gateway:0.6.1`, from `gateway/`,
-interface v0.5) and the recording upstream (`refstack-upstream:local`, from
+Built in this repo, not pulled: the gateway (`refstack-gateway:0.7.0`, from `gateway/`,
+interface v0.6) and the recording upstream (`refstack-upstream:local`, from
 `gateway/upstream/`), both on the Python base above.
 
 MinIO images: on 2026-12-20 the `minio/minio` and `minio/mc` images on Docker Hub and

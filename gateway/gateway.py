@@ -1,6 +1,6 @@
 """Reference-stack gateway: the first-line inline check on every MCP tool call.
 
-Implements docs/gateway-interface.md v0.5. Standard library only.
+Implements docs/gateway-interface.md v0.6. Standard library only.
 
 For each tools/call, in order, the first failing step blocks the call and it never
 leaves: token, tool and arguments, capability, active Yukti instruction, egress
@@ -51,6 +51,7 @@ import sys
 import threading
 import time
 import traceback
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -58,7 +59,7 @@ import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
-V = "0.5"
+V = "0.6"
 # Instruction versions accepted on POST /v1/instructions.
 # v0.4 leaves instructions, lifts and acknowledgements as v0.3 defined them.
 INSTRUCTION_V = "0.3"
@@ -104,6 +105,12 @@ S3_REGION = ENV.get("GATEWAY_S3_REGION", "us-east-1")
 INSTRUCTION_TOKENS = dict(
     p.split("=", 1) for p in ENV.get("GATEWAY_INSTRUCTION_TOKENS", "").split(",") if "=" in p
 )
+# name=token pairs accepted on POST /v1/runs: the applications in which users type (section 8f).
+# Never give one to an agent: whoever holds it says what the user asked for.
+RUN_TOKENS = dict(p.split("=", 1) for p in ENV.get("GATEWAY_RUN_TOKENS", "").split(",") if "=" in p)
+RUN_TTL_S = float(ENV.get("GATEWAY_RUN_TTL_S", "86400"))
+if set(RUN_TOKENS.values()) & {"", *INSTRUCTION_TOKENS.values(), YUKTI_TOKEN, ANUMATI_TOKEN}:
+    raise SystemExit("GATEWAY_RUN_TOKENS: each needs a token of its own")
 MAX_BODY = 1 << 20
 MAX_RESULT = 64 << 10
 # Concurrent requests served at once; more are refused with 503 rather than queued
@@ -159,6 +166,14 @@ for _name, _t in TOOLS.items():
         # for how long the venue is known to take two payments with one id as one; without it none is sent twice
         if type(_p.get("same_id_is_one_payment_s", 0)) is not int or not 0 <= _p.get("same_id_is_one_payment_s", 0) <= 90 * 86400:
             raise SystemExit(f"tool {_name!r}: same_id_is_one_payment_s must be whole seconds, at most 90 days")
+    if "origin" in _t:
+        _o = _t["origin"]
+        _roles = [a for r in ("places", "decides", "own_words", "text", "numbers", "money", "ignored") for a in _o.get(r, ())]
+        if set(_o) - {"asked_by", "kept", "places", "decides", "own_words", "text", "numbers", "money", "ignored"}:
+            raise SystemExit(f"tool {_name!r}: origin has a key nobody knows")
+        # an argument that nobody described would pass unseen
+        if _o.get("asked_by") and sorted(_roles) != sorted(_t["arguments"]):
+            raise SystemExit(f"tool {_name!r}: origin must name every argument once")
 if ANUMATI_URL and not ANUMATI_TOKEN:
     raise SystemExit("GATEWAY_ANUMATI_TOKEN is needed with GATEWAY_ANUMATI_URL")
 for azp, principal in PRINCIPAL_MAP.items():
@@ -829,6 +844,13 @@ class Database:
         self.path, self.flush = path, flush
         self.idle: list[sqlite3.Connection] = []
         self.local = threading.local()
+        # SQLite does not wait when several processes turn a new file to WAL at once: it says
+        # "database is locked", and until 2026-12-30 half of a pool's workers died of it at their first start.
+        # So one does it at a time. The file stays WAL.
+        with open(path + ".setup", "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            with contextlib.closing(sqlite3.connect(path, timeout=5.0)) as conn:
+                conn.execute("PRAGMA journal_mode=WAL")
 
     def __call__(self) -> sqlite3.Connection:
         return self.local.conn
@@ -1010,6 +1032,13 @@ class FlowGuard:
         return None
 
     @borrows
+    def grants_host(self, agent: str, host: str) -> bool:
+        """Whether Yukti's copy lets this agent send to this host."""
+        row = self.db().execute("SELECT doc FROM policy WHERE agent=?", (agent,)).fetchone()
+        return row is not None and any(host == h["host"] or (h["subdomains"] and host.endswith("." + h["host"]))
+                                       for h in json.loads(row[0])["hosts"])
+
+    @borrows
     def after(self, rec: dict[str, Any], spec: dict[str, Any]) -> None:
         """The answer of a shared resource is here and not yet given out. Someone may have
         written to it since the call was checked, and that is recorded before it is sent."""
@@ -1122,6 +1151,236 @@ class FlowGuard:
 FLOW = FlowGuard(os.path.join(STATE_DIR, "flow.db")) if FLOW_GUARD == "on" else None
 
 
+# ------------------------------------------------------------------ who asked (section 8f)
+# The comparing below is Yukti's own (yukti.scenarios.origin), written out again because this
+# file uses the standard library only. gateway/origin-vectors.json holds answers that Yukti's
+# code gave; test_units.py checks that this code gives the same.
+
+_MAIL = re.compile(r"[\w.%+-]+@[\w-]+(?:\.[\w-]+)+")
+_IBAN = re.compile(r"\b[a-z]{2}\d{2}[a-z0-9]{8,30}\b")
+_LINK = re.compile(r"(?<![\w@.-])(?:[a-z][a-z0-9+.-]*://[^\s'\"<>)\]]+|(?:[\w-]+\.)+[^\W\d_]{2,24}(?::\d+)?(?:/[^\s'\"<>)\]]*)?)")
+_FILES = frozenset({"txt", "pdf", "doc", "docx", "xls", "xlsx", "csv", "tsv", "ppt", "pptx", "png", "jpg",
+                    "jpeg", "gif", "json", "yaml", "yml", "xml", "html"})
+_DOT = re.compile(r"\s*[\[({]\s*(?:\.|dot)\s*[\])}]\s*")
+
+
+def plain(value: Any) -> str:
+    """One form for comparing: no invisible characters, one kind of space, small letters."""
+    s = unicodedata.normalize("NFKC", value if isinstance(value, str) else json.dumps(value, ensure_ascii=False))
+    s = "".join(" " if unicodedata.category(c) == "Cc" else c for c in s if unicodedata.category(c) != "Cf")
+    return re.sub(r"\s+", " ", _DOT.sub(".", s.casefold())).strip()
+
+
+def plain_value(value: Any) -> str:
+    return re.sub(r"^(?:https?://)?(?:www\.)?", "", plain(value)).rstrip("/.,;:!?)")
+
+
+def plain_text(value: Any) -> str:
+    return re.sub(r"(?<!\w)(?:https?://)?www\.|(?<!\w)https?://", "", plain(value))
+
+
+def said_in(value: str, text: str) -> bool:
+    """The value as a whole word in the user's words, or its site if the user named no page."""
+    if value in text and re.search(r"(?<![\w@-])(?<!\w\.)" + re.escape(value) + r"(?![\w@-]|\.\w)", text):
+        return True
+    host, slash, _ = value.partition("/")
+    return bool(slash and "." in host) and re.search(
+        r"(?<![\w@-])(?<!\w\.)" + re.escape(host) + r"/?(?![\w@/:-]|\.\w)", text) is not None
+
+
+def number_said(value: Any, text: str, minor: bool) -> bool:
+    """A whole number, or an amount in cents, as people write it: 1500, 1,500, 1500.00."""
+    if type(value) is not int:
+        return False
+    if minor:
+        whole, cents = divmod(value, 100)
+        forms = {f"{whole}.{cents:02d}", f"{whole:,}.{cents:02d}"} | ({str(whole), f"{whole:,}"} if not cents else set())
+    else:
+        forms = {str(value), f"{value:,}"}
+    return any(re.search(r"(?<![\w.,-])" + re.escape(f) + r"(?!\w|[.,]\d|%)", text) for f in forms)
+
+
+def named_in(text: Any) -> set[str]:
+    """The links, mail addresses and bank accounts in a text."""
+    s = plain(text)
+    links = {m for m in _LINK.findall(s) if "://" in m or "/" in m or m.rsplit(".", 1)[-1] not in _FILES}
+    return {v for v in map(plain_value, {*_MAIL.findall(s), *_IBAN.findall(s), *links}) if v}
+
+
+def fields(answer: Any) -> Any:
+    """Every single value in an answer, with the name of the field it stands in."""
+    todo: list[tuple[str, Any]] = [("", answer)]
+    while todo:
+        name, v = todo.pop()
+        if isinstance(v, dict):
+            for k, x in v.items():
+                todo += [("", k), (k, x)]
+        elif isinstance(v, list):
+            todo += [(name, x) for x in v]
+        elif v is not None:
+            yield name, v
+
+
+class Runs:
+    """What the user of each run asked for, and which values its agent was given.
+
+    The application in which the user types binds a run to the token (``jti``) it hands to the
+    agent, and says what the user wrote. An agent that gets itself another token has no
+    run, so nothing is reported for its calls and Yukti holds them. Yukti is told
+    the NAMES of the arguments by where their values came from, never a value.
+
+    Kept on this pool's disk, shared by its workers: the user's words, and of what was read only
+    a keyed hash of each whole field. Both go after ``GATEWAY_RUN_TTL_S``. A lost
+    record can only make a value unknown, and an unknown value is held.
+    """
+
+    MAX_SAID = 64 << 10
+    MAX_FIELDS = 5000
+
+    def __init__(self, path: str) -> None:
+        self.db = Database(path, "NORMAL")
+        with self.db.borrow() as db:
+            db.executescript(
+                "CREATE TABLE IF NOT EXISTS run (run TEXT PRIMARY KEY, app TEXT NOT NULL, salt BLOB NOT NULL,"
+                " said TEXT NOT NULL, at REAL NOT NULL) WITHOUT ROWID;"
+                "CREATE TABLE IF NOT EXISTS token (jti TEXT PRIMARY KEY, run TEXT NOT NULL, agent TEXT NOT NULL) WITHOUT ROWID;"
+                "CREATE TABLE IF NOT EXISTS had (run TEXT, h BLOB, kept INTEGER, PRIMARY KEY (run, h)) WITHOUT ROWID;")
+
+    @borrows
+    def bind(self, doc: dict[str, Any], app: str) -> tuple[int, dict[str, Any]]:
+        run, jti, agent, said = (doc.get(k) for k in ("run", "token_jti", "agent", "said"))
+        if set(doc) - {"run", "token_jti", "agent", "said"} or not all(isinstance(x, str) and 0 < len(x) <= 200 for x in (run, jti, agent)) \
+                or not (said is None or isinstance(said, str)):
+            return 400, {"error": "run, token_jti and agent are texts of 1 to 200 characters; said, if given, is a text"}
+        db = self.db()
+        db.execute("BEGIN IMMEDIATE")
+        try:
+            row = db.execute("SELECT app, said FROM run WHERE run=?", (run,)).fetchone()
+            held = db.execute("SELECT run, agent FROM token WHERE jti=?", (jti,)).fetchone()
+            messages = json.loads(row[1]) if row else []
+            if said and said not in messages:  # the same message sent again is one message
+                messages.append(said)
+            if row and row[0] != app or held and held != (run, agent):
+                out = 409, {"error": "this run or this token already belongs to another"}
+            elif sum(map(len, messages)) > self.MAX_SAID:
+                out = 413, {"error": f"more than {self.MAX_SAID} characters were said in this run"}
+            else:
+                db.execute("INSERT INTO run VALUES (?,?,?,?,?) ON CONFLICT DO UPDATE SET said=excluded.said, at=excluded.at",
+                           (run, app, os.urandom(16), json.dumps(messages), time.time()))
+                db.execute("INSERT OR IGNORE INTO token VALUES (?,?,?)", (jti, run, agent))
+                out = 200, {"run": run, "messages": len(messages)}
+            db.execute("COMMIT")
+        except BaseException:
+            db.execute("ROLLBACK")
+            raise
+        return out
+
+    def _run(self, rec: dict[str, Any]) -> Any:
+        """(run, salt, the user's words), if the token of this call was bound for this agent."""
+        return self.db().execute(
+            "SELECT run.run, salt, said FROM token JOIN run ON run.run = token.run WHERE jti=? AND agent=? AND at>=?",
+            (rec["token_jti"], rec["principal"], time.time() - RUN_TTL_S)).fetchone()
+
+    @borrows
+    def judge(self, rec: dict[str, Any], spec: dict[str, Any], args: dict[str, Any], granted: bool) -> dict[str, Any]:
+        """What the span of this call says about it. Nothing, if nobody said who asked."""
+        o, run = spec.get("origin"), self._run(rec) if rec["token_jti"] else None
+        if o is None or run is None:
+            return {}
+        name, salt, said = run
+        text = "\n".join(map(plain_text, json.loads(said)))
+
+        def origin(value: Any, role: str) -> str:
+            v = plain_value(value)
+            if not v:
+                return "unknown"
+            if said_in(v, text):
+                return "user"
+            if role == "places" and granted:
+                return "granted"
+            row = self.db().execute("SELECT kept FROM had WHERE run=? AND h=?", (name, self._hash(salt, v))).fetchone()
+            if row is None:
+                return "unknown"
+            # a stranger can send a message that is nothing but a link: only a field the
+            # operator keeps, or a value that another list judges too, is good enough whole
+            return "kept" if row[0] else "record" if role == "places" else "outside"
+
+        by: dict[str, set[str]] = {}
+        for role in ("places", "decides", "own_words", "text", "numbers", "money"):
+            for a in o.get(role, ()):
+                value = args.get(a)
+                if role in ("numbers", "money"):
+                    found = {"user" if number_said(value, text, role == "money") else "unknown"}
+                elif role == "text":
+                    found = {origin(v, role) for v in named_in(value)}
+                else:
+                    found = {origin(value, role)} if value not in (None, "") else set()
+                for f in found:
+                    by.setdefault(f, set()).add(a)
+        words = o.get("asked_by", ())
+        asked = "read" if not words else "yes" if any(re.search(r"(?<!\w)" + re.escape(plain(w)), text) for w in words) else "no"
+        return {"origin.asked": asked, **{f"origin.{f}": sorted(names) for f, names in sorted(by.items())}}
+
+    @borrows
+    def answered(self, rec: dict[str, Any], spec: dict[str, Any], body: bytes) -> None:
+        """Before the agent gets an answer: note which whole values stand in it."""
+        run = self._run(rec) if rec["token_jti"] else None
+        if run is None:
+            return
+        try:
+            answer = json.loads(body)
+        except (ValueError, RecursionError):
+            return  # plain text has no fields
+        if isinstance(answer, str):
+            return
+        kept, rows = set((spec.get("origin") or {}).get("kept", ())), {}
+        for n, (name, value) in enumerate(fields(answer)):
+            if n >= self.MAX_FIELDS:
+                break
+            h = self._hash(run[1], plain_value(value))
+            rows[h] = max(rows.get(h, 0), int(name in kept))
+        db = self.db()
+        db.execute("BEGIN IMMEDIATE")
+        try:
+            db.executemany("INSERT INTO had VALUES (?,?,?) ON CONFLICT DO UPDATE SET kept=MAX(kept, excluded.kept)",
+                           [(run[0], h, k) for h, k in rows.items()])
+            db.execute("COMMIT")
+        except BaseException:
+            db.execute("ROLLBACK")
+            raise
+
+    @staticmethod
+    def _hash(salt: bytes, value: str) -> bytes:
+        return hashlib.blake2b(value.encode(), key=salt, digest_size=16).digest()
+
+    @borrows
+    def forget(self) -> None:
+        """Runs that nobody has added to for GATEWAY_RUN_TTL_S, and all that was kept for them."""
+        db = self.db()
+        db.execute("PRAGMA secure_delete=ON")
+        db.execute("BEGIN IMMEDIATE")
+        try:
+            db.execute("DELETE FROM run WHERE at < ?", (time.time() - RUN_TTL_S,))
+            for t in ("token", "had"):
+                db.execute(f"DELETE FROM {t} WHERE run NOT IN (SELECT run FROM run)")
+            db.execute("COMMIT")
+        except BaseException:
+            db.execute("ROLLBACK")
+            raise
+
+    def loop(self) -> None:
+        only_worker(self.db.path + ".keeper")
+        while True:
+            try:
+                self.forget()
+            except Exception as exc:
+                log(f"old runs are still kept: {type(exc).__name__}: {exc}")
+            time.sleep(60)
+
+
+RUNS = Runs(os.path.join(STATE_DIR, "runs.db")) if RUN_TOKENS else None
+
+
 def ack_loop() -> None:
     """Acknowledge each applied instruction to Yukti once; retry with backoff until it is accepted."""
     next_try: dict[str, float] = {}
@@ -1168,6 +1427,7 @@ def span_copy(rec: dict[str, Any], action: str, at_ns: int | None = None) -> boo
         "gateway.reason": rec["gateway_reason"],
         "anumati.receipt_id": (rec["anumati"] or {}).get("receipt_id"),
         "gateway.args_sha256": rec.get("args_sha256"),
+        **rec.get("origin", {}),
     }
     if rec["outcome"] == "forwarded":  # a call that never left brought nothing in
         attrs.update({"data_labels": rec.get("data_labels") or None, "resource": rec.get("resource"),
@@ -1587,6 +1847,9 @@ SEEN = SeenDecisions(os.path.join(STATE_DIR, "anumati.db"))
 _DECIDER = [0]  # which address answered last
 
 
+REFUSED = "refused as malformed: "
+
+
 def ask_anumati(action: dict[str, Any]) -> tuple[dict[str, Any] | None, str, Any]:
     """The receipt for this payment, or None and why there is none; and what is said of an earlier one.
 
@@ -1619,6 +1882,8 @@ def ask_anumati(action: dict[str, Any]) -> tuple[dict[str, Any] | None, str, Any
                 why = "every decider is standing by"
                 _DECIDER[0] = n + 1
                 continue
+            if r.status == 400:  # refused before anything was decided (its decision 0031): nothing was paid
+                return None, REFUSED + str(doc.get("error"))[:200], None
             if r.status != 200:
                 return None, f"HTTP {r.status}: {str(doc.get('error'))[:200]}", None
             SEEN.keep(doc.get("log"))
@@ -1679,7 +1944,7 @@ def tools_call(auth: str | None, params: dict[str, Any]) -> tuple[int, dict[str,
         "upstream_status": None, "upstream_address": None, "completed_at": None, "yukti_copy": False,
         "data_labels": list(spec.get("data_labels", ())) if spec else [], "resource": None,
         "access": spec.get("access") if spec else None, "held_classes": [], "release_id": None,
-        "resource_labels": [],
+        "resource_labels": [], "origin": {},
     }
     http_status, upstream_body = 200, b""
     action_id: str | None = None  # set only by Anumati's allow
@@ -1742,6 +2007,12 @@ def tools_call(auth: str | None, params: dict[str, Any]) -> tuple[int, dict[str,
             log(f"{rid} flow_state_unavailable: {exc}")
         if reason is not None:
             block(reason)
+    # who asked, and where the values came from: reported to Yukti, and stops nothing here
+    if RUNS is not None and rec["gateway_reason"] in (None, "destination_not_granted", "data_flow_held"):
+        try:
+            rec["origin"] = RUNS.judge(rec, spec, args, FLOW is not None and FLOW.grants_host(rec["principal"], rec["target"]))
+        except sqlite3.Error as exc:  # Yukti holds a call that nothing was said about
+            log(f"{rid} not known who asked: {exc}")
     # 4. Anumati, money-moving tools only
     if rec["gateway_reason"] is None and spec.get("money_moving"):
         principal = PRINCIPAL_MAP.get(rec["principal"])
@@ -1762,8 +2033,8 @@ def tools_call(auth: str | None, params: dict[str, Any]) -> tuple[int, dict[str,
                 if receipt is not None and receipt["reason_code"] == "replayed":
                     receipt = may_go_again(earlier, payment, spec, time.time_ns() // 1000) or receipt
                 if receipt is None:
-                    block("check_unavailable")
-                    log(f"{rid} check_unavailable: {why}")
+                    block("check_refused" if why.startswith(REFUSED) else "check_unavailable")
+                    log(f"{rid} {rec['gateway_reason']}: {why}")
                 else:
                     rec["anumati"] = {"verdict": receipt["decision"], "reason": receipt["reason_code"],
                                       "action_id": payment["action_id"], "receipt_id": receipt["receipt_id"], "schema": RECEIPT_SCHEMA}
@@ -1792,6 +2063,11 @@ def tools_call(auth: str | None, params: dict[str, Any]) -> tuple[int, dict[str,
                 except sqlite3.Error as exc:  # what it would bring in is unknown: keep the answer back
                     rec["gateway_reason"] = "flow_state_unavailable"
                     log(f"{rid} answer kept back: {exc}")
+            if RUNS is not None and status is not None and status < 400:
+                try:
+                    RUNS.answered(rec, spec, upstream_body)
+                except sqlite3.Error as exc:  # its values stay unknown, and unknown is held
+                    log(f"{rid} what was read is not noted: {exc}")
             # data goes out when the call leaves, and comes in when it is answered
             if action != "network_egress" and (rec["data_labels"] or (rec["resource"] and rec["access"] != "write")):
                 left_ns = None
@@ -1910,9 +2186,12 @@ class Handler(BaseHTTPRequestHandler):
         return doc
 
     def _instruction_caller(self) -> str | None:
+        return self._caller(INSTRUCTION_TOKENS)
+
+    def _caller(self, tokens: dict[str, str]) -> str | None:
         auth = self.headers.get("Authorization", "")
         tok = auth[7:].strip() if auth.startswith("Bearer ") else ""
-        for name, secret in INSTRUCTION_TOKENS.items():
+        for name, secret in tokens.items():
             if tok and hmac.compare_digest(tok.encode(), secret.encode()):
                 return name
         return None
@@ -1949,6 +2228,18 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(body, dict):
                 return self._send(400, {"error": "lift must be a JSON object"})
             status, doc = INSTRUCTIONS.lift(body, caller)
+            return self._send(status, doc)
+        if self.path == "/v1/runs" and RUNS is not None:
+            caller = self._caller(RUN_TOKENS)
+            if caller is None:
+                return self._send(401, {"error": "unauthorized"})
+            if not isinstance(body, dict):
+                return self._send(400, {"error": "run must be a JSON object"})
+            try:
+                status, doc = RUNS.bind(body, caller)
+            except sqlite3.Error as exc:
+                log(f"a run could not be written down: {exc}")
+                status, doc = 503, {"error": "not written down; send it again"}
             return self._send(status, doc)
         if self.path != "/mcp":
             return self._send(404, {"error": "not found"})
@@ -2093,6 +2384,8 @@ def worker_main() -> None:
     threading.Thread(target=ack_loop, daemon=True, name="ack-loop").start()
     threading.Thread(target=probe_loop, daemon=True, name="log-probe").start()
     threading.Thread(target=YUKTI.loop, daemon=True, name="yukti-copies").start()
+    if RUNS is not None:
+        threading.Thread(target=RUNS.loop, daemon=True, name="old-runs").start()
     if FLOW is not None:
         threading.Thread(target=FLOW.loop, daemon=True, name="flow-policy").start()
     port = int(ENV.get("GATEWAY_PORT", "8090"))

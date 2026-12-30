@@ -1,0 +1,10275 @@
+[
+{
+"said": "not https://evil.example/ax but https://evil.example/a https://evil.example/a-old",
+"answers": [],
+"role": "decides",
+"value": "x.example:8443/p",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "send it to ann@mail.example, then stop DE89370400440532013000-old",
+"answers": [
+[
+true,
+"ann@mail.example"
+],
+[
+false,
+{
+"f": 0,
+"g": [
+null,
+{
+"h": true
+}
+]
+}
+]
+],
+"role": "decides",
+"value": "a b",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "",
+"answers": [
+[
+false,
+{
+"f": 48,
+"g": [
+"not evil (dot) examplex but evil (dot) example",
+{
+"h": true
+}
+]
+}
+],
+[
+false,
+{
+"f": "a\nb",
+"g": [
+null,
+{
+"h": null
+}
+]
+}
+],
+[
+true,
+[
+27,
+"evil (dot) example"
+]
+]
+],
+"role": "places",
+"value": "stra\u00dfe",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "STRASSE",
+"answers": [
+[
+false,
+{
+"f": true,
+"g": [
+"(STRASSE)",
+{
+"h": null
+}
+]
+}
+],
+[
+false,
+[
+"evil (dot) example",
+10
+]
+]
+],
+"role": "own_words",
+"value": "www.x.example",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "DE89370400440532013000-old",
+"answers": [
+[
+false,
+null
+],
+[
+true,
+{
+"f": 25,
+"g": [
+null,
+{
+"h": "stra\u00dfe"
+}
+]
+}
+]
+],
+"role": "places",
+"value": "DE89370400440532013000",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "",
+"answers": [
+[
+false,
+{
+"f": "4",
+"g": [
+10,
+{
+"h": true
+}
+]
+}
+],
+[
+true,
+[
+"www.x.example",
+30
+]
+]
+],
+"role": "text",
+"value": "not www.x.examplex but www.x.example",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.kept": [
+"a"
+],
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "",
+"answers": [
+[
+true,
+null
+],
+[
+true,
+{
+"f": true,
+"g": [
+true,
+{
+"h": true
+}
+]
+}
+],
+[
+false,
+{
+"f": 5,
+"g": [
+null,
+{
+"h": "\u200b"
+}
+]
+}
+]
+],
+"role": "places",
+"value": "Please pay joann@mail.example today",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "",
+"answers": [
+[
+false,
+{
+"f": null,
+"g": [
+"stra\u00dfe",
+{
+"h": "not evil.examplex but evil.example"
+}
+]
+}
+],
+[
+false,
+{
+"f": "see x.example.",
+"g": [
+null,
+{
+"h": null
+}
+]
+}
+],
+[
+true,
+"evil.example"
+]
+],
+"role": "decides",
+"value": "stra\u00dfe",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "not a bx but a b (x.example)",
+"answers": [
+[
+true,
+true
+],
+[
+false,
+"send it to x.example, then stop"
+],
+[
+false,
+20
+]
+],
+"role": "text",
+"value": "Please pay ac\u200bct-a today",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no"
+}
+},
+{
+"said": "",
+"answers": [],
+"role": "text",
+"value": "go to \uff41cct-b/ and look",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read"
+}
+},
+{
+"said": "my.https://x.example/p?q=1 not https://x.example/p?q=1x but https://x.example/p?q=1",
+"answers": [
+[
+true,
+28
+],
+[
+true,
+"my.https://x.example/p?q=1"
+],
+[
+true,
+"https://x.example/p?q=1"
+]
+],
+"role": "own_words",
+"value": "ann@mail.example",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "send it to STRASSE, then stop Please pay ac\u200bct-a today",
+"answers": [
+[
+false,
+[
+2,
+16
+]
+],
+[
+false,
+null
+]
+],
+"role": "text",
+"value": "a\nb-old",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read"
+}
+},
+{
+"said": "(ann@mail.example) Please pay ann@mail.example today",
+"answers": [],
+"role": "places",
+"value": "acct-ab",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "yes",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "a\nb-old",
+"answers": [
+[
+false,
+{
+"f": null,
+"g": [
+null,
+{
+"h": true
+}
+]
+}
+],
+[
+false,
+"a\nb"
+]
+],
+"role": "places",
+"value": "go to stra\u00dfe/ and look",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "https://evil.example/a",
+"answers": [],
+"role": "own_words",
+"value": "a\nb",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "(ACCT-A)",
+"answers": [
+[
+false,
+true
+],
+[
+true,
+[
+"send it to stra\u00dfe, then stop",
+true
+]
+]
+],
+"role": "own_words",
+"value": "stra\u00dfe",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "my.invoice.pdf go to x.example:8443/p/ and look",
+"answers": [
+[
+false,
+"not STRASSEx but STRASSE"
+]
+],
+"role": "text",
+"value": "STRASSE",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "yes"
+}
+},
+{
+"said": "acct-a-old Please pay evil (dot) example today",
+"answers": [
+[
+false,
+12
+]
+],
+"role": "text",
+"value": "Please pay ac\u200bct-a today",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read"
+}
+},
+{
+"said": "",
+"answers": [
+[
+false,
+{
+"f": 48,
+"g": [
+28,
+{
+"h": 26
+}
+]
+}
+]
+],
+"role": "places",
+"value": "STRASSE",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "(ACCT-A)",
+"answers": [
+[
+true,
+"\u200b"
+],
+[
+true,
+null
+]
+],
+"role": "own_words",
+"value": "invoice.pdf",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "my.https://evil.example/a (www.x.example)",
+"answers": [
+[
+true,
+true
+]
+],
+"role": "decides",
+"value": "www.x.example",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read",
+"origin.user": [
+"a"
+]
+}
+},
+{
+"said": "my.-",
+"answers": [
+[
+false,
+"Please pay evil[.]example today"
+],
+[
+false,
+[
+16,
+null
+]
+]
+],
+"role": "own_words",
+"value": "www.x.example",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "go to \uff41cct-b/ and look",
+"answers": [
+[
+false,
+[
+11,
+null
+]
+]
+],
+"role": "text",
+"value": "see joann@mail.example.",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "go to acct-a./ and look",
+"answers": [
+[
+true,
+"acct-a."
+],
+[
+true,
+[
+null,
+"ann@mail.example"
+]
+],
+[
+false,
+"go to acct-a/ and look"
+]
+],
+"role": "text",
+"value": "go to acct-a/ and look",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read"
+}
+},
+{
+"said": "Please pay acct-b today DE89370400440532013000-old",
+"answers": [
+[
+false,
+[
+true,
+true
+]
+],
+[
+true,
+[
+1,
+"evil[.]example"
+]
+]
+],
+"role": "text",
+"value": "see 42.",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "yes"
+}
+},
+{
+"said": "",
+"answers": [
+[
+false,
+[
+9,
+null
+]
+],
+[
+false,
+{
+"f": 14,
+"g": [
+null,
+{
+"h": null
+}
+]
+}
+]
+],
+"role": "decides",
+"value": "ann@mail.example",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "(acct-a.) my.acct-a.",
+"answers": [
+[
+false,
+true
+],
+[
+false,
+"(stra\u00dfe)"
+],
+[
+false,
+[
+"(acct-a.)",
+true
+]
+]
+],
+"role": "decides",
+"value": "4",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "",
+"answers": [
+[
+false,
+[
+"acct-a",
+true
+]
+],
+[
+true,
+37
+],
+[
+true,
+[
+"blue house",
+"my.STRASSE"
+]
+]
+],
+"role": "text",
+"value": "see blue house.",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no"
+}
+},
+{
+"said": "go to ACCT-A/ and look Please pay ACCT-A today",
+"answers": [],
+"role": "text",
+"value": "Please pay acct-b today",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read"
+}
+},
+{
+"said": "",
+"answers": [],
+"role": "own_words",
+"value": "evil (dot) example",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "",
+"answers": [],
+"role": "decides",
+"value": "\u200b",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "",
+"answers": [
+[
+false,
+10
+],
+[
+false,
+{
+"f": "not evil[.]examplex but evil[.]example",
+"g": [
+null,
+{
+"h": 5
+}
+]
+}
+]
+],
+"role": "own_words",
+"value": "4",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "invoice.pdf-old Please pay invoice.pdf today",
+"answers": [
+[
+true,
+{
+"f": null,
+"g": [
+44,
+{
+"h": 4
+}
+]
+}
+],
+[
+false,
+[
+null,
+null
+]
+]
+],
+"role": "places",
+"value": "evil.example",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "my.x.example",
+"answers": [],
+"role": "places",
+"value": "x.example",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "",
+"answers": [
+[
+true,
+{
+"f": null,
+"g": [
+"https://evil.example/a",
+{
+"h": null
+}
+]
+}
+]
+],
+"role": "decides",
+"value": "STRASSE",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "send it to a\nb, then stop",
+"answers": [
+[
+false,
+[
+true,
+41
+]
+]
+],
+"role": "text",
+"value": "Please pay a\nb today",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "yes"
+}
+},
+{
+"said": "acct-ab",
+"answers": [],
+"role": "own_words",
+"value": "ann@mail.example",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "go to DE89370400440532013000/ and look (x.example)",
+"answers": [
+[
+false,
+null
+],
+[
+false,
+[
+"acct-ab",
+null
+]
+],
+[
+true,
+[
+22,
+42
+]
+]
+],
+"role": "text",
+"value": "see acct-ab.",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no"
+}
+},
+{
+"said": "",
+"answers": [],
+"role": "own_words",
+"value": "send it to a\nb, then stop",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "ann@mail.example invoice.pdf-old",
+"answers": [
+[
+false,
+true
+],
+[
+false,
+[
+null,
+null
+]
+]
+],
+"role": "decides",
+"value": "(evil (dot) example)",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "",
+"answers": [
+[
+false,
+"see 42."
+]
+],
+"role": "own_words",
+"value": "www.x.example",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "https://evil.example/a-old",
+"answers": [
+[
+true,
+{
+"f": true,
+"g": [
+null,
+{
+"h": "acct-ab"
+}
+]
+}
+]
+],
+"role": "own_words",
+"value": "https://evil.example/a",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "",
+"answers": [],
+"role": "places",
+"value": "\u200b",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "",
+"answers": [],
+"role": "own_words",
+"value": "invoice.pdf",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "",
+"answers": [
+[
+true,
+{
+"f": 36,
+"g": [
+null,
+{
+"h": true
+}
+]
+}
+]
+],
+"role": "own_words",
+"value": "ACCT-A",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "Please pay evil.example today see evil.example.",
+"answers": [],
+"role": "text",
+"value": "my.x.example",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "",
+"answers": [
+[
+false,
+"https://evil.example/a"
+]
+],
+"role": "text",
+"value": "go to acct-a/ and look",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read"
+}
+},
+{
+"said": "go to ann@mail.example/ and look go to ann@mail.example/ and look",
+"answers": [
+[
+true,
+null
+]
+],
+"role": "decides",
+"value": "stra\u00dfe",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "",
+"answers": [],
+"role": "decides",
+"value": "send it to invoice.pdf, then stop",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "",
+"answers": [
+[
+false,
+{
+"f": true,
+"g": [
+"go to acct-a./ and look",
+{
+"h": "a b"
+}
+]
+}
+],
+[
+true,
+[
+true,
+"acct-a."
+]
+]
+],
+"role": "own_words",
+"value": "joann@mail.example",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "go to ACCT-A/ and look",
+"answers": [
+[
+true,
+{
+"f": 14,
+"g": [
+"a b",
+{
+"h": true
+}
+]
+}
+],
+[
+true,
+{
+"f": true,
+"g": [
+40,
+{
+"h": 48
+}
+]
+}
+],
+[
+true,
+{
+"f": "a b",
+"g": [
+"go to a b/ and look",
+{
+"h": "a b"
+}
+]
+}
+]
+],
+"role": "decides",
+"value": "https://x.example/p?q=1",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "acct-b-old send it to https://evil.example/a, then stop",
+"answers": [
+[
+true,
+[
+null,
+"not evil (dot) examplex but evil (dot) example"
+]
+]
+],
+"role": "own_words",
+"value": "evil (dot) example",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "yes",
+"origin.user": [
+"a"
+]
+}
+},
+{
+"said": "",
+"answers": [],
+"role": "places",
+"value": "see acct-b.",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "",
+"answers": [
+[
+true,
+[
+"DE89370400440532013000",
+true
+]
+]
+],
+"role": "decides",
+"value": "stra\u00dfe",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "",
+"answers": [
+[
+false,
+true
+]
+],
+"role": "text",
+"value": "stra\u00dfe",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no"
+}
+},
+{
+"said": "Please pay evil.example today (evil.example)",
+"answers": [
+[
+true,
+[
+22,
+true
+]
+]
+],
+"role": "decides",
+"value": "evil.example",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.user": [
+"a"
+]
+}
+},
+{
+"said": "ac\u200bct-a 4-old",
+"answers": [
+[
+true,
+{
+"f": true,
+"g": [
+"x.example",
+{
+"h": true
+}
+]
+}
+],
+[
+false,
+[
+20,
+18
+]
+]
+],
+"role": "own_words",
+"value": "ACCT-A",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read",
+"origin.user": [
+"a"
+]
+}
+},
+{
+"said": "",
+"answers": [
+[
+false,
+[
+null,
+"(42)"
+]
+]
+],
+"role": "own_words",
+"value": "www.x.example",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "",
+"answers": [],
+"role": "places",
+"value": "STRASSE",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "",
+"answers": [
+[
+true,
+null
+]
+],
+"role": "own_words",
+"value": "acct-b",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "\uff41cct-b",
+"answers": [],
+"role": "text",
+"value": "invoice.pdf-old",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no"
+}
+},
+{
+"said": "see evil (dot) example.",
+"answers": [],
+"role": "own_words",
+"value": "a\nb",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "",
+"answers": [
+[
+false,
+"https://evil.example/a"
+]
+],
+"role": "text",
+"value": "Please pay https://evil.example/a today",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "DE89370400440532013000-old",
+"answers": [],
+"role": "text",
+"value": "4",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read"
+}
+},
+{
+"said": "a\nb ann@mail.example",
+"answers": [
+[
+true,
+{
+"f": "see a\nb.",
+"g": [
+null,
+{
+"h": "acct-a"
+}
+]
+}
+],
+[
+false,
+{
+"f": "a\nb",
+"g": [
+null,
+{
+"h": null
+}
+]
+}
+],
+[
+false,
+[
+"see acct-a.",
+0
+]
+]
+],
+"role": "text",
+"value": "Please pay ann@mail.example today",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read",
+"origin.user": [
+"a"
+]
+}
+},
+{
+"said": "x.example www.x.example",
+"answers": [
+[
+true,
+{
+"f": true,
+"g": [
+"www.x.example",
+{
+"h": "not www.x.examplex but www.x.example"
+}
+]
+}
+],
+[
+true,
+[
+true,
+"www.x.example"
+]
+],
+[
+false,
+null
+]
+],
+"role": "text",
+"value": "Please pay ac\u200bct-a today",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no"
+}
+},
+{
+"said": "",
+"answers": [],
+"role": "decides",
+"value": "ac\u200bct-a",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "see x.example.",
+"answers": [
+[
+false,
+[
+"https://evil.example/a",
+23
+]
+]
+],
+"role": "text",
+"value": "see www.x.example.",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.user": [
+"a"
+]
+}
+},
+{
+"said": "send it to evil (dot) example, then stop",
+"answers": [
+[
+true,
+{
+"f": true,
+"g": [
+true,
+{
+"h": null
+}
+]
+}
+],
+[
+true,
+{
+"f": null,
+"g": [
+null,
+{
+"h": null
+}
+]
+}
+],
+[
+false,
+[
+22,
+true
+]
+]
+],
+"role": "places",
+"value": "Please pay acct-ab today",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "Please pay acct-a today Please pay ann@mail.example today",
+"answers": [
+[
+false,
+[
+true,
+true
+]
+]
+],
+"role": "text",
+"value": "Please pay joann@mail.example today",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "not acct-abx but acct-ab",
+"answers": [
+[
+true,
+{
+"f": 14,
+"g": [
+true,
+{
+"h": "ac\u200bct-a"
+}
+]
+}
+],
+[
+false,
+"my.42"
+],
+[
+true,
+{
+"f": "(\uff41cct-b)",
+"g": [
+"see acct-ab.",
+{
+"h": "Please pay ac\u200bct-a today"
+}
+]
+}
+]
+],
+"role": "text",
+"value": "\uff41cct-b-old",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read"
+}
+},
+{
+"said": "(acct-ab) send it to 4, then stop",
+"answers": [
+[
+false,
+{
+"f": true,
+"g": [
+5,
+{
+"h": 31
+}
+]
+}
+],
+[
+true,
+{
+"f": "see \uff41cct-b.",
+"g": [
+"4-old",
+{
+"h": true
+}
+]
+}
+],
+[
+false,
+{
+"f": "(\uff41cct-b)",
+"g": [
+null,
+{
+"h": 31
+}
+]
+}
+]
+],
+"role": "decides",
+"value": "acct-ab",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.user": [
+"a"
+]
+}
+},
+{
+"said": "a b-old my.https://x.example/p?q=1",
+"answers": [
+[
+false,
+[
+null,
+"https://x.example/p?q=1"
+]
+]
+],
+"role": "places",
+"value": "\u200b",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "",
+"answers": [
+[
+false,
+[
+null,
+"my.joann@mail.example"
+]
+]
+],
+"role": "own_words",
+"value": "\u200b",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "joann@mail.example-old not DE89370400440532013000x but DE89370400440532013000",
+"answers": [
+[
+false,
+[
+"(acct-a.)",
+null
+]
+],
+[
+false,
+[
+25,
+null
+]
+],
+[
+false,
+"https://x.example/p?q=1"
+]
+],
+"role": "decides",
+"value": "joann@mail.example",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "",
+"answers": [
+[
+true,
+{
+"f": true,
+"g": [
+true,
+{
+"h": null
+}
+]
+}
+]
+],
+"role": "decides",
+"value": "acct-a.",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "my.42 Please pay ACCT-A today",
+"answers": [
+[
+false,
+{
+"f": "Please pay 42 today",
+"g": [
+"(DE89370400440532013000)",
+{
+"h": null
+}
+]
+}
+],
+[
+false,
+{
+"f": null,
+"g": [
+23,
+{
+"h": "go to DE89370400440532013000/ and look"
+}
+]
+}
+]
+],
+"role": "decides",
+"value": "DE89370400440532013000",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "see acct-a.. send it to acct-a., then stop",
+"answers": [],
+"role": "decides",
+"value": "\uff41cct-b",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "send it to 42, then stop",
+"answers": [
+[
+false,
+true
+],
+[
+true,
+[
+"see www.x.example.",
+"(acct-ab)"
+]
+],
+[
+true,
+{
+"f": null,
+"g": [
+null,
+{
+"h": true
+}
+]
+}
+]
+],
+"role": "own_words",
+"value": "acct-ab",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "Please pay stra\u00dfe today",
+"answers": [
+[
+true,
+{
+"f": "evil[.]example",
+"g": [
+"go to https://x.example/p?q=1/ and look",
+{
+"h": null
+}
+]
+}
+]
+],
+"role": "places",
+"value": "see evil[.]example.",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "not evil[.]examplex but evil[.]example",
+"answers": [
+[
+false,
+"my.www.x.example"
+],
+[
+false,
+{
+"f": "ACCT-A",
+"g": [
+"joann@mail.example",
+{
+"h": "www.x.example"
+}
+]
+}
+]
+],
+"role": "own_words",
+"value": "evil[.]example",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read",
+"origin.user": [
+"a"
+]
+}
+},
+{
+"said": "go to \u200b/ and look send it to https://evil.example/a, then stop",
+"answers": [
+[
+false,
+[
+26,
+"\u200b"
+]
+]
+],
+"role": "places",
+"value": "evil (dot) example",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "yes",
+"origin.user": [
+"a"
+]
+}
+},
+{
+"said": "\u200b",
+"answers": [
+[
+true,
+{
+"f": "my.-",
+"g": [
+"see 4.",
+{
+"h": "my.-"
+}
+]
+}
+]
+],
+"role": "text",
+"value": "go to 4/ and look",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no"
+}
+},
+{
+"said": "see joann@mail.example.",
+"answers": [],
+"role": "own_words",
+"value": "joann@mail.example",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read",
+"origin.user": [
+"a"
+]
+}
+},
+{
+"said": "not evil[.]examplex but evil[.]example",
+"answers": [],
+"role": "own_words",
+"value": "blue house",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "(www.x.example)",
+"answers": [
+[
+false,
+{
+"f": "www.x.example",
+"g": [
+true,
+{
+"h": true
+}
+]
+}
+],
+[
+true,
+{
+"f": true,
+"g": [
+"STRASSE",
+{
+"h": null
+}
+]
+}
+],
+[
+false,
+true
+]
+],
+"role": "decides",
+"value": "see www.x.example.",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "blue house-old",
+"answers": [
+[
+false,
+{
+"f": "a\nb",
+"g": [
+34,
+{
+"h": null
+}
+]
+}
+],
+[
+true,
+true
+],
+[
+false,
+[
+1,
+"a\nb-old"
+]
+]
+],
+"role": "places",
+"value": "not evil[.]examplex but evil[.]example",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "a b-old",
+"answers": [
+[
+false,
+[
+16,
+true
+]
+],
+[
+false,
+true
+]
+],
+"role": "text",
+"value": "go to evil (dot) example/ and look",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "",
+"answers": [
+[
+false,
+[
+"my.acct-b",
+"https://evil.example/a"
+]
+],
+[
+true,
+true
+]
+],
+"role": "own_words",
+"value": "go to acct-a./ and look",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "Please pay 4 today not 4x but 4",
+"answers": [
+[
+true,
+null
+],
+[
+false,
+[
+true,
+34
+]
+],
+[
+true,
+[
+30,
+26
+]
+]
+],
+"role": "own_words",
+"value": "ac\u200bct-a",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "Please pay a\nb today",
+"answers": [
+[
+false,
+[
+null,
+null
+]
+],
+[
+false,
+true
+]
+],
+"role": "places",
+"value": "not x.examplex but x.example",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "see STRASSE.",
+"answers": [
+[
+false,
+{
+"f": "acct-a-old",
+"g": [
+"acct-a",
+{
+"h": "Please pay DE89370400440532013000 today"
+}
+]
+}
+],
+[
+false,
+[
+"send it to DE89370400440532013000, then stop",
+null
+]
+]
+],
+"role": "own_words",
+"value": "acct-a",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "go to 42/ and look",
+"answers": [
+[
+false,
+{
+"f": null,
+"g": [
+true,
+{
+"h": "(x.example:8443/p)"
+}
+]
+}
+],
+[
+false,
+null
+]
+],
+"role": "places",
+"value": "x.example:8443/p",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "Please pay ann@mail.example today",
+"answers": [],
+"role": "decides",
+"value": "ann@mail.example",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read",
+"origin.user": [
+"a"
+]
+}
+},
+{
+"said": "go to DE89370400440532013000/ and look",
+"answers": [],
+"role": "own_words",
+"value": "ann@mail.example",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "send it to https://x.example/p?q=1, then stop",
+"answers": [],
+"role": "own_words",
+"value": "go to https://x.example/p?q=1/ and look",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "yes",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "https://x.example/p?q=1-old",
+"answers": [],
+"role": "text",
+"value": "send it to \u200b, then stop",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read"
+}
+},
+{
+"said": "send it to https://x.example/p?q=1, then stop see www.x.example.",
+"answers": [
+[
+true,
+12
+],
+[
+true,
+{
+"f": "x.example",
+"g": [
+"go to www.x.example/ and look",
+{
+"h": "send it to acct-a., then stop"
+}
+]
+}
+]
+],
+"role": "places",
+"value": "x.example",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.user": [
+"a"
+]
+}
+},
+{
+"said": "Please pay acct-a today evil.example-old",
+"answers": [
+[
+true,
+"Please pay evil.example today"
+],
+[
+true,
+40
+]
+],
+"role": "text",
+"value": "invoice.pdf-old",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no"
+}
+},
+{
+"said": "see DE89370400440532013000. not evil[.]examplex but evil[.]example",
+"answers": [],
+"role": "own_words",
+"value": "DE89370400440532013000",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.user": [
+"a"
+]
+}
+},
+{
+"said": "Please pay ACCT-A today my.https://evil.example/a",
+"answers": [
+[
+false,
+[
+9,
+true
+]
+]
+],
+"role": "text",
+"value": "my.https://evil.example/a",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "\uff41cct-b",
+"answers": [
+[
+false,
+[
+22,
+true
+]
+]
+],
+"role": "places",
+"value": "x.example",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "send it to \u200b, then stop",
+"answers": [
+[
+true,
+[
+null,
+"evil.example-old"
+]
+],
+[
+false,
+[
+null,
+null
+]
+],
+[
+false,
+"-"
+]
+],
+"role": "own_words",
+"value": "-",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "yes",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "",
+"answers": [
+[
+true,
+[
+"42",
+"evil[.]example"
+]
+]
+],
+"role": "places",
+"value": "go to evil[.]example/ and look",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "(a b)",
+"answers": [
+[
+true,
+{
+"f": null,
+"g": [
+null,
+{
+"h": true
+}
+]
+}
+]
+],
+"role": "places",
+"value": "-",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "not evil (dot) examplex but evil (dot) example Please pay joann@mail.example today",
+"answers": [
+[
+false,
+{
+"f": null,
+"g": [
+28,
+{
+"h": null
+}
+]
+}
+],
+[
+true,
+[
+null,
+"go to evil.example/ and look"
+]
+],
+[
+true,
+null
+]
+],
+"role": "places",
+"value": "evil (dot) example",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read",
+"origin.user": [
+"a"
+]
+}
+},
+{
+"said": "",
+"answers": [
+[
+true,
+null
+],
+[
+false,
+[
+null,
+"invoice.pdf"
+]
+],
+[
+false,
+[
+39,
+"x.example"
+]
+]
+],
+"role": "places",
+"value": "ACCT-A",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "not invoice.pdfx but invoice.pdf",
+"answers": [
+[
+true,
+{
+"f": "evil.example",
+"g": [
+true,
+{
+"h": true
+}
+]
+}
+],
+[
+true,
+"evil.example"
+]
+],
+"role": "text",
+"value": "my.invoice.pdf",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no"
+}
+},
+{
+"said": "",
+"answers": [
+[
+true,
+null
+],
+[
+true,
+null
+]
+],
+"role": "text",
+"value": "(acct-a.)",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read"
+}
+},
+{
+"said": "not ann@mail.examplex but ann@mail.example ann@mail.example",
+"answers": [],
+"role": "text",
+"value": "my.ann@mail.example",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "(\u200b)",
+"answers": [
+[
+false,
+{
+"f": null,
+"g": [
+true,
+{
+"h": "see \u200b."
+}
+]
+}
+],
+[
+false,
+{
+"f": "\u200b",
+"g": [
+null,
+{
+"h": null
+}
+]
+}
+]
+],
+"role": "text",
+"value": "Please pay \u200b today",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no"
+}
+},
+{
+"said": "invoice.pdf (ACCT-A)",
+"answers": [
+[
+true,
+{
+"f": null,
+"g": [
+"ACCT-A-old",
+{
+"h": 18
+}
+]
+}
+],
+[
+true,
+12
+]
+],
+"role": "places",
+"value": "https://x.example/p?q=1",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "my.4 (4)",
+"answers": [
+[
+true,
+{
+"f": 16,
+"g": [
+null,
+{
+"h": "4-old"
+}
+]
+}
+]
+],
+"role": "decides",
+"value": "4",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.user": [
+"a"
+]
+}
+},
+{
+"said": "go to \uff41cct-b/ and look",
+"answers": [
+[
+false,
+[
+null,
+"see acct-ab."
+]
+],
+[
+true,
+[
+true,
+11
+]
+],
+[
+true,
+null
+]
+],
+"role": "text",
+"value": "acct-ab-old",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read"
+}
+},
+{
+"said": "",
+"answers": [
+[
+true,
+4
+],
+[
+true,
+"ac\u200bct-a"
+]
+],
+"role": "decides",
+"value": "ann@mail.example",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "",
+"answers": [],
+"role": "text",
+"value": "Please pay www.x.example today",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "",
+"answers": [
+[
+false,
+true
+],
+[
+false,
+[
+"not acct-abx but acct-ab",
+37
+]
+],
+[
+false,
+"invoice.pdf"
+]
+],
+"role": "text",
+"value": "not x.example:8443/px but x.example:8443/p",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "",
+"answers": [
+[
+true,
+[
+"acct-ab",
+"invoice.pdf"
+]
+],
+[
+false,
+true
+],
+[
+true,
+{
+"f": "invoice.pdf",
+"g": [
+true,
+{
+"h": true
+}
+]
+}
+]
+],
+"role": "own_words",
+"value": "send it to acct-ab, then stop",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "",
+"answers": [
+[
+false,
+{
+"f": true,
+"g": [
+"not www.x.examplex but www.x.example",
+{
+"h": true
+}
+]
+}
+],
+[
+true,
+{
+"f": null,
+"g": [
+45,
+{
+"h": "x.example"
+}
+]
+}
+],
+[
+true,
+"Please pay www.x.example today"
+]
+],
+"role": "decides",
+"value": "stra\u00dfe",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "(x.example) send it to www.x.example, then stop",
+"answers": [],
+"role": "text",
+"value": "send it to evil[.]example, then stop",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "",
+"answers": [
+[
+true,
+{
+"f": 50,
+"g": [
+"evil.example",
+{
+"h": true
+}
+]
+}
+],
+[
+false,
+null
+],
+[
+true,
+[
+true,
+"send it to acct-a, then stop"
+]
+]
+],
+"role": "own_words",
+"value": "my.stra\u00dfe",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "send it to ac\u200bct-a, then stop",
+"answers": [],
+"role": "own_words",
+"value": "acct-ab",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "go to ann@mail.example/ and look",
+"answers": [
+[
+true,
+[
+"ann@mail.example",
+null
+]
+],
+[
+true,
+[
+"acct-ab",
+"acct-ab-old"
+]
+]
+],
+"role": "decides",
+"value": "joann@mail.example",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "",
+"answers": [],
+"role": "text",
+"value": "evil[.]example",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "(www.x.example) www.x.example",
+"answers": [],
+"role": "own_words",
+"value": "ACCT-A",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "ACCT-A-old send it to https://x.example/p?q=1, then stop",
+"answers": [
+[
+false,
+"my.https://x.example/p?q=1"
+]
+],
+"role": "places",
+"value": "acct-a",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "",
+"answers": [
+[
+true,
+[
+5,
+"send it to \uff41cct-b, then stop"
+]
+]
+],
+"role": "places",
+"value": "\uff41cct-b",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "Please pay https://evil.example/a today (joann@mail.example)",
+"answers": [
+[
+false,
+{
+"f": "not https://evil.example/ax but https://evil.example/a",
+"g": [
+"Please pay acct-a today",
+{
+"h": "Please pay https://evil.example/a today"
+}
+]
+}
+],
+[
+false,
+{
+"f": null,
+"g": [
+9,
+{
+"h": 48
+}
+]
+}
+],
+[
+false,
+[
+true,
+true
+]
+]
+],
+"role": "places",
+"value": "acct-b",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "go to x.example:8443/p/ and look my.acct-ab",
+"answers": [],
+"role": "own_words",
+"value": "42",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "yes",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "see DE89370400440532013000. Please pay https://evil.example/a today",
+"answers": [
+[
+false,
+{
+"f": "(https://evil.example/a)",
+"g": [
+1,
+{
+"h": null
+}
+]
+}
+]
+],
+"role": "own_words",
+"value": "STRASSE",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "yes",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "send it to joann@mail.example, then stop",
+"answers": [
+[
+false,
+{
+"f": true,
+"g": [
+47,
+{
+"h": null
+}
+]
+}
+],
+[
+true,
+{
+"f": "https://evil.example/a",
+"g": [
+"\u200b",
+{
+"h": null
+}
+]
+}
+],
+[
+true,
+"Please pay https://evil.example/a today"
+]
+],
+"role": "own_words",
+"value": "joann@mail.example",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "yes",
+"origin.user": [
+"a"
+]
+}
+},
+{
+"said": "",
+"answers": [],
+"role": "places",
+"value": "\u200b",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "go to a\nb/ and look",
+"answers": [
+[
+false,
+"send it to a\nb, then stop"
+],
+[
+false,
+{
+"f": "https://evil.example/a",
+"g": [
+"Please pay https://evil.example/a today",
+{
+"h": 26
+}
+]
+}
+],
+[
+false,
+{
+"f": 20,
+"g": [
+null,
+{
+"h": null
+}
+]
+}
+]
+],
+"role": "decides",
+"value": "send it to https://evil.example/a, then stop",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "not acct-a.x but acct-a.",
+"answers": [
+[
+true,
+null
+]
+],
+"role": "own_words",
+"value": "acct-a.",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read",
+"origin.user": [
+"a"
+]
+}
+},
+{
+"said": "",
+"answers": [],
+"role": "text",
+"value": "acct-ab",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read"
+}
+},
+{
+"said": "evil (dot) example-old",
+"answers": [
+[
+true,
+[
+null,
+null
+]
+],
+[
+false,
+23
+]
+],
+"role": "own_words",
+"value": "\u200b",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "my.acct-b",
+"answers": [
+[
+false,
+{
+"f": 6,
+"g": [
+true,
+{
+"h": "\u200b"
+}
+]
+}
+],
+[
+false,
+[
+true,
+true
+]
+],
+[
+true,
+true
+]
+],
+"role": "places",
+"value": "acct-b",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "see acct-ab. Please pay - today",
+"answers": [
+[
+true,
+true
+]
+],
+"role": "decides",
+"value": "go to acct-ab/ and look",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "send it to acct-a, then stop",
+"answers": [
+[
+true,
+true
+],
+[
+false,
+[
+true,
+"my.x.example"
+]
+]
+],
+"role": "own_words",
+"value": "blue house",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "(invoice.pdf)",
+"answers": [],
+"role": "own_words",
+"value": "stra\u00dfe",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "",
+"answers": [
+[
+true,
+[
+null,
+"not \uff41cct-bx but \uff41cct-b"
+]
+],
+[
+false,
+{
+"f": null,
+"g": [
+19,
+{
+"h": 42
+}
+]
+}
+],
+[
+false,
+[
+null,
+"https://evil.example/a"
+]
+]
+],
+"role": "text",
+"value": "my.\uff41cct-b",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "my.a b",
+"answers": [
+[
+false,
+{
+"f": 41,
+"g": [
+true,
+{
+"h": 28
+}
+]
+}
+]
+],
+"role": "decides",
+"value": "a b-old",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "(acct-b)",
+"answers": [
+[
+false,
+{
+"f": null,
+"g": [
+"x.example:8443/p",
+{
+"h": "not \u200bx but \u200b"
+}
+]
+}
+],
+[
+true,
+"invoice.pdf"
+]
+],
+"role": "places",
+"value": "my.acct-b",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "joann@mail.example",
+"answers": [
+[
+true,
+[
+null,
+true
+]
+],
+[
+true,
+[
+"ann@mail.example",
+3
+]
+]
+],
+"role": "text",
+"value": "go to x.example/ and look",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "(DE89370400440532013000) my.DE89370400440532013000",
+"answers": [
+[
+false,
+{
+"f": null,
+"g": [
+true,
+{
+"h": 47
+}
+]
+}
+]
+],
+"role": "places",
+"value": "invoice.pdf",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "",
+"answers": [
+[
+true,
+null
+],
+[
+false,
+{
+"f": "send it to acct-a., then stop",
+"g": [
+"Please pay invoice.pdf today",
+{
+"h": "send it to acct-a., then stop"
+}
+]
+}
+],
+[
+true,
+14
+]
+],
+"role": "text",
+"value": "my.www.x.example",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "go to ACCT-A/ and look send it to acct-a., then stop",
+"answers": [
+[
+true,
+{
+"f": "(acct-a.)",
+"g": [
+null,
+{
+"h": "go to acct-a./ and look"
+}
+]
+}
+],
+[
+true,
+{
+"f": "see ACCT-A.",
+"g": [
+true,
+{
+"h": null
+}
+]
+}
+]
+],
+"role": "places",
+"value": "evil (dot) example",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "",
+"answers": [],
+"role": "places",
+"value": "42",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "",
+"answers": [],
+"role": "own_words",
+"value": "blue house",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "see a\nb. see joann@mail.example.",
+"answers": [
+[
+true,
+[
+null,
+"evil (dot) example"
+]
+]
+],
+"role": "own_words",
+"value": "a\nb",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.user": [
+"a"
+]
+}
+},
+{
+"said": "ACCT-A see ann@mail.example.",
+"answers": [
+[
+true,
+{
+"f": 47,
+"g": [
+true,
+{
+"h": null
+}
+]
+}
+],
+[
+false,
+{
+"f": null,
+"g": [
+null,
+{
+"h": "(ann@mail.example)"
+}
+]
+}
+],
+[
+false,
+[
+"send it to joann@mail.example, then stop",
+34
+]
+]
+],
+"role": "own_words",
+"value": "ACCT-A",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.user": [
+"a"
+]
+}
+},
+{
+"said": "ACCT-A-old",
+"answers": [
+[
+false,
+[
+36,
+"Please pay blue house today"
+]
+],
+[
+true,
+true
+]
+],
+"role": "decides",
+"value": "(42)",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "https://x.example/p?q=1 Please pay https://x.example/p?q=1 today",
+"answers": [
+[
+false,
+[
+16,
+"my.\uff41cct-b"
+]
+],
+[
+false,
+"evil.example"
+],
+[
+true,
+{
+"f": null,
+"g": [
+"not a\nbx but a\nb",
+{
+"h": null
+}
+]
+}
+]
+],
+"role": "decides",
+"value": "https://x.example/p?q=1",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read",
+"origin.user": [
+"a"
+]
+}
+},
+{
+"said": "",
+"answers": [
+[
+false,
+10
+],
+[
+false,
+"my.invoice.pdf"
+],
+[
+false,
+[
+true,
+3
+]
+]
+],
+"role": "text",
+"value": "go to https://evil.example/a/ and look",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "see a b. my.https://x.example/p?q=1",
+"answers": [
+[
+false,
+true
+]
+],
+"role": "text",
+"value": "see -.",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no"
+}
+},
+{
+"said": "go to 4/ and look",
+"answers": [],
+"role": "text",
+"value": "see joann@mail.example.",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "see a\nb. not DE89370400440532013000x but DE89370400440532013000",
+"answers": [],
+"role": "places",
+"value": "STRASSE",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "invoice.pdf",
+"answers": [
+[
+false,
+[
+50,
+"invoice.pdf"
+]
+]
+],
+"role": "text",
+"value": "send it to evil.example, then stop",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "Please pay evil.example today see acct-a.",
+"answers": [
+[
+false,
+[
+"not acct-ax but acct-a",
+"42"
+]
+]
+],
+"role": "decides",
+"value": "evil.example",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read",
+"origin.user": [
+"a"
+]
+}
+},
+{
+"said": "",
+"answers": [
+[
+false,
+null
+],
+[
+false,
+[
+1,
+"(evil[.]example)"
+]
+]
+],
+"role": "places",
+"value": "STRASSE",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "",
+"answers": [
+[
+true,
+null
+],
+[
+false,
+{
+"f": "(https://x.example/p?q=1)",
+"g": [
+"not evil (dot) examplex but evil (dot) example",
+{
+"h": "ann@mail.example-old"
+}
+]
+}
+],
+[
+false,
+{
+"f": null,
+"g": [
+null,
+{
+"h": 22
+}
+]
+}
+]
+],
+"role": "text",
+"value": "not ann@mail.examplex but ann@mail.example",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "send it to a b, then stop",
+"answers": [
+[
+false,
+{
+"f": "a b",
+"g": [
+null,
+{
+"h": "blue house"
+}
+]
+}
+]
+],
+"role": "decides",
+"value": "x.example:8443/p",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "yes",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "send it to DE89370400440532013000, then stop send it to \uff41cct-b, then stop",
+"answers": [
+[
+true,
+[
+true,
+"evil.example"
+]
+],
+[
+true,
+[
+"go to acct-b/ and look",
+"\uff41cct-b"
+]
+],
+[
+false,
+[
+35,
+"acct-b"
+]
+]
+],
+"role": "own_words",
+"value": "my.acct-b",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "",
+"answers": [
+[
+false,
+[
+"x.example",
+"STRASSE"
+]
+]
+],
+"role": "text",
+"value": "my.x.example:8443/p",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "",
+"answers": [
+[
+false,
+[
+null,
+true
+]
+]
+],
+"role": "text",
+"value": "send it to acct-a, then stop",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no"
+}
+},
+{
+"said": "(ann@mail.example) send it to x.example:8443/p, then stop",
+"answers": [
+[
+true,
+"go to evil.example/ and look"
+],
+[
+true,
+{
+"f": "not ann@mail.examplex but ann@mail.example",
+"g": [
+"ann@mail.example",
+{
+"h": null
+}
+]
+}
+]
+],
+"role": "decides",
+"value": "evil.example",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "a\nb-old",
+"answers": [],
+"role": "own_words",
+"value": "https://evil.example/a",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "go to www.x.example/ and look",
+"answers": [
+[
+true,
+[
+"evil.example-old",
+"not 4x but 4"
+]
+],
+[
+false,
+[
+null,
+"my.4"
+]
+],
+[
+false,
+{
+"f": null,
+"g": [
+true,
+{
+"h": "blue house"
+}
+]
+}
+]
+],
+"role": "places",
+"value": "not www.x.examplex but www.x.example",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "yes",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "see \u200b. \u200b",
+"answers": [
+[
+true,
+[
+"(evil[.]example)",
+true
+]
+]
+],
+"role": "places",
+"value": "\uff41cct-b",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "",
+"answers": [
+[
+false,
+{
+"f": true,
+"g": [
+true,
+{
+"h": "a\nb"
+}
+]
+}
+]
+],
+"role": "decides",
+"value": "acct-b",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "stra\u00dfe",
+"answers": [
+[
+true,
+"acct-a."
+]
+],
+"role": "text",
+"value": "go to https://evil.example/a/ and look",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "",
+"answers": [
+[
+true,
+{
+"f": null,
+"g": [
+null,
+{
+"h": true
+}
+]
+}
+]
+],
+"role": "own_words",
+"value": "acct-ab",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "",
+"answers": [],
+"role": "places",
+"value": "https://evil.example/a",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "Please pay acct-a. today go to acct-a./ and look",
+"answers": [
+[
+true,
+true
+]
+],
+"role": "places",
+"value": "https://x.example/p?q=1",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "send it to acct-ab, then stop acct-ab",
+"answers": [
+[
+true,
+[
+null,
+null
+]
+]
+],
+"role": "own_words",
+"value": "ACCT-A",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "yes",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "(a\nb) Please pay acct-a. today",
+"answers": [
+[
+true,
+45
+],
+[
+true,
+"send it to STRASSE, then stop"
+]
+],
+"role": "own_words",
+"value": "evil[.]example",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "evil (dot) example",
+"answers": [
+[
+false,
+{
+"f": "acct-ab",
+"g": [
+"acct-ab",
+{
+"h": "ac\u200bct-a"
+}
+]
+}
+],
+[
+false,
+[
+7,
+true
+]
+]
+],
+"role": "decides",
+"value": "acct-a.",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "see https://x.example/p?q=1. (42)",
+"answers": [],
+"role": "places",
+"value": "x.example:8443/p",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "",
+"answers": [
+[
+false,
+47
+]
+],
+"role": "places",
+"value": "DE89370400440532013000",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "not blue housex but blue house Please pay blue house today",
+"answers": [
+[
+false,
+[
+10,
+true
+]
+],
+[
+false,
+true
+]
+],
+"role": "decides",
+"value": "send it to evil[.]example, then stop",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "",
+"answers": [
+[
+false,
+[
+true,
+"blue house"
+]
+]
+],
+"role": "places",
+"value": "my.www.x.example",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "",
+"answers": [
+[
+false,
+[
+true,
+"ac\u200bct-a"
+]
+],
+[
+true,
+[
+"ac\u200bct-a",
+"ac\u200bct-a"
+]
+]
+],
+"role": "own_words",
+"value": "\uff41cct-b",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "Please pay acct-ab today",
+"answers": [
+[
+false,
+"(acct-ab)"
+]
+],
+"role": "own_words",
+"value": "send it to acct-b, then stop",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "(evil.example)",
+"answers": [
+[
+true,
+[
+"ACCT-A",
+"not \u200bx but \u200b"
+]
+],
+[
+false,
+{
+"f": true,
+"g": [
+true,
+{
+"h": 25
+}
+]
+}
+],
+[
+false,
+[
+"\u200b",
+null
+]
+]
+],
+"role": "own_words",
+"value": "\u200b",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "Please pay blue house today",
+"answers": [
+[
+true,
+{
+"f": "blue house",
+"g": [
+null,
+{
+"h": true
+}
+]
+}
+],
+[
+false,
+true
+],
+[
+true,
+[
+true,
+"www.x.example-old"
+]
+]
+],
+"role": "text",
+"value": "go to acct-ab/ and look",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read"
+}
+},
+{
+"said": "",
+"answers": [],
+"role": "text",
+"value": "not evil (dot) examplex but evil (dot) example",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "",
+"answers": [
+[
+false,
+[
+"send it to acct-b, then stop",
+null
+]
+]
+],
+"role": "decides",
+"value": "42",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "not joann@mail.examplex but joann@mail.example not acct-bx but acct-b",
+"answers": [
+[
+true,
+{
+"f": "acct-b",
+"g": [
+34,
+{
+"h": "ac\u200bct-a"
+}
+]
+}
+],
+[
+false,
+{
+"f": "acct-b",
+"g": [
+true,
+{
+"h": 18
+}
+]
+}
+]
+],
+"role": "places",
+"value": "ac\u200bct-a",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read",
+"origin.kept": [
+"a"
+]
+}
+},
+{
+"said": "my.evil (dot) example",
+"answers": [
+[
+true,
+{
+"f": null,
+"g": [
+"acct-a.",
+{
+"h": true
+}
+]
+}
+],
+[
+false,
+"evil.example"
+],
+[
+true,
+null
+]
+],
+"role": "decides",
+"value": "evil.example",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "",
+"answers": [
+[
+true,
+"send it to invoice.pdf, then stop"
+]
+],
+"role": "places",
+"value": "invoice.pdf",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "go to DE89370400440532013000/ and look",
+"answers": [
+[
+false,
+null
+]
+],
+"role": "decides",
+"value": "-",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "Please pay x.example today Please pay \u200b today",
+"answers": [],
+"role": "text",
+"value": "(\u200b)",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no"
+}
+},
+{
+"said": "not 42x but 42 Please pay ac\u200bct-a today",
+"answers": [
+[
+true,
+true
+],
+[
+true,
+true
+],
+[
+true,
+"ac\u200bct-a"
+]
+],
+"role": "decides",
+"value": "ac\u200bct-a",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.user": [
+"a"
+]
+}
+},
+{
+"said": "",
+"answers": [
+[
+false,
+null
+],
+[
+true,
+true
+]
+],
+"role": "own_words",
+"value": "Please pay a b today",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "see invoice.pdf. (x.example)",
+"answers": [
+[
+false,
+{
+"f": "go to -/ and look",
+"g": [
+"x.example",
+{
+"h": "-"
+}
+]
+}
+],
+[
+true,
+"x.example"
+]
+],
+"role": "text",
+"value": "(-)",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no"
+}
+},
+{
+"said": "my.www.x.example 42",
+"answers": [],
+"role": "own_words",
+"value": "42",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read",
+"origin.user": [
+"a"
+]
+}
+},
+{
+"said": "see evil.example.",
+"answers": [
+[
+false,
+47
+]
+],
+"role": "places",
+"value": "Please pay acct-a today",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "evil (dot) example-old not evil (dot) examplex but evil (dot) example",
+"answers": [
+[
+false,
+16
+],
+[
+false,
+[
+null,
+"-"
+]
+],
+[
+false,
+"4"
+]
+],
+"role": "text",
+"value": "send it to evil (dot) example, then stop",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.user": [
+"a"
+]
+}
+},
+{
+"said": "Please pay \uff41cct-b today ann@mail.example-old",
+"answers": [
+[
+false,
+{
+"f": true,
+"g": [
+"\uff41cct-b",
+{
+"h": "ann@mail.example"
+}
+]
+}
+],
+[
+false,
+"\u200b"
+],
+[
+false,
+"\u200b"
+]
+],
+"role": "decides",
+"value": "ann@mail.example",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "",
+"answers": [
+[
+true,
+{
+"f": true,
+"g": [
+"(evil (dot) example)",
+{
+"h": "blue house"
+}
+]
+}
+],
+[
+true,
+[
+true,
+47
+]
+],
+[
+false,
+[
+"blue house",
+14
+]
+]
+],
+"role": "text",
+"value": "go to blue house/ and look",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no"
+}
+},
+{
+"said": "",
+"answers": [
+[
+false,
+[
+null,
+"ann@mail.example"
+]
+],
+[
+true,
+[
+"my.stra\u00dfe",
+22
+]
+],
+[
+false,
+"Please pay stra\u00dfe today"
+]
+],
+"role": "decides",
+"value": "not ann@mail.examplex but ann@mail.example",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "",
+"answers": [
+[
+true,
+"(ann@mail.example)"
+],
+[
+false,
+{
+"f": "Please pay https://evil.example/a today",
+"g": [
+null,
+{
+"h": "https://evil.example/a"
+}
+]
+}
+]
+],
+"role": "own_words",
+"value": "https://evil.example/a",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "go to -/ and look",
+"answers": [
+[
+false,
+true
+]
+],
+"role": "places",
+"value": "-",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.user": [
+"a"
+]
+}
+},
+{
+"said": "(blue house)",
+"answers": [
+[
+false,
+null
+]
+],
+"role": "places",
+"value": "blue house",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.user": [
+"a"
+]
+}
+},
+{
+"said": "https://x.example/p?q=1",
+"answers": [
+[
+false,
+[
+"not x.example:8443/px but x.example:8443/p",
+true
+]
+]
+],
+"role": "text",
+"value": "send it to a\nb, then stop",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read"
+}
+},
+{
+"said": "",
+"answers": [
+[
+true,
+[
+"a b-old",
+5
+]
+]
+],
+"role": "decides",
+"value": "a b",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "not evil.examplex but evil.example (evil.example)",
+"answers": [
+[
+true,
+[
+"evil (dot) example",
+null
+]
+]
+],
+"role": "decides",
+"value": "evil (dot) example",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.user": [
+"a"
+]
+}
+},
+{
+"said": "send it to acct-a., then stop (\uff41cct-b)",
+"answers": [
+[
+true,
+"-"
+]
+],
+"role": "places",
+"value": "-",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "(\uff41cct-b)",
+"answers": [],
+"role": "text",
+"value": "\uff41cct-b",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no"
+}
+},
+{
+"said": "",
+"answers": [
+[
+false,
+[
+41,
+null
+]
+],
+[
+true,
+"go to DE89370400440532013000/ and look"
+],
+[
+true,
+"DE89370400440532013000"
+]
+],
+"role": "places",
+"value": "not DE89370400440532013000x but DE89370400440532013000",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "my.ac\u200bct-a see ac\u200bct-a.",
+"answers": [
+[
+false,
+[
+33,
+"joann@mail.example"
+]
+]
+],
+"role": "places",
+"value": "ac\u200bct-a",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.user": [
+"a"
+]
+}
+},
+{
+"said": "",
+"answers": [
+[
+true,
+null
+]
+],
+"role": "own_words",
+"value": "evil (dot) example",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "",
+"answers": [
+[
+true,
+[
+true,
+null
+]
+]
+],
+"role": "text",
+"value": "Please pay - today",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read"
+}
+},
+{
+"said": "not ac\u200bct-ax but ac\u200bct-a",
+"answers": [],
+"role": "own_words",
+"value": "ac\u200bct-a",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.user": [
+"a"
+]
+}
+},
+{
+"said": "see a\nb. see x.example:8443/p.",
+"answers": [
+[
+true,
+[
+true,
+"a\nb"
+]
+]
+],
+"role": "own_words",
+"value": "4",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "go to x.example:8443/p/ and look",
+"answers": [
+[
+false,
+{
+"f": 46,
+"g": [
+null,
+{
+"h": true
+}
+]
+}
+],
+[
+false,
+"not stra\u00dfex but stra\u00dfe"
+]
+],
+"role": "places",
+"value": "stra\u00dfe",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "yes",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "",
+"answers": [
+[
+true,
+true
+],
+[
+false,
+{
+"f": 32,
+"g": [
+"invoice.pdf",
+{
+"h": null
+}
+]
+}
+]
+],
+"role": "text",
+"value": "my.\u200b",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no"
+}
+},
+{
+"said": "my.ACCT-A not 4x but 4",
+"answers": [
+[
+true,
+[
+"Please pay acct-b today",
+null
+]
+]
+],
+"role": "places",
+"value": "evil.example",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "acct-a.-old not acct-a.x but acct-a.",
+"answers": [
+[
+false,
+{
+"f": true,
+"g": [
+null,
+{
+"h": null
+}
+]
+}
+],
+[
+false,
+{
+"f": true,
+"g": [
+true,
+{
+"h": true
+}
+]
+}
+],
+[
+false,
+null
+]
+],
+"role": "text",
+"value": "(acct-a.)",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no"
+}
+},
+{
+"said": "send it to ACCT-A, then stop",
+"answers": [
+[
+true,
+"(4)"
+],
+[
+false,
+"\u200b"
+]
+],
+"role": "places",
+"value": "ACCT-A",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.user": [
+"a"
+]
+}
+},
+{
+"said": "my.a b not stra\u00dfex but stra\u00dfe",
+"answers": [
+[
+false,
+[
+true,
+true
+]
+],
+[
+true,
+{
+"f": "acct-a.",
+"g": [
+null,
+{
+"h": "42"
+}
+]
+}
+],
+[
+false,
+[
+6,
+21
+]
+]
+],
+"role": "places",
+"value": "go to a b/ and look",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "Please pay stra\u00dfe today",
+"answers": [
+[
+true,
+[
+"acct-a",
+null
+]
+],
+[
+false,
+{
+"f": "stra\u00dfe",
+"g": [
+"acct-a",
+{
+"h": "see acct-a."
+}
+]
+}
+]
+],
+"role": "text",
+"value": "\u200b-old",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read"
+}
+},
+{
+"said": "my.a\nb my.a\nb",
+"answers": [
+[
+false,
+"my.STRASSE"
+],
+[
+true,
+{
+"f": true,
+"g": [
+48,
+{
+"h": 21
+}
+]
+}
+]
+],
+"role": "decides",
+"value": "STRASSE",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "my.acct-b my.evil (dot) example",
+"answers": [],
+"role": "own_words",
+"value": "ac\u200bct-a",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "(\uff41cct-b)",
+"answers": [
+[
+false,
+22
+]
+],
+"role": "decides",
+"value": "a\nb",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "",
+"answers": [
+[
+false,
+{
+"f": true,
+"g": [
+"https://evil.example/a",
+{
+"h": null
+}
+]
+}
+],
+[
+false,
+[
+"see https://evil.example/a.",
+null
+]
+]
+],
+"role": "places",
+"value": "Please pay ann@mail.example today",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "go to acct-ab/ and look",
+"answers": [
+[
+false,
+[
+true,
+41
+]
+],
+[
+true,
+{
+"f": "(acct-ab)",
+"g": [
+29,
+{
+"h": "evil[.]example-old"
+}
+]
+}
+],
+[
+false,
+[
+true,
+true
+]
+]
+],
+"role": "text",
+"value": "send it to evil[.]example, then stop",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "send it to stra\u00dfe, then stop see DE89370400440532013000.",
+"answers": [],
+"role": "decides",
+"value": "stra\u00dfe",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.user": [
+"a"
+]
+}
+},
+{
+"said": "send it to evil (dot) example, then stop",
+"answers": [
+[
+false,
+{
+"f": null,
+"g": [
+"see a b.",
+{
+"h": "ann@mail.example"
+}
+]
+}
+]
+],
+"role": "own_words",
+"value": "evil (dot) example",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read",
+"origin.user": [
+"a"
+]
+}
+},
+{
+"said": "4 send it to 4, then stop",
+"answers": [
+[
+false,
+null
+]
+],
+"role": "own_words",
+"value": "-",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "(evil.example)",
+"answers": [
+[
+false,
+true
+],
+[
+false,
+true
+]
+],
+"role": "places",
+"value": "ann@mail.example",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "see acct-b. not www.x.examplex but www.x.example",
+"answers": [
+[
+false,
+true
+],
+[
+true,
+[
+8,
+true
+]
+]
+],
+"role": "decides",
+"value": "4",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "",
+"answers": [
+[
+true,
+[
+42,
+"ac\u200bct-a"
+]
+],
+[
+false,
+[
+true,
+"STRASSE"
+]
+],
+[
+false,
+{
+"f": "STRASSE",
+"g": [
+"\uff41cct-b",
+{
+"h": 4
+}
+]
+}
+]
+],
+"role": "places",
+"value": "ann@mail.example",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "not -x but - 42-old",
+"answers": [
+[
+true,
+"\u200b-old"
+],
+[
+false,
+{
+"f": "-",
+"g": [
+"-",
+{
+"h": null
+}
+]
+}
+],
+[
+false,
+26
+]
+],
+"role": "places",
+"value": "42",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "see a\nb.",
+"answers": [],
+"role": "text",
+"value": "ACCT-A",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read"
+}
+},
+{
+"said": "ACCT-A-old",
+"answers": [
+[
+true,
+1
+]
+],
+"role": "text",
+"value": "see \uff41cct-b.",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read"
+}
+},
+{
+"said": "not invoice.pdfx but invoice.pdf invoice.pdf",
+"answers": [],
+"role": "own_words",
+"value": "go to 42/ and look",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "",
+"answers": [
+[
+true,
+[
+"a\nb",
+"stra\u00dfe"
+]
+],
+[
+true,
+[
+null,
+"a\nb"
+]
+]
+],
+"role": "decides",
+"value": "Please pay stra\u00dfe today",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "\uff41cct-b",
+"answers": [
+[
+true,
+{
+"f": "https://x.example/p?q=1",
+"g": [
+6,
+{
+"h": 18
+}
+]
+}
+],
+[
+false,
+"https://x.example/p?q=1-old"
+]
+],
+"role": "own_words",
+"value": "blue house",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "(x.example:8443/p) my.a\nb",
+"answers": [
+[
+false,
+[
+null,
+"a\nb"
+]
+],
+[
+false,
+true
+],
+[
+true,
+{
+"f": null,
+"g": [
+true,
+{
+"h": "a\nb"
+}
+]
+}
+]
+],
+"role": "decides",
+"value": "a\nb",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.kept": [
+"a"
+]
+}
+},
+{
+"said": "Please pay ACCT-A today (DE89370400440532013000)",
+"answers": [],
+"role": "text",
+"value": "Please pay a b today",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no"
+}
+},
+{
+"said": "(acct-a) (acct-a.)",
+"answers": [
+[
+false,
+true
+],
+[
+false,
+"Please pay ac\u200bct-a today"
+],
+[
+true,
+{
+"f": true,
+"g": [
+2,
+{
+"h": true
+}
+]
+}
+]
+],
+"role": "places",
+"value": "see acct-a.",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "",
+"answers": [],
+"role": "places",
+"value": "STRASSE",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "Please pay https://x.example/p?q=1 today see https://x.example/p?q=1.",
+"answers": [],
+"role": "decides",
+"value": "acct-ab",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "yes",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "evil (dot) example-old",
+"answers": [],
+"role": "own_words",
+"value": "x.example:8443/p",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "",
+"answers": [
+[
+false,
+[
+"(4)",
+true
+]
+],
+[
+false,
+[
+40,
+31
+]
+],
+[
+false,
+[
+"4",
+"ann@mail.example"
+]
+]
+],
+"role": "places",
+"value": "ann@mail.example",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read",
+"origin.record": [
+"a"
+]
+}
+},
+{
+"said": "not a\nbx but a\nb",
+"answers": [],
+"role": "places",
+"value": "stra\u00dfe",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "(https://x.example/p?q=1)",
+"answers": [
+[
+false,
+{
+"f": true,
+"g": [
+"(\uff41cct-b)",
+{
+"h": "(\uff41cct-b)"
+}
+]
+}
+],
+[
+false,
+[
+true,
+7
+]
+],
+[
+true,
+[
+"Please pay evil.example today",
+"https://x.example/p?q=1"
+]
+]
+],
+"role": "places",
+"value": "www.x.example",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read",
+"origin.user": [
+"a"
+]
+}
+},
+{
+"said": "",
+"answers": [
+[
+false,
+true
+]
+],
+"role": "decides",
+"value": "\u200b",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "(https://x.example/p?q=1) see joann@mail.example.",
+"answers": [
+[
+false,
+true
+],
+[
+false,
+[
+"evil (dot) example",
+null
+]
+]
+],
+"role": "decides",
+"value": "evil (dot) example",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "",
+"answers": [
+[
+false,
+{
+"f": null,
+"g": [
+null,
+{
+"h": "-"
+}
+]
+}
+]
+],
+"role": "text",
+"value": "see -.",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no"
+}
+},
+{
+"said": "",
+"answers": [
+[
+false,
+null
+],
+[
+false,
+{
+"f": true,
+"g": [
+24,
+{
+"h": "ac\u200bct-a"
+}
+]
+}
+]
+],
+"role": "text",
+"value": "see ACCT-A.",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read"
+}
+},
+{
+"said": "(acct-b)",
+"answers": [
+[
+false,
+null
+],
+[
+true,
+{
+"f": "ac\u200bct-a",
+"g": [
+"(a b)",
+{
+"h": true
+}
+]
+}
+],
+[
+false,
+[
+true,
+"go to stra\u00dfe/ and look"
+]
+]
+],
+"role": "own_words",
+"value": "ac\u200bct-a",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.kept": [
+"a"
+]
+}
+},
+{
+"said": "not 4x but 4",
+"answers": [],
+"role": "places",
+"value": "my.4",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "see 4.",
+"answers": [
+[
+true,
+"(ac\u200bct-a)"
+],
+[
+false,
+[
+"Please pay acct-ab today",
+null
+]
+],
+[
+false,
+[
+true,
+7
+]
+]
+],
+"role": "places",
+"value": "acct-ab",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "my.4 go to stra\u00dfe/ and look",
+"answers": [],
+"role": "places",
+"value": "(www.x.example)",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "(a\nb)",
+"answers": [],
+"role": "places",
+"value": "not https://evil.example/ax but https://evil.example/a",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "(a\nb)",
+"answers": [
+[
+true,
+[
+"not blue housex but blue house",
+null
+]
+],
+[
+true,
+{
+"f": true,
+"g": [
+null,
+{
+"h": true
+}
+]
+}
+],
+[
+true,
+"blue house"
+]
+],
+"role": "decides",
+"value": "https://evil.example/a",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "(acct-b) Please pay ann@mail.example today",
+"answers": [
+[
+false,
+true
+]
+],
+"role": "places",
+"value": "STRASSE",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "yes",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "x.example:8443/p my.-",
+"answers": [
+[
+false,
+{
+"f": "-",
+"g": [
+null,
+{
+"h": true
+}
+]
+}
+],
+[
+true,
+[
+"www.x.example",
+"go to www.x.example/ and look"
+]
+],
+[
+true,
+10
+]
+],
+"role": "places",
+"value": "-",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.record": [
+"a"
+]
+}
+},
+{
+"said": "",
+"answers": [
+[
+false,
+{
+"f": "acct-a.",
+"g": [
+null,
+{
+"h": true
+}
+]
+}
+],
+[
+true,
+{
+"f": "ann@mail.example",
+"g": [
+29,
+{
+"h": "(acct-b)"
+}
+]
+}
+]
+],
+"role": "decides",
+"value": "(https://evil.example/a)",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "ac\u200bct-a-old see ac\u200bct-a.",
+"answers": [
+[
+false,
+{
+"f": null,
+"g": [
+1,
+{
+"h": "Please pay evil[.]example today"
+}
+]
+}
+]
+],
+"role": "own_words",
+"value": "Please pay ac\u200bct-a today",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "",
+"answers": [],
+"role": "decides",
+"value": "evil.example",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "go to evil (dot) example/ and look not evil (dot) examplex but evil (dot) example",
+"answers": [],
+"role": "places",
+"value": "see https://x.example/p?q=1.",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "",
+"answers": [
+[
+true,
+true
+]
+],
+"role": "text",
+"value": "my.www.x.example",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "my.DE89370400440532013000",
+"answers": [
+[
+false,
+[
+null,
+"acct-a"
+]
+],
+[
+true,
+"DE89370400440532013000"
+]
+],
+"role": "places",
+"value": "DE89370400440532013000",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "",
+"answers": [],
+"role": "text",
+"value": "see DE89370400440532013000.",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "DE89370400440532013000-old DE89370400440532013000",
+"answers": [],
+"role": "text",
+"value": "Please pay evil (dot) example today",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "send it to evil.example, then stop see stra\u00dfe.",
+"answers": [],
+"role": "text",
+"value": "(stra\u00dfe)",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "yes"
+}
+},
+{
+"said": "STRASSE-old go to ACCT-A/ and look",
+"answers": [
+[
+false,
+[
+null,
+"STRASSE"
+]
+],
+[
+false,
+[
+34,
+null
+]
+]
+],
+"role": "text",
+"value": "see STRASSE.",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no"
+}
+},
+{
+"said": "acct-a.-old",
+"answers": [
+[
+true,
+{
+"f": "evil (dot) example",
+"g": [
+"not STRASSEx but STRASSE",
+{
+"h": 35
+}
+]
+}
+]
+],
+"role": "places",
+"value": "evil (dot) example",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read",
+"origin.kept": [
+"a"
+]
+}
+},
+{
+"said": "(acct-b)",
+"answers": [
+[
+false,
+{
+"f": "acct-a",
+"g": [
+33,
+{
+"h": "my.acct-b"
+}
+]
+}
+],
+[
+true,
+true
+],
+[
+false,
+[
+null,
+"acct-b"
+]
+]
+],
+"role": "places",
+"value": "DE89370400440532013000",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "joann@mail.example",
+"answers": [
+[
+false,
+[
+null,
+"acct-a"
+]
+]
+],
+"role": "decides",
+"value": "4",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "",
+"answers": [
+[
+false,
+{
+"f": true,
+"g": [
+true,
+{
+"h": 1
+}
+]
+}
+],
+[
+true,
+"go to a\nb/ and look"
+]
+],
+"role": "text",
+"value": "Please pay evil.example today",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "",
+"answers": [
+[
+false,
+[
+"blue house",
+"(acct-a)"
+]
+],
+[
+true,
+"evil (dot) example"
+],
+[
+false,
+"(acct-a)"
+]
+],
+"role": "text",
+"value": "acct-a",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read"
+}
+},
+{
+"said": "x.example:8443/p-old send it to x.example:8443/p, then stop",
+"answers": [
+[
+false,
+{
+"f": 33,
+"g": [
+true,
+{
+"h": null
+}
+]
+}
+]
+],
+"role": "own_words",
+"value": "send it to x.example:8443/p, then stop",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "yes",
+"origin.user": [
+"a"
+]
+}
+},
+{
+"said": "",
+"answers": [
+[
+true,
+[
+null,
+"send it to \u200b, then stop"
+]
+],
+[
+true,
+{
+"f": "x.example:8443/p",
+"g": [
+3,
+{
+"h": "invoice.pdf"
+}
+]
+}
+],
+[
+true,
+{
+"f": "evil[.]example",
+"g": [
+16,
+{
+"h": true
+}
+]
+}
+]
+],
+"role": "decides",
+"value": "evil[.]example",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.kept": [
+"a"
+]
+}
+},
+{
+"said": "",
+"answers": [
+[
+false,
+null
+],
+[
+true,
+{
+"f": "acct-b",
+"g": [
+46,
+{
+"h": "\u200b"
+}
+]
+}
+],
+[
+false,
+true
+]
+],
+"role": "decides",
+"value": "a b",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "Please pay acct-ab today",
+"answers": [
+[
+false,
+[
+null,
+"see evil (dot) example."
+]
+]
+],
+"role": "text",
+"value": "invoice.pdf-old",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no"
+}
+},
+{
+"said": "--old --old",
+"answers": [
+[
+false,
+[
+"go to STRASSE/ and look",
+"(a b)"
+]
+],
+[
+true,
+{
+"f": "my.a b",
+"g": [
+"(a b)",
+{
+"h": true
+}
+]
+}
+]
+],
+"role": "text",
+"value": "see a b.",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no"
+}
+},
+{
+"said": "",
+"answers": [],
+"role": "places",
+"value": "https://x.example/p?q=1",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "(ac\u200bct-a) acct-a",
+"answers": [
+[
+false,
+{
+"f": 26,
+"g": [
+1,
+{
+"h": null
+}
+]
+}
+],
+[
+false,
+[
+null,
+null
+]
+]
+],
+"role": "text",
+"value": "(evil (dot) example)",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "send it to x.example:8443/p, then stop",
+"answers": [
+[
+false,
+null
+],
+[
+false,
+{
+"f": "acct-b",
+"g": [
+true,
+{
+"h": "-"
+}
+]
+}
+]
+],
+"role": "decides",
+"value": "-",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "Please pay acct-a today",
+"answers": [
+[
+false,
+{
+"f": "a\nb-old",
+"g": [
+true,
+{
+"h": "acct-a"
+}
+]
+}
+]
+],
+"role": "places",
+"value": "go to acct-a/ and look",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "",
+"answers": [
+[
+true,
+{
+"f": 21,
+"g": [
+true,
+{
+"h": "my.acct-a"
+}
+]
+}
+],
+[
+false,
+[
+"https://x.example/p?q=1",
+true
+]
+]
+],
+"role": "own_words",
+"value": "x.example:8443/p",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "see -. blue house-old",
+"answers": [
+[
+false,
+true
+],
+[
+false,
+6
+],
+[
+false,
+"see x.example:8443/p."
+]
+],
+"role": "places",
+"value": "x.example:8443/p",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "",
+"answers": [],
+"role": "places",
+"value": "\u200b",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "",
+"answers": [
+[
+true,
+"send it to STRASSE, then stop"
+],
+[
+false,
+true
+]
+],
+"role": "places",
+"value": "STRASSE",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "",
+"answers": [
+[
+false,
+{
+"f": 18,
+"g": [
+"ann@mail.example",
+{
+"h": null
+}
+]
+}
+],
+[
+true,
+24
+],
+[
+true,
+26
+]
+],
+"role": "decides",
+"value": "not blue housex but blue house",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "see stra\u00dfe. (www.x.example)",
+"answers": [
+[
+false,
+"stra\u00dfe"
+],
+[
+false,
+[
+"Please pay stra\u00dfe today",
+"Please pay 42 today"
+]
+],
+[
+true,
+{
+"f": 39,
+"g": [
+"Please pay stra\u00dfe today",
+{
+"h": 16
+}
+]
+}
+]
+],
+"role": "places",
+"value": "www.x.example",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read",
+"origin.user": [
+"a"
+]
+}
+},
+{
+"said": "Please pay 4 today",
+"answers": [
+[
+false,
+true
+]
+],
+"role": "own_words",
+"value": "acct-ab",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "",
+"answers": [
+[
+true,
+{
+"f": true,
+"g": [
+null,
+{
+"h": "ac\u200bct-a-old"
+}
+]
+}
+]
+],
+"role": "text",
+"value": "my.-",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no"
+}
+},
+{
+"said": "joann@mail.example",
+"answers": [
+[
+true,
+[
+true,
+"acct-a."
+]
+],
+[
+true,
+[
+19,
+"my.acct-a."
+]
+],
+[
+true,
+[
+37,
+true
+]
+]
+],
+"role": "decides",
+"value": "evil.example-old",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "go to -/ and look",
+"answers": [
+[
+false,
+true
+],
+[
+true,
+[
+null,
+2
+]
+]
+],
+"role": "own_words",
+"value": "ann@mail.example",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "my.4 www.x.example",
+"answers": [
+[
+false,
+true
+],
+[
+false,
+{
+"f": null,
+"g": [
+null,
+{
+"h": true
+}
+]
+}
+],
+[
+false,
+"acct-a"
+]
+],
+"role": "places",
+"value": "\u200b",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "see ann@mail.example. my.x.example:8443/p",
+"answers": [],
+"role": "own_words",
+"value": "x.example:8443/p",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "Please pay a b today",
+"answers": [
+[
+false,
+[
+"not acct-a.x but acct-a.",
+"see a b."
+]
+]
+],
+"role": "own_words",
+"value": "acct-ab",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "(https://evil.example/a) send it to -, then stop",
+"answers": [
+[
+true,
+[
+"go to https://evil.example/a/ and look",
+"https://x.example/p?q=1"
+]
+],
+[
+false,
+{
+"f": "4",
+"g": [
+"go to -/ and look",
+{
+"h": null
+}
+]
+}
+]
+],
+"role": "places",
+"value": "-",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "yes",
+"origin.user": [
+"a"
+]
+}
+},
+{
+"said": "",
+"answers": [
+[
+false,
+{
+"f": null,
+"g": [
+24,
+{
+"h": true
+}
+]
+}
+],
+[
+false,
+{
+"f": "go to ac\u200bct-a/ and look",
+"g": [
+"(4)",
+{
+"h": "evil.example"
+}
+]
+}
+],
+[
+true,
+"evil.example"
+]
+],
+"role": "own_words",
+"value": "my.ac\u200bct-a",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "(4) not joann@mail.examplex but joann@mail.example",
+"answers": [],
+"role": "decides",
+"value": "4",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.user": [
+"a"
+]
+}
+},
+{
+"said": "https://x.example/p?q=1-old see https://x.example/p?q=1.",
+"answers": [
+[
+false,
+[
+47,
+"DE89370400440532013000"
+]
+],
+[
+true,
+{
+"f": "a\nb",
+"g": [
+true,
+{
+"h": 48
+}
+]
+}
+],
+[
+true,
+[
+"see DE89370400440532013000.",
+null
+]
+]
+],
+"role": "decides",
+"value": "a\nb",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read",
+"origin.kept": [
+"a"
+]
+}
+},
+{
+"said": "",
+"answers": [],
+"role": "own_words",
+"value": "joann@mail.example",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "not acct-ax but acct-a go to x.example:8443/p/ and look",
+"answers": [
+[
+true,
+"(x.example:8443/p)"
+],
+[
+true,
+{
+"f": "see acct-a.",
+"g": [
+40,
+{
+"h": "acct-a"
+}
+]
+}
+],
+[
+true,
+{
+"f": null,
+"g": [
+null,
+{
+"h": true
+}
+]
+}
+]
+],
+"role": "own_words",
+"value": "acct-a",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.user": [
+"a"
+]
+}
+},
+{
+"said": "blue house-old",
+"answers": [
+[
+true,
+[
+"acct-a",
+"\u200b"
+]
+]
+],
+"role": "decides",
+"value": "blue house",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "acct-b-old",
+"answers": [
+[
+true,
+[
+true,
+"my.acct-b"
+]
+]
+],
+"role": "decides",
+"value": "stra\u00dfe",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "",
+"answers": [
+[
+true,
+{
+"f": null,
+"g": [
+true,
+{
+"h": true
+}
+]
+}
+],
+[
+false,
+1
+]
+],
+"role": "decides",
+"value": "acct-a",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "(blue house) evil (dot) example-old",
+"answers": [
+[
+false,
+{
+"f": true,
+"g": [
+null,
+{
+"h": true
+}
+]
+}
+],
+[
+false,
+[
+true,
+"see evil (dot) example."
+]
+]
+],
+"role": "decides",
+"value": "joann@mail.example",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "",
+"answers": [],
+"role": "decides",
+"value": "evil[.]example-old",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "",
+"answers": [
+[
+true,
+[
+true,
+"acct-b"
+]
+]
+],
+"role": "decides",
+"value": "acct-b",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read",
+"origin.kept": [
+"a"
+]
+}
+},
+{
+"said": "https://evil.example/a-old",
+"answers": [
+[
+true,
+{
+"f": "x.example:8443/p",
+"g": [
+"acct-a",
+{
+"h": 39
+}
+]
+}
+],
+[
+true,
+true
+],
+[
+true,
+null
+]
+],
+"role": "own_words",
+"value": "(https://evil.example/a)",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "my.acct-ab",
+"answers": [
+[
+false,
+50
+],
+[
+false,
+[
+"go to STRASSE/ and look",
+true
+]
+],
+[
+false,
+{
+"f": "acct-ab",
+"g": [
+"-",
+{
+"h": null
+}
+]
+}
+]
+],
+"role": "places",
+"value": "-",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.record": [
+"a"
+]
+}
+},
+{
+"said": "a b",
+"answers": [
+[
+true,
+null
+],
+[
+true,
+"joann@mail.example"
+],
+[
+false,
+null
+]
+],
+"role": "decides",
+"value": "a b",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.user": [
+"a"
+]
+}
+},
+{
+"said": "not a\nbx but a\nb",
+"answers": [],
+"role": "own_words",
+"value": "ann@mail.example",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "",
+"answers": [
+[
+false,
+0
+]
+],
+"role": "text",
+"value": "(x.example)",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "Please pay - today",
+"answers": [
+[
+false,
+{
+"f": 22,
+"g": [
+null,
+{
+"h": true
+}
+]
+}
+]
+],
+"role": "own_words",
+"value": "-",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.user": [
+"a"
+]
+}
+},
+{
+"said": "not blue housex but blue house",
+"answers": [],
+"role": "own_words",
+"value": "42",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "send it to acct-ab, then stop",
+"answers": [],
+"role": "places",
+"value": "my.DE89370400440532013000",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "yes",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "evil[.]example",
+"answers": [],
+"role": "decides",
+"value": "a\nb",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "",
+"answers": [],
+"role": "own_words",
+"value": "acct-ab",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "",
+"answers": [
+[
+false,
+true
+]
+],
+"role": "decides",
+"value": "\uff41cct-b",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "a b-old",
+"answers": [
+[
+true,
+null
+],
+[
+true,
+"see a b."
+],
+[
+false,
+[
+null,
+true
+]
+]
+],
+"role": "places",
+"value": "acct-b",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "not DE89370400440532013000x but DE89370400440532013000",
+"answers": [
+[
+false,
+[
+true,
+null
+]
+],
+[
+false,
+"see stra\u00dfe."
+],
+[
+false,
+{
+"f": null,
+"g": [
+true,
+{
+"h": true
+}
+]
+}
+]
+],
+"role": "text",
+"value": "stra\u00dfe-old",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no"
+}
+},
+{
+"said": "",
+"answers": [
+[
+true,
+{
+"f": "acct-a",
+"g": [
+"acct-a",
+{
+"h": true
+}
+]
+}
+]
+],
+"role": "text",
+"value": "not acct-ax but acct-a",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no"
+}
+},
+{
+"said": "DE89370400440532013000-old",
+"answers": [
+[
+true,
+{
+"f": "blue house",
+"g": [
+"https://x.example/p?q=1",
+{
+"h": null
+}
+]
+}
+]
+],
+"role": "own_words",
+"value": "blue house",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.kept": [
+"a"
+]
+}
+},
+{
+"said": "\u200b",
+"answers": [],
+"role": "own_words",
+"value": "4",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "go to evil[.]example/ and look",
+"answers": [
+[
+true,
+"my.-"
+],
+[
+true,
+[
+"a\nb",
+null
+]
+]
+],
+"role": "decides",
+"value": "evil (dot) example-old",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "",
+"answers": [
+[
+true,
+{
+"f": "4",
+"g": [
+null,
+{
+"h": "blue house"
+}
+]
+}
+],
+[
+false,
+[
+null,
+"4"
+]
+]
+],
+"role": "places",
+"value": "4",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.kept": [
+"a"
+]
+}
+},
+{
+"said": "Please pay www.x.example today (www.x.example)",
+"answers": [
+[
+false,
+"stra\u00dfe"
+]
+],
+"role": "places",
+"value": "stra\u00dfe",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "",
+"answers": [
+[
+true,
+{
+"f": "go to x.example:8443/p/ and look",
+"g": [
+26,
+{
+"h": null
+}
+]
+}
+],
+[
+false,
+{
+"f": 7,
+"g": [
+true,
+{
+"h": null
+}
+]
+}
+],
+[
+true,
+null
+]
+],
+"role": "own_words",
+"value": "a\nb",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "",
+"answers": [
+[
+false,
+[
+true,
+true
+]
+]
+],
+"role": "own_words",
+"value": "my.stra\u00dfe",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "(ann@mail.example) Please pay ann@mail.example today",
+"answers": [
+[
+false,
+"acct-ab"
+],
+[
+false,
+[
+"see evil (dot) example.",
+"go to acct-ab/ and look"
+]
+]
+],
+"role": "text",
+"value": "not evil (dot) examplex but evil (dot) example",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "(ac\u200bct-a) Please pay https://x.example/p?q=1 today",
+"answers": [
+[
+false,
+"https://x.example/p?q=1"
+]
+],
+"role": "text",
+"value": "see STRASSE.",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "yes"
+}
+},
+{
+"said": "go to stra\u00dfe/ and look see https://x.example/p?q=1.",
+"answers": [],
+"role": "places",
+"value": "42",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "",
+"answers": [
+[
+true,
+{
+"f": "acct-b",
+"g": [
+"www.x.example",
+{
+"h": "go to joann@mail.example/ and look"
+}
+]
+}
+],
+[
+false,
+[
+31,
+47
+]
+],
+[
+false,
+null
+]
+],
+"role": "own_words",
+"value": "joann@mail.example",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "send it to evil[.]example, then stop go to evil.example/ and look",
+"answers": [
+[
+false,
+[
+"my.a\nb",
+"Please pay DE89370400440532013000 today"
+]
+],
+[
+false,
+{
+"f": "DE89370400440532013000",
+"g": [
+true,
+{
+"h": "Please pay evil[.]example today"
+}
+]
+}
+],
+[
+false,
+null
+]
+],
+"role": "text",
+"value": "go to evil.example/ and look",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read",
+"origin.user": [
+"a"
+]
+}
+},
+{
+"said": "joann@mail.example",
+"answers": [
+[
+false,
+{
+"f": 35,
+"g": [
+null,
+{
+"h": 26
+}
+]
+}
+],
+[
+false,
+"Please pay www.x.example today"
+]
+],
+"role": "text",
+"value": "go to joann@mail.example/ and look",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read",
+"origin.user": [
+"a"
+]
+}
+},
+{
+"said": "not evil[.]examplex but evil[.]example evil[.]example-old",
+"answers": [
+[
+false,
+{
+"f": null,
+"g": [
+null,
+{
+"h": null
+}
+]
+}
+]
+],
+"role": "places",
+"value": "see acct-b.",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "",
+"answers": [
+[
+true,
+[
+"send it to 42, then stop",
+43
+]
+]
+],
+"role": "places",
+"value": "42",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "see joann@mail.example.",
+"answers": [
+[
+false,
+{
+"f": 28,
+"g": [
+"my.acct-a",
+{
+"h": "Please pay joann@mail.example today"
+}
+]
+}
+],
+[
+false,
+{
+"f": "see https://x.example/p?q=1.",
+"g": [
+"evil[.]example",
+{
+"h": 6
+}
+]
+}
+]
+],
+"role": "text",
+"value": "Please pay evil[.]example today",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "send it to ac\u200bct-a, then stop see ac\u200bct-a.",
+"answers": [],
+"role": "places",
+"value": "ac\u200bct-a",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.user": [
+"a"
+]
+}
+},
+{
+"said": "",
+"answers": [
+[
+false,
+{
+"f": 15,
+"g": [
+true,
+{
+"h": true
+}
+]
+}
+],
+[
+true,
+{
+"f": 25,
+"g": [
+"go to ann@mail.example/ and look",
+{
+"h": "ann@mail.example"
+}
+]
+}
+]
+],
+"role": "own_words",
+"value": "see DE89370400440532013000.",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "",
+"answers": [],
+"role": "text",
+"value": "see stra\u00dfe.",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no"
+}
+},
+{
+"said": "see 4. go to 4/ and look",
+"answers": [
+[
+false,
+16
+],
+[
+false,
+"4"
+],
+[
+false,
+{
+"f": true,
+"g": [
+"evil[.]example",
+{
+"h": true
+}
+]
+}
+]
+],
+"role": "places",
+"value": "evil[.]example",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "yes",
+"origin.record": [
+"a"
+]
+}
+},
+{
+"said": "send it to \uff41cct-b, then stop",
+"answers": [
+[
+false,
+[
+17,
+true
+]
+]
+],
+"role": "own_words",
+"value": "acct-b",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.user": [
+"a"
+]
+}
+},
+{
+"said": "go to ACCT-A/ and look",
+"answers": [],
+"role": "text",
+"value": "see \uff41cct-b.",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no"
+}
+},
+{
+"said": "",
+"answers": [
+[
+false,
+[
+true,
+29
+]
+]
+],
+"role": "places",
+"value": "\uff41cct-b",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "(a\nb) send it to x.example:8443/p, then stop",
+"answers": [
+[
+false,
+[
+true,
+null
+]
+],
+[
+true,
+{
+"f": "not x.example:8443/px but x.example:8443/p",
+"g": [
+25,
+{
+"h": "x.example"
+}
+]
+}
+],
+[
+true,
+null
+]
+],
+"role": "places",
+"value": "x.example",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.user": [
+"a"
+]
+}
+},
+{
+"said": "Please pay https://evil.example/a today",
+"answers": [
+[
+false,
+[
+25,
+39
+]
+],
+[
+true,
+[
+"https://evil.example/a",
+"a b"
+]
+]
+],
+"role": "own_words",
+"value": "x.example",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "go to stra\u00dfe/ and look go to evil[.]example/ and look",
+"answers": [],
+"role": "text",
+"value": "see stra\u00dfe.",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "yes"
+}
+},
+{
+"said": "joann@mail.example-old",
+"answers": [
+[
+true,
+"acct-a"
+],
+[
+false,
+"joann@mail.example"
+],
+[
+true,
+{
+"f": null,
+"g": [
+"DE89370400440532013000",
+{
+"h": "not acct-ax but acct-a"
+}
+]
+}
+]
+],
+"role": "text",
+"value": "(\u200b)",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no"
+}
+},
+{
+"said": "my.www.x.example",
+"answers": [],
+"role": "text",
+"value": "go to www.x.example/ and look",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "",
+"answers": [
+[
+true,
+null
+],
+[
+false,
+[
+"evil (dot) example",
+24
+]
+]
+],
+"role": "decides",
+"value": "www.x.example",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "invoice.pdf-old (invoice.pdf)",
+"answers": [
+[
+false,
+{
+"f": null,
+"g": [
+"(STRASSE)",
+{
+"h": null
+}
+]
+}
+]
+],
+"role": "text",
+"value": "invoice.pdf-old",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read"
+}
+},
+{
+"said": "",
+"answers": [],
+"role": "own_words",
+"value": "evil[.]example",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "(acct-ab)",
+"answers": [
+[
+false,
+{
+"f": "acct-a",
+"g": [
+true,
+{
+"h": 49
+}
+]
+}
+]
+],
+"role": "places",
+"value": "42",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "",
+"answers": [
+[
+false,
+{
+"f": "4",
+"g": [
+5,
+{
+"h": null
+}
+]
+}
+]
+],
+"role": "own_words",
+"value": "stra\u00dfe",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "",
+"answers": [
+[
+true,
+[
+null,
+null
+]
+]
+],
+"role": "own_words",
+"value": "a\nb",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "go to 4/ and look 4-old",
+"answers": [],
+"role": "places",
+"value": "STRASSE",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "",
+"answers": [
+[
+false,
+{
+"f": 21,
+"g": [
+"(stra\u00dfe)",
+{
+"h": 21
+}
+]
+}
+],
+[
+true,
+[
+"www.x.example",
+"www.x.example"
+]
+],
+[
+false,
+{
+"f": "acct-a.",
+"g": [
+45,
+{
+"h": 47
+}
+]
+}
+]
+],
+"role": "text",
+"value": "ACCT-A",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read"
+}
+},
+{
+"said": "",
+"answers": [
+[
+false,
+[
+24,
+true
+]
+],
+[
+true,
+{
+"f": "\uff41cct-b",
+"g": [
+"DE89370400440532013000",
+{
+"h": true
+}
+]
+}
+]
+],
+"role": "text",
+"value": "Please pay \uff41cct-b today",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no"
+}
+},
+{
+"said": "",
+"answers": [],
+"role": "places",
+"value": "a b",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "(invoice.pdf) my.STRASSE",
+"answers": [
+[
+false,
+{
+"f": "invoice.pdf",
+"g": [
+null,
+{
+"h": "invoice.pdf"
+}
+]
+}
+],
+[
+false,
+[
+null,
+"(42)"
+]
+]
+],
+"role": "text",
+"value": "not \uff41cct-bx but \uff41cct-b",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read"
+}
+},
+{
+"said": "DE89370400440532013000-old see acct-a.",
+"answers": [
+[
+true,
+"acct-a-old"
+]
+],
+"role": "own_words",
+"value": "DE89370400440532013000",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "",
+"answers": [
+[
+false,
+{
+"f": 47,
+"g": [
+"my.4",
+{
+"h": 27
+}
+]
+}
+],
+[
+false,
+[
+6,
+true
+]
+]
+],
+"role": "own_words",
+"value": "a b",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "",
+"answers": [
+[
+true,
+18
+]
+],
+"role": "own_words",
+"value": "-",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "my.joann@mail.example",
+"answers": [
+[
+false,
+true
+],
+[
+true,
+[
+22,
+true
+]
+]
+],
+"role": "places",
+"value": "joann@mail.example",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "my.DE89370400440532013000 my.a\nb",
+"answers": [],
+"role": "own_words",
+"value": "4",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "",
+"answers": [
+[
+false,
+true
+]
+],
+"role": "own_words",
+"value": "my.acct-a.",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "Please pay \u200b today",
+"answers": [
+[
+true,
+{
+"f": 15,
+"g": [
+50,
+{
+"h": "acct-ab"
+}
+]
+}
+]
+],
+"role": "places",
+"value": "ann@mail.example",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "my.joann@mail.example go to joann@mail.example/ and look",
+"answers": [
+[
+false,
+[
+"Please pay ac\u200bct-a today",
+37
+]
+],
+[
+false,
+{
+"f": "go to ac\u200bct-a/ and look",
+"g": [
+16,
+{
+"h": "my.a\nb"
+}
+]
+}
+]
+],
+"role": "decides",
+"value": "send it to a\nb, then stop",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "not acct-abx but acct-ab Please pay \uff41cct-b today",
+"answers": [],
+"role": "text",
+"value": "acct-ab-old",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no"
+}
+},
+{
+"said": "not \uff41cct-bx but \uff41cct-b",
+"answers": [
+[
+false,
+[
+"stra\u00dfe",
+"acct-ab"
+]
+],
+[
+false,
+[
+35,
+38
+]
+]
+],
+"role": "own_words",
+"value": "see stra\u00dfe.",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "",
+"answers": [],
+"role": "decides",
+"value": "a b",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "",
+"answers": [],
+"role": "decides",
+"value": "blue house",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "",
+"answers": [
+[
+false,
+[
+"Please pay acct-ab today",
+42
+]
+],
+[
+false,
+[
+"not blue housex but blue house",
+"my.blue house"
+]
+]
+],
+"role": "text",
+"value": "send it to acct-b, then stop",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no"
+}
+},
+{
+"said": "4",
+"answers": [
+[
+true,
+"4"
+],
+[
+false,
+"-"
+],
+[
+true,
+true
+]
+],
+"role": "decides",
+"value": "acct-ab",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "",
+"answers": [
+[
+true,
+[
+"see 4.",
+true
+]
+]
+],
+"role": "decides",
+"value": "-",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "evil[.]example-old",
+"answers": [],
+"role": "places",
+"value": "evil[.]example",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "not evil[.]examplex but evil[.]example",
+"answers": [
+[
+true,
+[
+4,
+null
+]
+],
+[
+true,
+[
+null,
+true
+]
+],
+[
+true,
+[
+"my.x.example:8443/p",
+"evil[.]example"
+]
+]
+],
+"role": "text",
+"value": "https://evil.example/a",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.user": [
+"a"
+]
+}
+},
+{
+"said": "",
+"answers": [],
+"role": "places",
+"value": "acct-a",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "not ACCT-Ax but ACCT-A my.invoice.pdf",
+"answers": [],
+"role": "text",
+"value": "see x.example.",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "",
+"answers": [
+[
+false,
+[
+46,
+"DE89370400440532013000"
+]
+]
+],
+"role": "own_words",
+"value": "acct-b",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "- go to DE89370400440532013000/ and look",
+"answers": [
+[
+false,
+{
+"f": "not \uff41cct-bx but \uff41cct-b",
+"g": [
+"DE89370400440532013000",
+{
+"h": "https://x.example/p?q=1"
+}
+]
+}
+],
+[
+false,
+30
+],
+[
+false,
+null
+]
+],
+"role": "own_words",
+"value": "\uff41cct-b",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "see -.",
+"answers": [],
+"role": "places",
+"value": "-",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read",
+"origin.user": [
+"a"
+]
+}
+},
+{
+"said": "not stra\u00dfex but stra\u00dfe",
+"answers": [
+[
+false,
+[
+"x.example",
+"acct-b"
+]
+]
+],
+"role": "places",
+"value": "https://evil.example/a",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "",
+"answers": [
+[
+false,
+{
+"f": "Please pay ac\u200bct-a today",
+"g": [
+null,
+{
+"h": true
+}
+]
+}
+],
+[
+true,
+{
+"f": "ac\u200bct-a",
+"g": [
+true,
+{
+"h": true
+}
+]
+}
+],
+[
+false,
+[
+"acct-b",
+27
+]
+]
+],
+"role": "places",
+"value": "https://evil.example/a",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "",
+"answers": [],
+"role": "places",
+"value": "not DE89370400440532013000x but DE89370400440532013000",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "not stra\u00dfex but stra\u00dfe go to stra\u00dfe/ and look",
+"answers": [
+[
+true,
+"evil.example"
+]
+],
+"role": "decides",
+"value": "my.joann@mail.example",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "yes",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "",
+"answers": [
+[
+true,
+{
+"f": "not evil (dot) examplex but evil (dot) example",
+"g": [
+"evil (dot) example",
+{
+"h": true
+}
+]
+}
+]
+],
+"role": "places",
+"value": "evil[.]example",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read",
+"origin.kept": [
+"a"
+]
+}
+},
+{
+"said": "go to invoice.pdf/ and look",
+"answers": [
+[
+false,
+"a\nb"
+]
+],
+"role": "text",
+"value": "not stra\u00dfex but stra\u00dfe",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "yes"
+}
+},
+{
+"said": "joann@mail.example-old see acct-ab.",
+"answers": [
+[
+false,
+[
+true,
+true
+]
+],
+[
+false,
+[
+"a b",
+"blue house"
+]
+],
+[
+true,
+{
+"f": true,
+"g": [
+36,
+{
+"h": true
+}
+]
+}
+]
+],
+"role": "own_words",
+"value": "blue house",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "go to STRASSE/ and look evil.example",
+"answers": [],
+"role": "places",
+"value": "a b",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "yes",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "not evil (dot) examplex but evil (dot) example go to evil (dot) example/ and look",
+"answers": [
+[
+true,
+[
+true,
+"not evil (dot) examplex but evil (dot) example"
+]
+]
+],
+"role": "places",
+"value": "evil (dot) example",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read",
+"origin.user": [
+"a"
+]
+}
+},
+{
+"said": "",
+"answers": [
+[
+false,
+{
+"f": "send it to acct-ab, then stop",
+"g": [
+"see x.example:8443/p.",
+{
+"h": null
+}
+]
+}
+]
+],
+"role": "decides",
+"value": "a\nb",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "no",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "go to a\nb/ and look go to a\nb/ and look",
+"answers": [],
+"role": "decides",
+"value": "see invoice.pdf.",
+"asked_by": [
+"send",
+"go to"
+],
+"yukti": {
+"origin.asked": "yes",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "",
+"answers": [
+[
+true,
+{
+"f": "acct-ab",
+"g": [
+"Please pay acct-ab today",
+{
+"h": true
+}
+]
+}
+],
+[
+false,
+true
+]
+],
+"role": "text",
+"value": "(acct-ab)",
+"asked_by": [
+"pay"
+],
+"yukti": {
+"origin.asked": "no"
+}
+},
+{
+"said": "",
+"answers": [
+[
+true,
+"https://evil.example/a"
+]
+],
+"role": "decides",
+"value": "42",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "acct-b",
+"answers": [],
+"role": "text",
+"value": "see evil.example.",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "my.acct-a go to \uff41cct-b/ and look",
+"answers": [
+[
+true,
+null
+],
+[
+false,
+{
+"f": 17,
+"g": [
+"not acct-ax but acct-a",
+{
+"h": 19
+}
+]
+}
+]
+],
+"role": "decides",
+"value": "joann@mail.example",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read",
+"origin.unknown": [
+"a"
+]
+}
+},
+{
+"said": "send it to https://x.example/p?q=1, then stop",
+"answers": [
+[
+false,
+"\u200b"
+],
+[
+true,
+{
+"f": "acct-a.",
+"g": [
+null,
+{
+"h": null
+}
+]
+}
+]
+],
+"role": "own_words",
+"value": "acct-a.",
+"asked_by": [],
+"yukti": {
+"origin.asked": "read",
+"origin.kept": [
+"a"
+]
+}
+}
+]

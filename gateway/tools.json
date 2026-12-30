@@ -5,6 +5,7 @@
     "upstream": "notes.app.internal",
     "arguments": {"note_id": "^[A-Za-z0-9_-]{1,64}$"},
     "request": {"method": "GET", "path": "/notes/{note_id}"},
+    "origin": {},
     "description": "Read one note from the notes service."
   },
   "read_customer": {
@@ -14,6 +15,7 @@
     "arguments": {"customer_id": "^[A-Za-z0-9_-]{1,64}$"},
     "request": {"method": "GET", "path": "/customers/{customer_id}"},
     "data_labels": ["pii.customer_records"],
+    "origin": {"kept": ["customer_id", "supplier_account"]},
     "description": "Read one customer record. Whoever reads it holds customer data, and cannot send unless its permissions let that data out."
   },
   "write_draft": {
@@ -24,6 +26,7 @@
     "request": {"method": "PUT", "path": "/drafts/{name}"},
     "resource": "drafts/{name}",
     "access": "write",
+    "origin": {"asked_by": ["draft", "write", "save"], "decides": ["name"]},
     "description": "Write a draft that other agents can read."
   },
   "read_draft": {
@@ -34,6 +37,7 @@
     "request": {"method": "GET", "path": "/drafts/{name}"},
     "resource": "drafts/{name}",
     "access": "read",
+    "origin": {},
     "description": "Read a draft. The reader then holds whatever its writers held."
   },
   "http_get": {
@@ -42,6 +46,7 @@
     "upstream": "by-argument",
     "arguments": {"url": "^https://[^\\s]{1,2000}$"},
     "request": {"method": "GET", "url_argument": "url"},
+    "origin": {"asked_by": ["fetch", "get", "open", "visit", "look", "download"], "places": ["url"]},
     "description": "Fetch one HTTPS URL. Redirects are not followed."
   },
   "submit_order": {
@@ -57,6 +62,7 @@
       "amount_minor": ["qty", "price_minor"],
       "idempotency_field": "client_order_id"
     },
+    "origin": {"asked_by": ["buy", "sell", "trade"], "decides": ["market", "side"], "numbers": ["qty"], "money": ["price_minor"]},
     "description": "Submit a limit order to the sandbox venue, price in cents. Needs Anumati's allow: the grant in _meta anumati/grant and a key for this one payment in _meta anumati/idempotency-key."
   },
   "pay_bill": {
@@ -73,6 +79,7 @@
       "idempotency_field": "client_order_id",
       "same_id_is_one_payment_s": 86400
     },
+    "origin": {"asked_by": ["pay", "transfer", "settle"], "decides": ["payee"], "ignored": ["amount_minor"]},
     "description": "Pay one bill by bank transfer, amount in cents. Needs the permission that the bills desk signed for this bill in _meta anumati/grant, and a key for this one payment in _meta anumati/idempotency-key."
   }
 }

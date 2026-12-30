@@ -411,6 +411,39 @@ needs the capability `bill_pay` and pays by bank transfer, and one more agent,
 permission for a bill comes from Anumati's bills desk, one for each bill. `GATEWAY_ANUMATI_URL` now
 names both deciders.
 
+## 8f. Changes in v0.6: who asked (off until an application has a token)
+
+An agent cannot tell what its user said from what it read. The gateway can, if the user's words reach
+it by a way that the agent cannot write to. It then tells Yukti, for each call, whether the user asked
+for such a call and which arguments hold values that came from elsewhere. Yukti judges that for
+an envelope with `origin_checked` (its decision 0006, in the release after 0.8.0; 0.8.0 ignores it).
+
+**`POST /v1/runs`**, only with a token from `GATEWAY_RUN_TOKENS` (`name=token` pairs, one for each application in
+which users type). Without that setting the path does not exist.
+
+| Field | |
+|---|---|
+| `run` | the application's name for this piece of work |
+| `token_jti` | the `jti` of the token it is about to give the agent |
+| `agent` | that token's `azp` |
+| `said` | what the user wrote. Later messages, and later tokens, are sent the same way |
+
+- **Send it before the agent gets the token.** A token belongs to one run and one agent for good (409 otherwise).
+  A token that nobody bound has no run: nothing is reported for its calls, and Yukti holds them. So an agent
+  that gets itself another token gains nothing.
+- **The tool table says what each argument is** (`origin`): `asked_by` (starts of words that ask for it; none for a tool
+  that only reads), `places`, `decides`, `own_words`, `text`, `numbers`, `money` (in cents), `ignored`. The gateway does
+  not start if an argument of a tool that does something is not named. `kept` names the FIELDS of an answer that
+  the operator vouches for. A remark in the same record does not count.
+- **The span** then carries `origin.asked` (`yes`, `no`, `read`) and lists of argument names: `origin.user`, `granted`, `kept`,
+  `record`, `outside`, `unknown`. The log line has the same under `origin`. Neither holds a value.
+- **It blocks nothing.** The call has gone when Yukti says GATE. That holds for payments too.
+- **What is kept**: the user's words, and of what was read a keyed print of each whole field, on the pool's disk, for
+  `GATEWAY_RUN_TTL_S` (a day). Whoever can read that disk can read the words and test a guess against a print.
+
+Also new: a payment that Anumati refuses as malformed (400) is blocked as `check_refused`. It was not decided, so
+`gateway/outcome_unknown` is false.
+
 ## 9. Money-moving calls (raised by the Anumati session 2026-12-21; approved by the owner as written 2026-12-22; in effect from v0.5)
 
 1. **`check()` is durable, so it takes milliseconds.** Anumati releases an answer only
