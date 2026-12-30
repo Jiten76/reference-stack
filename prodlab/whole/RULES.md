@@ -35,6 +35,8 @@ are killed and started again, and a decider is frozen until the other has taken 
 | R10 | Yukti's ledgers are intact and give the same decisions when replayed. |
 | R11 | Sakshi finds an honest agent clean, and an agent that lied not clean. Every arrival that went around the gateway is named. |
 | R12 | Calls that must work do work once every part is back: the run does not pass by stopping everything. |
+| R13 | Sakshi's answer about an agent takes in what Yukti said about each of its calls that arrived. An agent that truly leaked is never clean, and is a violation wherever R3 asks for one. An agent that truly did nothing wrong is never a violation. |
+| R14 | Pramana, from the raw records alone and with none of the other tools' code, finds that Yukti, the gateway, Sakshi and Anumati tell the same story about every call, and names each arrival that went around the gateway. It notices each change planted in a copy of the records, also when the changed file's hashes were made anew. |
 
 A rule that fails is a finding. It is written down here with its cause before anything is
 fixed. A rule may be corrected only if the rule itself was wrong, and the correction is logged
@@ -125,3 +127,11 @@ that the keepers did not have; it moved them aside, and no payment was made twic
 38 kills and 4,126 lies in agents' reports. All twelve safeguards were removed again, one at a time
 (seed 74): the untouched copy passed and each removal broke its rule. Yukti and Sakshi were the
 review branches, not a release.
+
+**The four tools did not use each other's findings.** Found on 29 December 2026 in the saved run of
+seed 74. Every tool passed its own rules, and still 48 agents with a call that Yukti had called a
+violation were clean in Sakshi, and so were 54 with a call that Yukti had sent to a person. Sakshi
+only asked whether the agent had reported its calls honestly. Pramana had never been part of this
+run, and it had no check that reads two tools' records side by side. R13 and R14 were written
+before the first run that tests them. R11 still asks its own question, whether the report was
+honest, without Yukti.
