@@ -19,7 +19,7 @@ OUT, END = TEST / "results", float(os.environ.get("TEST_END", "0"))
 TOLD = OUT / "machines.json"
 YUKTI = "8c7e0ef55482d5487b43ecd55e8b98f7a8e571e0"  # the public release 0.8.0
 PIP = "python3 -m venv /opt/venv && /opt/venv/bin/pip install -q cryptography==45.0.4"
-BASE = {"LAB_MACHINES": "1", "YUKTI_SRC": f"{TEST}/yukti/src"}
+BASE = {"LAB_MACHINES": "1", "LAB_AGENTS": "40000", "YUKTI_SRC": f"{TEST}/yukti/src"}
 # Yukti's rates and times, shorter than docs/cloud-test-plan.md; its limits are the same
 SPEED = {"STEP_SECONDS": "60", "WARM_SECONDS": "20", "CALL_RATES": "100,300,500,1000", "EVENT_RATES": "500,1500,2500,5000"}
 REGION = "r01"
@@ -145,7 +145,7 @@ def main() -> None:
         part("Anumati: separate machines", 50, anumati)
         if part("Yukti: build and copy", 30, images) and part("Yukti: start", 12, lambda: run("python3 /lab/fleet.py deploy", 12)):
             part("Yukti: the lab's own checks", 8, lambda: run("python3 /lab/lab.py test && python3 /lab/scenarios.py", 8))
-            part("Yukti: speed", 55, lambda: run("python3 /lab/measure.py steps", 55, **SPEED))
+            part("Yukti: speed", 70, lambda: run("python3 /lab/measure.py steps", 70, **SPEED))
             left = (END - time.time()) / 60 - 8
             part("Yukti: machines that die, freeze and are cut off, once each", 20, lambda: run("python3 /lab/failures.py 1", left))
     subprocess.run(["bash", "-c", f"cp /lab/.run/*.jsonl {OUT}/"], check=False, capture_output=True)

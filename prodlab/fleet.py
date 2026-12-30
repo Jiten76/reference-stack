@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -28,7 +29,8 @@ PLACES = {
     "host-3": ["etcd3", "pg3", "yukti-c"], "gateway-1": ["gateway-a"], "gateway-2": ["gateway-b"],
     "support": ["issuer", "minio", "bucket", "upstream"]}
 WHERE = {s: m for m, services in PLACES.items() for s in services}
-OUTSIDE = ["files.app.internal", "reports.corp.example", "evil.example"]
+#: the names the upstream answers for, said once, in compose.yaml
+OUTSIDE = re.search(r'EXTRA_NAMES: "([^"]+)"', (HERE / "compose.yaml").read_text())[1].split()
 IMAGES = {"host": ["prodlab-patroni:local", "quay.io/coreos/etcd:v3.5.21", "prodlab-yukti:local"],
           "gateway": ["prodlab-gateway:local"],
           "support": ["python:3.13-slim", "cgr.dev/chainguard/minio:latest", "refstack-tools:local",
