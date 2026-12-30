@@ -13,7 +13,7 @@ rerunning `scripts/smoke.sh`.
 | OpenTelemetry collector | otel/opentelemetry-collector-contrib:0.115.1 | sha256:d2da12c4336a79758826700be9e21ecf4a9f7d945b7f8a58ba55ee3fa45427c8 | 0.115.1 | 2026-12-20 |
 | Python (Yukti and tools base) | python:3.13-slim | sha256:608ead88b4be5e5f73e861b3fc7cc07076c9565a907051140a252e4d7be36534 | 3.13 | 2026-12-20 |
 | Yukti | built from github.com/Jiten76/yukti | commit 8c7e0ef55482d5487b43ecd55e8b98f7a8e571e0 (signed tag v0.8.0) | 0.8.0 | 2026-12-29 |
-| Anumati | built from github.com/Jiten76/anumati | commit 8641d9a7a3730370b27d4cd9e210735df1a442ea | unreleased | 2026-12-29 |
+| Anumati | built from github.com/Jiten76/anumati | commit 7d5ff258214f90308c4f0d8933145db16ffad4ff | unreleased | 2026-12-29 |
 
 Built in this repo, not pulled: the gateway (`refstack-gateway:0.6.1`, from `gateway/`,
 interface v0.5) and the recording upstream (`refstack-upstream:local`, from

@@ -165,9 +165,9 @@ services:
   # has more than one of these key volumes, and none has the person's.
   keys:
     build: &anumati_build
-      context: ${ANUMATI_CONTEXT:-https://github.com/Jiten76/anumati.git#8641d9a7a3730370b27d4cd9e210735df1a442ea}
+      context: ${ANUMATI_CONTEXT:-https://github.com/Jiten76/anumati.git#7d5ff258214f90308c4f0d8933145db16ffad4ff}
       args: {PYTHON_IMAGE: *python_image}
-    image: &anumati_image refstack-anumati:8641d9a7a373
+    image: &anumati_image refstack-anumati:7d5ff258214f
     user: "0:0"  # to hand each key to the user the services run as
     command: ["python", "/work/first_start.py", "/work/test-vectors.json", "${ANUMATI_RUN:-default}"]
     volumes:
