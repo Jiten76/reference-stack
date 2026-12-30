@@ -52,3 +52,8 @@ If check 1 or 2 fails, the script says what may still cost money and keeps the p
 
 `python3 cloud/google/test_google.py` runs `test.sh` against a pretend Google that refuses machines, hides answers
 and keeps disks. That shows what the script does with such answers. It does not show that Google gives them in this form.
+
+The driver, `on_load.py`, ran from start to end on 2026-12-30 on seven containers with a Docker of their own on one
+laptop, with tiny rates and short runs, so its speeds mean nothing. Left out there, because containers share it: a
+machine that loses power, a lost disk, a full disk, a slow network, a moved clock, both controls, and
+`first-boot.sh`. Their first run in this form is on the rented machines.
