@@ -24,7 +24,9 @@ import load  # noqa: E402
 
 SECONDS, WARM = float(os.environ.get("STEP_SECONDS", "180")), float(os.environ.get("WARM_SECONDS", "60"))
 HOSTS = failures.HOSTS
-CALLS, EVENTS = (100, 300, 500, 1000, 2000), (500, 1500, 2500, 5000)
+# other rates can be asked for; the limits stay
+CALLS, EVENTS = (tuple(int(x) for x in os.environ.get(name, usual).split(",")) for name, usual in (
+    ("CALL_RATES", "100,300,500,1000,2000"), ("EVENT_RATES", "500,1500,2500,5000")))
 OUT = lab.RUN / f"measure-{time.strftime('%Y%m%dT%H%M%S')}.jsonl"
 
 
@@ -82,7 +84,7 @@ def steps() -> None:
     """Again with 1,000, 10,000 and 100,000 agents declared: a lab each, with LAB_AGENTS."""
     best = {}
     for name, rates, pair in (("calls", CALLS, lambda r: (r, 0)), ("events", EVENTS, lambda r: (0, r)),
-                              ("both", tuple(zip(CALLS, (*EVENTS, 10000), strict=True)), lambda r: r)):
+                              ("both", tuple(zip(CALLS, (*EVENTS, 10000), strict=False)), lambda r: r)):
         for rate in rates:
             if not step(*pair(rate), part=name):
                 break  # a higher rate cannot pass if this one does not

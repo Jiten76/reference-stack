@@ -201,9 +201,12 @@ def secrets_for(name: str, all_of_them: dict[str, str]) -> dict[str, str]:
 
 def push() -> None:
     """Copy the lab to rented machines."""
-    told = json.loads(subprocess.run(["terraform", f"-chdir={HERE.parent / 'cloud'}", "output", "-json"],
-                                     check=True, capture_output=True, text=True).stdout)
-    ips, public = told["machines"]["value"], told["public"]["value"]
+    if given := os.environ.get("LAB_TOLD"):  # cloud/google runs this on "load", which reaches all from inside
+        ips = public = json.loads(Path(given).read_text())
+    else:
+        told = json.loads(subprocess.run(["terraform", f"-chdir={HERE.parent / 'cloud'}", "output", "-json"],
+                                         check=True, capture_output=True, text=True).stdout)
+        ips, public = told["machines"]["value"], told["public"]["value"]
     port = {"yukti": 8000, "gateway": 8090}
     RUN.mkdir(exist_ok=True)
     (RUN / "machines.json").write_text(json.dumps({"kind": "rented", "machines": ips, "public": public, "urls": {
