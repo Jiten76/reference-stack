@@ -1,6 +1,26 @@
 # One test on Google, for less than $10
 
-Status: written, not run on Google. Nothing here is a result.
+Status: run once on Google, on 30 December 2026. **It did not pass as a whole.**
+
+| Question | Result |
+|---|---|
+| Anumati, calls a second | 800 passed three runs of three. 1,600 was not measured: the load machine was late. |
+| Anumati, the decider in charge is killed | **Failed.** The other one was not in charge about 75 s later. Nothing was lost or answered twice. |
+| Yukti and two gateways, calls a second | 500 passed three runs of three, 99 of 100 within 33.2 ms. **1,000 failed.** |
+| Yukti, market events | Not measured. A gateway was already refusing calls. |
+| Yukti, 13 kinds of failure | **1 passed.** The lab was broken before they began, so they say little about the failures. |
+
+What was found afterwards, on one laptop:
+
+- Yukti sent its whole table of contents to the log store with every piece of its ledger, and the store grew with
+  the square of the pieces. That most likely filled the store's 50 GB disk, and a gateway that cannot log refuses
+  calls. No disk figure was saved, so this is not proven. A restarted copy of Yukti also needed that store to start.
+- One log line the store never takes could stop a gateway for good.
+- A new decider in Anumati read the whole log before it took over.
+
+All are changed since. With the changes the kinds of failure pass on one laptop, seven containers standing in for the
+machines; `clock_moved` needs real machines. None of it has been repeated on Google. The script now keeps every
+service's log and stops on a lab that is already broken.
 
 Seven rented machines for at most 3.5 hours, in a project that holds nothing else and is deleted afterwards.
 The one called `load` stays up to two hours longer, because it holds the results.
