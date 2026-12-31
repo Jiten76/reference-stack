@@ -24,7 +24,9 @@ import load  # noqa: E402
 
 SECONDS, WARM = float(os.environ.get("STEP_SECONDS", "180")), float(os.environ.get("WARM_SECONDS", "60"))
 HOSTS = failures.HOSTS
-CALLS, EVENTS = (100, 300, 500, 1000, 2000), (500, 1500, 2500, 5000)
+# other rates can be asked for; the limits stay
+CALLS, EVENTS = (tuple(int(x) for x in os.environ.get(name, usual).split(",")) for name, usual in (
+    ("CALL_RATES", "100,300,500,1000,2000"), ("EVENT_RATES", "500,1500,2500,5000")))
 OUT = lab.RUN / f"measure-{time.strftime('%Y%m%dT%H%M%S')}.jsonl"
 
 
@@ -59,15 +61,29 @@ def broken(r: dict) -> list[str]:
     return out
 
 
+def measured(calls: float, events: float, **more: object) -> dict:
+    """One run. If the generator was late it says nothing: it is kept as such and run again, at most twice.
+    How fast the system was plays no part in that."""
+    for left in (2, 1, 0):
+        r = load.once(calls, events, SECONDS)
+        if not left or LATE not in broken(r):
+            return r
+        keep({"calls_per_s": calls, "events_per_s": events, "passed": None, "broke": broken(r), "run_again": True, **more})
+    raise AssertionError
+
+
 def step(calls: float, events: float, times: int = 3, **more: object) -> bool:
-    alone = load.once(calls, events, 10, empty=True)
-    own = max(alone[k]["p99_ms"] for k in ("read", "events") if k in alone)
+    for _ in range(3):  # one hiccup of the load machine is not its limit
+        alone = load.once(calls, events, 10, empty=True)
+        own = max(alone[k]["p99_ms"] for k in ("read", "events") if k in alone)
+        if own <= 50 and alone["generator_late_ms"]["p99"] <= 50:
+            break
     if own > 50 or alone["generator_late_ms"]["p99"] > 50:
         keep({"calls_per_s": calls, "events_per_s": events, "passed": None, **more,
               "broke": [f"the generator alone needs {own} ms: this rate cannot be measured with it"]})
         return False
     load.once(calls, events, WARM)
-    runs = [load.once(calls, events, SECONDS) for _ in range(times)]
+    runs = [measured(calls, events, **more) for _ in range(times)]
     p99 = {k: [r[k]["p99_ms"] for r in runs] for k in ("read", "send", "events") if k in runs[0]}
     spread = {k: round((max(v) - min(v)) / statistics.median(v), 2) for k, v in p99.items()}
     why = sorted({w for r in runs for w in broken(r)})
@@ -82,7 +98,7 @@ def steps() -> None:
     """Again with 1,000, 10,000 and 100,000 agents declared: a lab each, with LAB_AGENTS."""
     best = {}
     for name, rates, pair in (("calls", CALLS, lambda r: (r, 0)), ("events", EVENTS, lambda r: (0, r)),
-                              ("both", tuple(zip(CALLS, (*EVENTS, 10000), strict=True)), lambda r: r)):
+                              ("both", tuple(zip(CALLS, (*EVENTS, 10000), strict=False)), lambda r: r)):
         for rate in rates:
             if not step(*pair(rate), part=name):
                 break  # a higher rate cannot pass if this one does not

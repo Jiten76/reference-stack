@@ -30,6 +30,7 @@ import fleet  # noqa: E402
 import hosts as h  # noqa: E402
 import lab  # noqa: E402
 
+NOT_WHOLE = 3  # exit code: nothing was tested, the lab was already broken
 HOSTS = ("host-1", "host-2", "host-3")
 DBS, COPIES = ("pg1", "pg2", "pg3"), ("yukti-a", "yukti-b", "yukti-c")
 #: agents are used once: 0 to 499 belong to the functional tests, 500 to 999 to load.py
@@ -486,11 +487,23 @@ def whole() -> None:
     fleet.until("three database servers in order", lambda: fleet.leader() and fleet.settled(2), 180)
     fleet.until("commits wait for a standby", lambda: h.psql(lead(), "SHOW synchronous_standby_names"), 60)
     lab.wait_for("all ready", lambda: all(h.ready(c) for c in "abc"), 120)
+    for name, url in lab.GW.items():
+        lab.wait_for(f"gateway {name} takes calls", lambda url=url: lab.HTTP.get(url + "/healthz").status_code == 200, 120)
+
+
+class NotWhole(Exception):
+    """The lab was already broken, so what a failure does to it cannot be tested."""
 
 
 def one(what: Callable[[], dict]) -> dict:
     control = what in CONTROLS
-    whole()
+    try:
+        whole()
+        if not control:
+            for c in "abc":  # it would send everybody's calls to a person, whatever is tested
+                assert not h.gap(c), f"{c} says that its history is incomplete"
+    except (AssertionError, SystemExit, subprocess.SubprocessError, httpx.HTTPError) as exc:
+        raise NotWhole(f"{type(exc).__name__}: {exc}"[:600]) from exc
     traffic = None if control else Traffic()
     start = time.monotonic()
     row: dict = {"failure": what.__name__, "passed": False}
@@ -538,7 +551,11 @@ def main() -> None:
         for what in chosen:
             if what is CONTROLS[1] and r < rounds - 1:
                 continue
-            row = {"round": r + 1, **one(what)}
+            try:
+                row = {"round": r + 1, **one(what)}
+            except NotWhole as exc:
+                print(json.dumps({"round": r + 1, "failure": what.__name__, "passed": None, "not_run": str(exc)}), flush=True)
+                sys.exit(NOT_WHOLE)
             bad += not row["passed"]
             with out.open("a") as f:
                 f.write(json.dumps(row) + "\n")

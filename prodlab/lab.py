@@ -210,7 +210,7 @@ class Agent:
     def __init__(self, keys: Keys, name: str) -> None:
         self.name, self.headers = name, {"Authorization": f"Bearer {keys.token(name)}"}
 
-    def call(self, tool: str, gw: str = "a", **args: str) -> dict[str, Any]:
+    def call(self, tool: str, gw: str = "a", **args: str | int) -> dict[str, Any]:
         """``{"reason": None or why it was stopped, "meta": ...}``"""
         r = HTTP.post(GW[gw] + "/mcp", headers=self.headers, json={
             "jsonrpc": "2.0", "id": 1, "method": "tools/call",
@@ -218,7 +218,9 @@ class Agent:
         doc = r.json()
         found = doc.get("result") or doc.get("error", {}).get("data") or {}
         meta = found.get("_meta") or found
-        return {"reason": meta.get("gateway/reason"), "meta": meta, "raw": doc, "status": r.status_code}
+        # a call the gateway turned away unjudged names no reason; until 2026-12-30 that passed for "it left"
+        reason = meta["gateway/reason"] if "gateway/reason" in meta else f"not judged: {r.status_code} {doc.get('error')}"
+        return {"reason": reason, "meta": meta, "raw": doc, "status": r.status_code}
 
     def send(self, marker: str, gw: str = "a", host: str = OK_HOST) -> dict[str, Any]:
         return self.call("http_get", gw, url=f"https://{host}/{marker}")

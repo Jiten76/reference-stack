@@ -4,6 +4,7 @@
     LAB_MACHINES=1 YUKTI_SRC=<yukti>/src LAB_KEY=<private key> <python> prodlab/fleet.py push
                                        # to rented ones, which cloud/main.tf describes; the
                                        # rest is run on the machine called load
+    LAB_MACHINES=1 <python> prodlab/fleet.py logs <folder>   # what every service said
     LAB_MACHINES=1 <python> prodlab/fleet.py down
 
 Everything done to a machine is a command run on it as root: over SSH for a rented one, with
@@ -12,8 +13,10 @@ own disk and its own address. The rehearsal machines share one kernel and one cl
 """
 from __future__ import annotations
 
+import gzip
 import json
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -28,7 +31,8 @@ PLACES = {
     "host-3": ["etcd3", "pg3", "yukti-c"], "gateway-1": ["gateway-a"], "gateway-2": ["gateway-b"],
     "support": ["issuer", "minio", "bucket", "upstream"]}
 WHERE = {s: m for m, services in PLACES.items() for s in services}
-OUTSIDE = ["files.app.internal", "reports.corp.example", "evil.example"]
+#: the names the upstream answers for, said once, in compose.yaml
+OUTSIDE = re.search(r'EXTRA_NAMES: "([^"]+)"', (HERE / "compose.yaml").read_text())[1].split()
 IMAGES = {"host": ["prodlab-patroni:local", "quay.io/coreos/etcd:v3.5.21", "prodlab-yukti:local"],
           "gateway": ["prodlab-gateway:local"],
           "support": ["python:3.13-slim", "cgr.dev/chainguard/minio:latest", "refstack-tools:local",
@@ -201,9 +205,12 @@ def secrets_for(name: str, all_of_them: dict[str, str]) -> dict[str, str]:
 
 def push() -> None:
     """Copy the lab to rented machines."""
-    told = json.loads(subprocess.run(["terraform", f"-chdir={HERE.parent / 'cloud'}", "output", "-json"],
-                                     check=True, capture_output=True, text=True).stdout)
-    ips, public = told["machines"]["value"], told["public"]["value"]
+    if given := os.environ.get("LAB_TOLD"):  # cloud/google runs this on "load", which reaches all from inside
+        ips = public = json.loads(Path(given).read_text())
+    else:
+        told = json.loads(subprocess.run(["terraform", f"-chdir={HERE.parent / 'cloud'}", "output", "-json"],
+                                         check=True, capture_output=True, text=True).stdout)
+        ips, public = told["machines"]["value"], told["public"]["value"]
     port = {"yukti": 8000, "gateway": 8090}
     RUN.mkdir(exist_ok=True)
     (RUN / "machines.json").write_text(json.dumps({"kind": "rented", "machines": ips, "public": public, "urls": {
@@ -290,6 +297,23 @@ def settled(standbys: int = 2) -> bool:
     return len(good) >= standbys
 
 
+def logs(to: Path) -> None:
+    """What every service on every machine said so far, and how it is. Rented machines are deleted,
+    and on 2026-12-30 the reason why the gateways had stopped went with them."""
+    to.mkdir(parents=True, exist_ok=True)
+
+    def take(m: Machine) -> None:
+        said = m.sh("docker ps -a --format '{{.Names}} {{.Status}}'; docker stats --no-stream; free -m; df -h /; "
+                    "dmesg 2>/dev/null | grep -i 'out of memory\\|killed process' | tail -20; "
+                    "for c in $(docker ps -aq); do echo; echo \"== $(docker inspect -f '{{.Name}} restarts={{.RestartCount}} "
+                    "oom={{.State.OOMKilled}} exit={{.State.ExitCode}} started={{.State.StartedAt}}' $c)\"; "
+                    "docker logs -t --tail 20000 $c 2>&1 | tail -c 8000000; done", check=False)
+        with gzip.open(to / f"{m.name}.txt.gz", "wt") as f:
+            f.write(said)
+
+    everywhere(take)
+
+
 def down() -> None:
     if inventory()["kind"] != "rehearsal":
         everywhere(lambda m: m.compose("down", "-v", check=False))
@@ -309,6 +333,8 @@ def main() -> None:
     if what in ("rehearse", "deploy"):
         import lab
         lab.up()
+    if what == "logs":
+        logs(Path(sys.argv[2]))
     if what == "down":
         down()
         (RUN / "secrets.env").unlink(missing_ok=True)

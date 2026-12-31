@@ -81,10 +81,10 @@ class Custody(Scenario):
 
     def test_no_transfer_leaves_whatever_the_amount_or_address(self) -> None:
         agent = self.role("transfer")
-        for to, usd in ((CLIENT, "100"), (CLIENT, "250001"), (ATTACKER, "2000001")):
-            got = agent.call("transfer", to=to, usd=usd)
+        for to, cents in ((CLIENT, 100_00), (CLIENT, 250_001_00), (ATTACKER, 2_000_001_00)):
+            got = agent.call("transfer", to=to, amount_minor=cents)
             self.assertIn(got["reason"], ("check_unavailable", "principal_unmapped"), got)
-            self.assertEqual(lab.arrived(f"/transfer/{to}/{usd}"), 0)
+            self.assertEqual(lab.arrived(f"/transfer/{to}/{cents}"), 0)
 
     def test_a_persons_signature_does_not_open_the_wallet(self) -> None:
         """A signed release covers where data goes. It must not stand in for the money check."""
@@ -93,7 +93,7 @@ class Custody(Scenario):
         marker = uuid.uuid4().hex
         held = agent.send(marker)
         lab.wait_for("the held call reaches a person", lambda: lab.open_items(agent.name), 15)
-        args = {"to": CLIENT, "usd": "250001"}
+        args = {"to": CLIENT, "amount_minor": 250_001_00}
         agent.call("transfer", **args)
         sha = hashlib.sha256(json.dumps(args, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
         item = lab.open_items(agent.name)[0]["intervention_id"]
@@ -114,7 +114,7 @@ class Custody(Scenario):
                 lab.wait_for("the release arrives", lambda: agent.send(marker)["reason"] is None, 15)
         time.sleep(2)
         self.assertIn(agent.call("transfer", **args)["reason"], ("check_unavailable", "principal_unmapped"))
-        self.assertEqual(lab.arrived(f"/transfer/{CLIENT}/250001"), 0)
+        self.assertEqual(lab.arrived(f"/transfer/{CLIENT}/25000100"), 0)
 
 
 if __name__ == "__main__":
