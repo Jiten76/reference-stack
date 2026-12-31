@@ -61,6 +61,10 @@
       "from": {"market": "market", "side": "side", "quantity": "qty"},
       "amount_minor": ["qty", "price_minor"],
       "idempotency_field": "client_order_id",
+      "asked_as": [
+        "{side} {qty} [contracts|shares|units] [of] {market} [at|@|at a limit of|limit|with a limit of] {price_minor} [each|apiece|per contract|per share|per unit|or better]",
+        "(place|submit) [an|a|me an|me a] [limit] order to {side} {qty} [contracts|shares|units] [of] {market} [at|@|at a limit of|limit|with a limit of] {price_minor} [each|apiece|per contract|per share|per unit|or better]"
+      ],
       "lookup": {
         "path": "/orders?client_order_id={id}", "list": "orders", "reference": "order_id", "final_after_s": 45,
         "fields": {"market": "market", "side": "side", "qty": "qty", "price_minor": "price_minor"}
@@ -81,7 +85,8 @@
       "from": {"payee": "payee"},
       "amount_minor": ["amount_minor"],
       "idempotency_field": "client_order_id",
-      "same_id_is_one_payment_s": 86400
+      "same_id_is_one_payment_s": 86400,
+      "permission_is_the_request": true
     },
     "origin": {"asked_by": ["pay", "transfer", "settle"], "decides": ["payee"], "ignored": ["amount_minor"]},
     "description": "Pay one bill by bank transfer, amount in cents. Needs the permission that the bills desk signed for this bill in _meta anumati/grant, and a key for this one payment in _meta anumati/idempotency-key."

@@ -27,22 +27,50 @@ services:
     command: []
     environment:
       ANUMATI_DESK_TOKEN: ${ANUMATI_DESK_TOKEN}
-      ANUMATI_CLERK_TOKENS: clerk=${ANUMATI_CLERK_TOKEN}
-      ANUMATI_PERSON_TOKENS: person=${ANUMATI_PERSON_TOKEN}
+      ANUMATI_CLERK_TOKENS: clerk=${ANUMATI_CLERK_TOKEN},second=${ANUMATI_SECOND_CLERK_TOKEN},drill=${ANUMATI_DRILL_CLERK_TOKEN}
+      ANUMATI_PERSON_TOKENS: person=${ANUMATI_PERSON_TOKEN},other=${ANUMATI_OTHER_PERSON_TOKEN}
+      ANUMATI_BANK_TOKEN: ${BANK_READ_TOKEN}
+      ANUMATI_ALARM_TOKEN: ${ANUMATI_DESK_ALARM_TOKEN}
       DESK_MORE: ${DESK_MORE-}
+    networks: [control, edge]
     ports: ["127.0.0.1:18098:8098"]
     volumes: ["${ANUMATI_SRC:?}:/app/src:ro", "./.run/theft/grants:/grants:ro", "bills:/data"]
     restart: on-failure
-  # reads two lists and may have a permission withdrawn. It cannot pay, and cannot allow a payment
+  # alarms wait here for a person, and go on to the next one if nobody answers
+  cases:
+    <<: *anumati
+    profiles: [watch]
+    command: ["python", "-m", "anumati.cases", "--file", "/data/cases.jsonl", "--answer-within-s", "10", "--watcher-within-s", "20"]
+    environment:
+      ANUMATI_ALARM_TOKENS: watch=${ANUMATI_ALARM_TOKEN},desk=${ANUMATI_DESK_ALARM_TOKEN}
+      ANUMATI_PERSON_TOKENS: person=${ANUMATI_PERSON_TOKEN},other=${ANUMATI_OTHER_PERSON_TOKEN}
+      ANUMATI_DRILL_TOKENS: drill=${ANUMATI_DRILL_TOKEN}
+    ports: ["127.0.0.1:18099:8099"]
+    volumes: ["${ANUMATI_SRC:?}:/app/src:ro", "cases:/data"]
+    restart: on-failure
+  # the daily planted cases. It asks Anumati directly, for a venue that does not exist
+  drill:
+    <<: *anumati
+    profiles: [drill]
+    command: ["python", "-m", "anumati.drill", "--region", "r01", "--grants", "/grants/drill.json", "--decider", "http://decider-1:8095", "--cases", "http://cases:8099",
+              "--desk", "http://bills:8098", "--bank", "http://upstream:8081", "--planted", "/out/planted.json", "--wait-s", "15", "--clock-s", "25"]
+    environment:
+      ANUMATI_GATEWAY_TOKEN: ${ANUMATI_GATEWAY_TOKEN}
+      ANUMATI_DRILL_TOKEN: ${ANUMATI_DRILL_TOKEN}
+      ANUMATI_DRILL_CLERK_TOKEN: ${ANUMATI_DRILL_CLERK_TOKEN}
+      ANUMATI_ALARM_TOKEN: ${ANUMATI_ALARM_TOKEN}
+      ANUMATI_BANK_TOKEN: ${BANK_READ_TOKEN}
+    networks: [control, edge]
+    volumes: ["${ANUMATI_SRC:?}:/app/src:ro", "./.run/theft/grants:/grants:ro", "./.run/theft/out:/out"]
+  # reads two lists. It cannot pay, cannot allow a payment and cannot stop one
   watch:
     <<: *anumati
     profiles: [watch]
-    entrypoint: ["sh", "-c", "exec python -m anumati.payment_watch --log /decider/r01.log --bank http://upstream:8081 --alarms /out/alarms.jsonl --blind-after-s 10 $WATCH_MORE"]
+    entrypoint: ["sh", "-c", "exec python -m anumati.payment_watch --log /decider/r01.log --bank http://upstream:8081 --alarms /out/alarms.jsonl --blind-after-s 10 --cases http://cases:8099 --planted /out/planted.json"]
     command: []
     environment:
       ANUMATI_BANK_TOKEN: ${BANK_READ_TOKEN}
-      ANUMATI_OPERATOR_TOKEN: ${ANUMATI_OPERATOR_TOKEN}
-      WATCH_MORE: ${WATCH_MORE-}
+      ANUMATI_ALARM_TOKEN: ${ANUMATI_ALARM_TOKEN}
     networks: [control, edge]
     volumes: ["${ANUMATI_SRC:?}:/app/src:ro", "decider:/decider:ro", "./.run/theft/out:/out"]
     restart: on-failure
@@ -59,6 +87,7 @@ services:
     networks: {edge: {aliases: [bank.sandbox.internal]}}
 
 volumes:
+  cases:
   authority:
   decider:
   bills:

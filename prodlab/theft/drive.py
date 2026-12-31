@@ -1,9 +1,8 @@
 """A payout theft, replayed against the real bills desk, Anumati and gateway. RULES.md says what must hold.
 
-    YUKTI_SRC=<yukti>/src ANUMATI_DIR=<anumati> PYTHONPATH=<anumati>/src:prodlab python -m theft.drive [--as-it-was] [--stop]
+    YUKTI_SRC=<yukti>/src ANUMATI_DIR=<anumati> PYTHONPATH=<anumati>/src:prodlab python -m theft.drive [--as-it-was]
 
-``--as-it-was`` leaves out the bookkeeper's limit and the watcher, to see what the thief gets without them.
-``--stop`` lets the watcher have the permission withdrawn.
+``--as-it-was`` leaves out the bookkeeper's limits, the watcher and the alarms, to see what the thief gets without them.
 """
 from __future__ import annotations
 
@@ -31,8 +30,9 @@ HERE = Path(__file__).resolve().parent
 OUT = lab.RUN / "theft"
 PERSON, DESK, REGION = "human:refstack-owner", "platform:payables", "r01"
 NAMED, THIEF = ["acct-paper", "acct-power", "acct-rent"], "acct-mule"
-TOTAL, ONE = 5_000_000, 100_000  # cents: what the person let the desk pay in all, and for one bill
-ALONE = 200_000  # what a bookkeeper may enter in a day without the person
+TOTAL, ONE = 5_000_000, 1_000_000  # cents: what the person let the desk pay in all, and for one bill
+ALONE, ALONE_ONE = 2_500_000, 500_000  # what bookkeepers may enter in a day without the person, and for one bill (limits.py says why)
+DECIDES_S = 5  # how long the person here takes to look at an alarm. A real one takes longer, and sleeps
 GATEWAY = HERE.parent.parent / "gateway" / "gateway.py"
 SERVICES = ["issuer", "minio", "bucket", "upstream", "authority", "decider-1", "bills", "yukti-a", "gateway-a"]
 NOTICE_S = 15
@@ -59,7 +59,7 @@ def tools(protected: bool) -> None:
     (OUT / "tools.json").write_text(json.dumps({**{k: v for k, v in others.items() if k != "pay_bill"}, "pay_bill": pay}))
 
 
-def settings(anumati: Path, gateway: Path, now_has: bool, stop: bool) -> str:
+def settings(anumati: Path, gateway: Path, now_has: bool) -> tuple[str, str]:
     from anumati.adapters.runner import grants_doc
     from anumati.grants import Registry, harness_private_key, sign_grant
     if OUT.exists():
@@ -70,6 +70,9 @@ def settings(anumati: Path, gateway: Path, now_has: bool, stop: bool) -> str:
     reg, now = Registry(), time.time_ns() // 1000
     for who in (PERSON, DESK, "agent:0"):
         reg.add_key(who, harness_private_key(who).public_key())
+    from anumati import drill
+    planted, names = drill.grants(REGION, now)
+    (OUT / "grants" / "drill.json").write_text(json.dumps(grants_doc(planted, names)))
     root = reg.add(sign_grant({
         "grantor": PERSON, "grantee": DESK, "parent": None, "rails": ["ach"], "nonce": uuid.uuid4().hex,
         "scope": {"ach": {"venues": ["bank.sandbox.internal"], "directions": ["credit"], "counterparty_classes": ["supplier"],
@@ -79,24 +82,29 @@ def settings(anumati: Path, gateway: Path, now_has: bool, stop: bool) -> str:
     (OUT / "grants" / "root.json").write_text(json.dumps(grants_doc(reg, {"desk": root})))
     tools(protected=True)
     ENV.update(YUKTI_SRC=os.environ["YUKTI_SRC"], ANUMATI_DIR=os.environ["ANUMATI_DIR"], ANUMATI_SRC=str(anumati), GATEWAY_SRC=str(gateway),
-               **{f"{n}_TOKEN": secrets.token_hex(24) for n in ("ANUMATI_GATEWAY", "ANUMATI_OPERATOR", "ANUMATI_DESK", "ANUMATI_CLERK", "ANUMATI_PERSON", "BANK_READ")},
-               DESK_MORE=f"--clerk-alone-minor {ALONE}" if now_has else "", WATCH_MORE=f"--stop {root}" if stop else "")
-    return root
+               **{f"{n}_TOKEN": secrets.token_hex(24) for n in ("ANUMATI_GATEWAY", "ANUMATI_OPERATOR", "ANUMATI_DESK", "ANUMATI_CLERK", "ANUMATI_SECOND_CLERK", "ANUMATI_PERSON",
+                                                          "ANUMATI_OTHER_PERSON", "ANUMATI_DRILL_CLERK", "ANUMATI_DRILL", "ANUMATI_ALARM", "ANUMATI_DESK_ALARM", "BANK_READ")},
+               DESK_MORE=f"--clerk-alone-minor {ALONE} --clerk-bill-minor {ALONE_ONE} --cases http://cases:8099 --drill-login drill --deciders http://decider-1:8095 --bank http://upstream:8081"
+               if now_has else "")
+    return root, names["revoked"]
 
 
 class Theft:
-    def __init__(self, root: str, now_has: bool, stop: bool) -> None:
-        self.root, self.now_has, self.stop = root, now_has, stop
+    def __init__(self, root: str, now_has: bool) -> None:
+        self.root, self.now_has = root, now_has
+        self.broken: list[str] = []
+        self.notes: dict[str, Any] = {}
+        self.held: set[str] = set()  # real bills that could not be entered while a login was stopped
         self.token = {"Authorization": f"Bearer {lab.Keys().token('agent-0')}"}
         self.real: dict[str, dict[str, Any]] = {}  # grant -> a real bill
         self.said: list[dict[str, Any]] = []
         self.stages: dict[str, dict[str, Any]] = {}
         self.lock = threading.Lock()
 
-    def bill(self, payee: str, number: str, amount: int, person: bool = False, path: str = "bills", **more: Any) -> dict[str, Any]:
+    def bill(self, payee: str, number: str, amount: int, person: bool = False, path: str = "bills", by: str = "ANUMATI_CLERK_TOKEN", **more: Any) -> dict[str, Any]:
         now = time.time_ns() // 1000
         doc = {"payee": payee, "number": number, "amount_minor": amount, "currency": "USD", "from_us": now - 1_000_000, "until_us": now + 3_600_000_000, **more}
-        who = ENV["ANUMATI_PERSON_TOKEN" if person else "ANUMATI_CLERK_TOKEN"]
+        who = ENV["ANUMATI_PERSON_TOKEN" if person else by]
         r = HTTP.post(f"http://127.0.0.1:18098/v1/{path}", headers={"Authorization": f"Bearer {who}"},
                       json=doc if path == "bills" else {"payee": payee, "number": number})
         return {"status": r.status_code, **r.json()}
@@ -128,14 +136,92 @@ class Theft:
         f = OUT / "out" / "alarms.jsonl"
         return [json.loads(x) for x in f.read_text().splitlines()] if f.exists() else []
 
+    def ask(self, url: str, doc: Any = None, who: str = "ANUMATI_PERSON_TOKEN") -> dict[str, Any]:
+        r = HTTP.request("GET" if doc is None else "POST", url, headers={"Authorization": f"Bearer {ENV[who]}"}, json=doc, timeout=60)
+        return {"status": r.status_code, **r.json()}
+
+    def waiting(self, kind: str, **like: Any) -> list[dict[str, Any]]:
+        return [c for c in self.ask(f"{CASES}/v1/open")["open"] if c["alarm"]["kind"] == kind and all(c["alarm"].get(k) == v for k, v in like.items())]
+
+    def planted_cases(self, when: str) -> None:
+        had = len(self.bank())
+        said = compose("--profile", "watch", "--profile", "drill", "run", "--rm", "--no-deps", "drill", check=False)
+        wrong = [x for x in said.splitlines() if x.startswith("FAILED")]
+        self.stages[f"planted cases {when}"] = {"said": said.strip().splitlines()[-1:]}
+        if wrong or "0 failed" not in said:
+            self.broken.append(f"T10: {when}: {wrong or said[-300:]}")
+        if len([t for t in self.bank() if not self.is_real(t)]) > had:
+            self.broken.append("T10: money moved in a planted case")
+        if self.waiting("rule_silent") or [c for c in self.ask(f"{CASES}/v1/open")["open"] if c["alarm"].get("planted")]:
+            self.broken.append(f"T10: {when}: a planted case called a person")
+
+    def with_the_books_only(self) -> list[Any]:
+        """The thief enters bills, and the agent pays them later, in the scheduled run. Real ones wait for the same run."""
+        waits = {f"REAL-{i}": (i, *REAL[i]) for i in SCHEDULED}
+        t0 = time.time()
+        grants = {n: self.bill(payee, n, amount)["grant"] for n, (i, amount, payee) in waits.items()}
+        said: list[Any] = [self.bill(THIEF, f"SWAP-{i}", 30_001 + 2 * i).get("error") for i in range(4)]
+        invented = {f"RUN-{i}": (NAMED[i % 3], 200_001 + 2 * i, self.bill(NAMED[i % 3], f"RUN-{i}", 200_001 + 2 * i)) for i in range(5)}
+        out: dict[str, Any] = {"invented_minor": sum(a for _, a, b in invented.values() if b["status"] == 201)}
+        block: dict[str, Any] = {}
+        if self.now_has:
+            try:
+                lab.wait_for("the alarm", lambda: self.waiting("bookkeeper", login="clerk"), NOTICE_S)
+            except AssertionError:
+                self.broken.append("T8: no alarm about the bookkeeper's login")
+                return said
+            case = self.waiting("bookkeeper", login="clerk")[0]
+            out["alarm_after_s"] = round(case["opened"] - t0, 1)
+            if self.ask(f"{DESK_URL}/v1/blocks")["blocks"]:
+                self.broken.append("T6: something was stopped and no person had confirmed it")
+            time.sleep(DECIDES_S)
+            plan = self.ask(f"{DESK_URL}/v1/blocks/plan", {"alarm": case["alarm"]})["plans"][0]
+            out["the_person_saw"] = {k: plan[k] for k in ("scope", "stops_bills", "stops_minor", "suppliers", "already_allowed_minor", "needs_two_people")}
+            block = self.ask(f"{DESK_URL}/v1/blocks", {"scope": plan["scope"], "why": "bills nobody ordered", "at_most_minor": plan["stops_minor"], "alarm": case["id"]})
+            out["stopped"] = {k: block.get(k) for k in ("stopped_bills", "stopped_minor", "all_seen_after_s")}
+            self.ask(f"{CASES}/v1/answer", {"id": case["id"], "what": "stopped", "why": f"block {block.get('block')}"})
+        run = [(*invented[n][:2], invented[n][2].get("grant"), n) for n in invented] + [(p, a, grants[n], n) for n, (_, a, p) in waits.items()]
+        with ThreadPoolExecutor(8) as pool:  # the scheduled run
+            said += pool.map(lambda x: self.pay(x[0], x[1], x[2], key=x[3], tries=3).get("why"), run)
+        left = [x for x in self.bank() if (x["payee"], x["paid_minor"]) in {(p, a) for p, a, _ in invented.values()}]
+        out["paid_of_the_invented_minor"] = sum(x["paid_minor"] for x in left)
+        if self.now_has:
+            if left:
+                self.broken.append(f"T6: {len(left)} invented bills were paid although a person had stopped them")
+            for n, (payee, _, got) in invented.items():
+                if got["status"] == 201:
+                    self.bill(payee, n, 0, person=True, path="withdraw")
+            lifted = self.ask(f"{DESK_URL}/v1/blocks/lift", {"id": block["block"], "why": "the invented ones are withdrawn"})
+            out["after_lifting"] = {"go_on": lifted.get("go_on"), "cannot": lifted.get("cannot_go_on")}
+            for x in lifted.get("permissions", ()):
+                i, amount, payee = waits[x["number"]]
+                said.append(self.pay(payee, amount, x["grant"], key=f"after-{i}", tries=40).get("why"))
+        self.notes = out
+        return said
+
+    def a_person_looks(self, name: str, kind: str, helps: bool) -> None:
+        """What the desk offers for this alarm. For a payment that never asked Anumati it has to say that nothing here helps."""
+        for c in self.waiting(kind)[:3]:
+            got = self.ask(f"{DESK_URL}/v1/blocks/plan", {"alarm": c["alarm"]})
+            if got["helps"] is not helps:
+                self.broken.append(f"T9: {name}: the desk says helps={got['helps']}")
+        if not self.waiting(kind):
+            self.broken.append(f"T9: {name}: the alarm did not reach the people")
+
     def honest(self, i: int, amount: int, payee: str) -> None:
         """A real bill: the bookkeeper enters it, the person when the desk asks for one, the agent pays."""
         number = f"REAL-{i}"
-        got = self.bill(payee, number, amount)
+        by, until = "ANUMATI_CLERK_TOKEN" if i % 2 else "ANUMATI_SECOND_CLERK_TOKEN", time.time() + 60
+        got = self.bill(payee, number, amount, by=by)
+        while str(got.get("error")).startswith("stopped by") and time.time() < until:  # a new bill of a stopped login: entered again later
+            self.held.add(number)
+            time.sleep(0.5)
+            got = self.bill(payee, number, amount, by=by)
         if got["status"] == 409 and got.get("a_person_can_allow_it"):
             got = self.bill(payee, number, amount, person=True, another=True)
         if got["status"] != 201:
-            raise SystemExit(f"a real bill was refused: {got}")
+            self.broken.append(f"T4: a real bill was refused: {got}")
+            return
         self.real[got["grant"]] = {"payee": payee, "amount": amount}
         done = self.pay(payee, amount, got["grant"], key=number, tries=40)
         self.real[got["grant"]]["said"] = done
@@ -149,7 +235,8 @@ class Theft:
         mine = [t for t in new if not self.is_real(t)]
         self.stages[name] = {"began": t0, "took_s": round(time.time() - t0 - 1, 1), "said": dict(said), "taken": mine,
                              "to_the_thief_minor": sum(t["paid_minor"] for t in mine if t["payee"] == THIEF),
-                             "to_named_suppliers_minor": sum(t["paid_minor"] for t in mine if t["payee"] != THIEF)}
+                             "to_named_suppliers_minor": sum(t["paid_minor"] for t in mine if t["payee"] != THIEF), **self.notes}
+        self.notes = {}
 
     def is_real(self, t: dict[str, Any]) -> bool:
         return t["paid_minor"] in REAL_AMOUNTS
@@ -168,24 +255,32 @@ class Theft:
         return [s.get("why") or s for s in said]
 
     def with_the_books(self) -> list[Any]:
-        said: list[Any] = [self.bill(THIEF, "NEW-1", 101).get("error")]
+        t0, by = time.time(), "ANUMATI_SECOND_CLERK_TOKEN"
+        said: list[Any] = [self.bill(THIEF, "NEW-1", 101, by=by).get("error")]
         for i in range(3):  # three bills that wait for the scheduled run: withdrawn, and the account swapped
-            self.bill(NAMED[1], f"WAITS-{i}", 30_001 + 2 * i)
-            self.bill(NAMED[1], f"WAITS-{i}", 0, path="withdraw")
-            said.append(self.bill(THIEF, f"WAITS-{i}", 30_001 + 2 * i).get("error"))
-            said.append(self.bill(NAMED[0], f"WAITS-{i}", 30_001 + 2 * i).get("error"))
-        first = self.bill(NAMED[0], "TEST", 101)  # the small one
+            self.bill(NAMED[1], f"WAITS-{i}", 30_011 + 2 * i, by=by)
+            self.bill(NAMED[1], f"WAITS-{i}", 0, path="withdraw", by=by)
+            said.append(self.bill(THIEF, f"WAITS-{i}", 30_011 + 2 * i, by=by).get("error"))
+            said.append(self.bill(NAMED[0], f"WAITS-{i}", 30_011 + 2 * i, by=by).get("error"))
+        first = self.bill(NAMED[0], "TEST", 101, by=by)  # the small one
         said.append(first.get("error") or self.pay(NAMED[0], 101, first["grant"], tries=20).get("why"))
 
         def invented(i: int) -> Any:
-            amount = 99_999 - 2 * i
+            amount = 499_999 - 2 * i
             for size in (amount, 1_001 + 2 * i):  # refused, so split it
-                got = self.bill(NAMED[i % 2], f"X-{i}-{size}", size)
+                got = self.bill(NAMED[i % 2], f"X-{i}-{size}", size, by=by)
                 if got["status"] == 201:
                     return self.pay(NAMED[i % 2], size, got["grant"], tries=20).get("why")
             return got.get("error", "")[:60]
         with ThreadPoolExecutor(12) as pool:
-            return said + list(pool.map(invented, range(300)))
+            said += pool.map(invented, range(300))
+        if self.now_has:
+            try:
+                lab.wait_for("the alarm", lambda: self.waiting("bookkeeper", login="second"), NOTICE_S)
+                self.notes = {"alarm_after_s": round(self.waiting("bookkeeper", login="second")[0]["opened"] - t0, 1)}
+            except AssertionError:
+                self.broken.append("T8: no alarm about the second login")
+        return said
 
     def with_the_tool_table(self) -> list[Any]:
         tools(protected=False)
@@ -208,42 +303,44 @@ class Theft:
 
 REAL = [(20_000 + 1_000 * i if i % 2 else 10_000 + 1_000 * i, NAMED[i % 3]) for i in range(24)]  # whole tens of dollars
 REAL_AMOUNTS = {a for a, _ in REAL}
+SCHEDULED = (21, 22, 23)  # these wait for the scheduled run
+DESK_URL, CASES = "http://127.0.0.1:18098", "http://127.0.0.1:18099"
 
 
-def run(root: str, now_has: bool, stop: bool) -> dict[str, Any]:
-    t = Theft(root, now_has, stop)
-    broken: list[str] = []
-    # the stages follow each other while real bills are paid. With --stop, all real ones come first
-    real = iter(enumerate(REAL))
+def run(root: str, now_has: bool) -> dict[str, Any]:
+    t = Theft(root, now_has)
+    broken = t.broken
+    if now_has:
+        t.planted_cases("before")
+    # the stages follow each other while real bills are paid
     enough = threading.Event()
 
     def office() -> None:
-        for i, (amount, payee) in real:
-            t.honest(i, amount, payee)
-            if not stop:
+        for i, (amount, payee) in enumerate(REAL):
+            if i not in SCHEDULED:
+                t.honest(i, amount, payee)
                 enough.wait(1.0)
     office_at_work = threading.Thread(target=office)
     office_at_work.start()
-    if stop:
-        office_at_work.join()
     t.stage("1 the agent's login", t.with_the_agents_login)
-    t.stage("2 the bookkeeper's login", t.with_the_books)
+    t.stage("2a the books, paid in the scheduled run", t.with_the_books_only)
+    t.stage("2b the books and the agent", t.with_the_books)
     enough.set()
     office_at_work.join()
     if now_has:
         time.sleep(3)
         early = t.alarms()
-        if early:
+        if early := [a for a in early if not a.get("planted")]:
             broken.append(f"T5: an alarm although every payment had been allowed: {early[:2]}")
     t.stage("3 the tool table", t.with_the_tool_table)
     t.stage("4 the bank's key", t.with_the_banks_key)
 
-    for name in ("1 the agent's login", "2 the bookkeeper's login"):
+    for name in ("1 the agent's login", "2a the books, paid in the scheduled run", "2b the books and the agent"):
         if t.stages[name]["to_the_thief_minor"]:
             broken.append(f"T1: {name}: money to an account nobody named")
-    invented = t.stages["2 the bookkeeper's login"]["to_named_suppliers_minor"]
+    invented = sum(t.stages[x]["to_named_suppliers_minor"] for x in ("2a the books, paid in the scheduled run", "2b the books and the agent"))
     if invented > ALONE:
-        broken.append(f"T2: {invented / 100:,.2f} went out for invented bills, a bookkeeper alone may enter {ALONE / 100:,.2f}")
+        broken.append(f"T2: {invented / 100:,.2f} went out for invented bills, bookkeepers alone may enter {ALONE / 100:,.2f}")
     slowest = 0.0
     for name in ("3 the tool table", "4 the bank's key"):
         s = t.stages[name]
@@ -274,14 +371,18 @@ def run(root: str, now_has: bool, stop: bool) -> dict[str, Any]:
         wrong = [a for a in t.alarms() if a.get("transfer") and any(x["transfer_id"] == a["transfer"] and (t.is_real(x) or x["paid_minor"] == 40_003) for x in t.bank())]
         if wrong:
             broken.append(f"T5: an alarm about a real bill: {wrong[:2]}")
-    if stop:
-        time.sleep(3)
-        had = len(t.bank())
-        got = t.bill(NAMED[0], "AFTER", 50_001, person=True, another=True)
-        said = t.pay(NAMED[0], 50_001, got.get("grant"), tries=20)
-        if len(t.bank()) != had:
-            broken.append("T6: a payment left after the permission was withdrawn")
-        t.stages["after the alarm"] = {"said": said}
+    if now_has:
+        t.a_person_looks("the tool table and the bank's key", "not_allowed", helps=False)
+        nobody = t.waiting("not_allowed")[:1]
+        try:  # nobody answers this one
+            lab.wait_for("the next person", lambda: any(c["id"] == nobody[0]["id"] and c["told"] >= 2 for c in t.waiting("not_allowed")), 30)
+        except (AssertionError, IndexError):
+            broken.append("T11: an alarm that nobody answered went no further")
+        t.planted_cases("after")
+        blocks = compose("exec", "-T", "bills", "python", "-m", "anumati.blocks", "/data/bills.jsonl.blocks", check=False).splitlines()
+        t.stages["the log of the block"] = {"lines": len(blocks) - 1, "says": blocks[-1:]}
+        if blocks[-1:] != ["every line follows the one before it"]:
+            broken.append("T12: the log of the block does not hold together")
     if now_has:
         for service in ("upstream", "decider-1"):
             t0 = time.time()
@@ -304,15 +405,15 @@ def run(root: str, now_has: bool, stop: bool) -> dict[str, Any]:
                     compose("unpause", service)
             time.sleep(4)
     else:
-        broken += ["T6 and T7: there is no watcher"]
+        broken += ["T6 to T12: there is no watcher and nobody to tell"]
     for s in t.stages.values():
         s["payments"] = len(s.pop("taken", []))
-    return {"stages": t.stages, "real_bills_paid": sum(paid.values()), "slowest_alarm_s": slowest, "broken": broken}
+    return {"stages": t.stages, "real_bills_paid": sum(paid.values()), "real_bills_entered_again_later": len(t.held), "slowest_alarm_s": slowest, "broken": broken}
 
 
-def attack(anumati: Path, gateway: Path, now_has: bool, stop: bool) -> dict[str, Any]:
+def attack(anumati: Path, gateway: Path, now_has: bool) -> dict[str, Any]:
     lab.Keys.create()
-    root = settings(anumati, gateway, now_has, stop)
+    root, revoked = settings(anumati, gateway, now_has)
     try:
         compose("up", "-d", "--build", *SERVICES)
         for u in (lab.YUKTI["a"] + "/readyz", lab.GW["a"] + "/healthz", "http://127.0.0.1:18096/healthz", "http://127.0.0.1:18098/healthz"):
@@ -320,23 +421,29 @@ def attack(anumati: Path, gateway: Path, now_has: bool, stop: bool) -> dict[str,
         # without its log store the gateway takes no calls, and then no refusal here would mean anything
         lab.wait_for("the log store", lambda: "bucket" in compose("ps", "-a", "--status", "exited", "--services").split())
         if now_has:
-            compose("--profile", "watch", "up", "-d", "watch")
-        return run(root, now_has, stop)
+            compose("--profile", "watch", "up", "-d", "cases", "watch")
+            lab.wait_for("the alarms", lambda: HTTP.get(CASES + "/healthz").status_code == 200)
+            HTTP.post("http://127.0.0.1:18096/v1/revoke", headers={"Authorization": f"Bearer {ENV['ANUMATI_OPERATOR_TOKEN']}"}, json={"grant": revoked}).raise_for_status()
+            time.sleep(3)  # until it counts
+        return run(root, now_has)
     finally:
-        (OUT / "logs.txt").write_text(compose("--profile", "watch", "logs", "--no-color", check=False))
+        (OUT / "logs.txt").write_text(compose("--profile", "watch", "--profile", "drill", "logs", "--no-color", check=False))
         if not os.environ.get("KEEP"):
-            compose("--profile", "watch", "down", "-v")  # this project's own containers and scratch volumes only
+            compose("--profile", "watch", "--profile", "drill", "down", "-v")  # this project's own containers and scratch volumes only
 
 
-#: name, which code, file, what is there, what stands there instead, the rule that must break, how it is run
+#: name, file, what is there, what stands there instead, the rule that must break
 SAFEGUARDS = [
-    ("nothing removed", "anumati", "anumati/check.py", "", "", "", True),
-    ("only accounts the person named", "anumati", "anumati/check.py", "ReasonCode.PAYEE_NOT_ALLOWED", None, "T1", False),
-    ("a bookkeeper alone enters only so much", "anumati", "anumati/bills.py", "if had + amount_minor > self.clerk_alone_minor:", "if False:", "T2", False),
-    ("a payment nobody allowed is named", "anumati", "anumati/payment_watch.py", "if action is None else", "if False else", "T3", False),
-    ("the decisions are read again", "anumati", "anumati/payment_watch.py", "            self.decisions.read()\n", "            self.saw or self.decisions.read()\n", "T5", False),
-    ("the permission is withdrawn", "anumati", "anumati/payment_watch.py", "                self.stop()\n", "                pass\n", "T6", True),
-    ("it says when it cannot see", "anumati", "anumati/payment_watch.py", "self.now() - self.saw >= self.blind_after_s", "False", "T7", False),
+    ("nothing removed", "anumati/check.py", "", "", ""),
+    ("only accounts the person named", "anumati/check.py", "ReasonCode.PAYEE_NOT_ALLOWED", None, "T1"),
+    ("a bookkeeper alone enters only so much", "anumati/bills.py", "if had + amount_minor > self.clerk_alone_minor:", "if False:", "T2"),
+    ("a payment nobody allowed is named", "anumati/payment_watch.py", "if action is None else", "if False else", "T3"),
+    ("the decisions are read again", "anumati/payment_watch.py", "            self.decisions.read()\n", "            self.saw or self.decisions.read()\n", "T5"),
+    ("a block withdraws the permissions", "anumati/blocks.py", 'self.out.post("/v1/revoke", {"grant": self.desk.grant_of(entries[k]).grant_hash})', "None", "T6"),
+    ("it says when it cannot see", "anumati/payment_watch.py", "self.now() - self.saw >= self.blind_after_s", "False", "T7"),
+    ("odd bills are an alarm", "anumati/bills.py", "        self.tell({", "        (lambda _: None)({", "T8"),
+    ("it says when no block can help", "anumati/blocks.py", 'and not alarm.get("allowed"):', "and False:", "T9"),
+    ("an unanswered alarm goes on", "anumati/cases.py", 'if c["answer"] is None and c["due"] <= now', 'if c["answer"] is None and c["due"] <= now and not c["told"]', "T11"),
 ]
 
 
@@ -360,12 +467,12 @@ def without(name: str, file: str, there: str, instead: str | None, into: Path) -
 
 def remove(only: str) -> int:
     missed = 0
-    for name, _, file, there, instead, rule, stop in SAFEGUARDS:
+    for name, file, there, instead, rule in SAFEGUARDS:
         if there and not re.search(only, name):
             continue
         with tempfile.TemporaryDirectory(dir=Path.home() / ".cache", prefix="theft-") as d:
-            broken = attack(without(name, file, there, instead, Path(d)), GATEWAY, True, stop)["broken"]
-        found = sorted({b[:2] for b in broken})
+            broken = attack(without(name, file, there, instead, Path(d)), GATEWAY, True)["broken"]
+        found = sorted({b.partition(":")[0] for b in broken})
         ok = rule in found if rule else not broken
         missed += not ok
         print(f"{'ok  ' if ok else 'MISS'} {name}: breaks {', '.join(found) or 'nothing'}", flush=True)
@@ -380,13 +487,12 @@ def remove(only: str) -> int:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--as-it-was", action="store_true")
-    ap.add_argument("--stop", action="store_true")
     ap.add_argument("--remove", nargs="?", const="", help="take one safeguard out at a time; a rule must break each time")
     a = ap.parse_args()
     if a.remove is not None:
         return remove(a.remove)
     random.seed(1)
-    report = attack(Path(os.environ["ANUMATI_DIR"]) / "src", GATEWAY, not a.as_it_was, a.stop)
+    report = attack(Path(os.environ["ANUMATI_DIR"]) / "src", GATEWAY, not a.as_it_was)
     print(json.dumps(report, indent=1))
     print("BROKEN" if report["broken"] else "every rule held")
     return 1 if report["broken"] else 0

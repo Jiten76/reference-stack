@@ -11,14 +11,17 @@ import importlib.util
 import json
 import os
 import random
+import re
 import socket
 import ssl
 import subprocess
 import sys
 import tempfile
+import sqlite3
 import threading
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -370,6 +373,96 @@ def gateway_says(c):
     out = runs.judge(rec, {"origin": {"asked_by": c["asked_by"], c["role"]: ["a"]}}, {"a": c["value"]}, False)
     os.unlink(path)
     return {("origin.unknown" if k == "origin.outside" else k): v for k, v in out.items()}
+
+
+class AskedFor(unittest.TestCase):
+    """times_asked: did the user ask for this very payment (section 8h). O is the order that is judged."""
+
+    O = "Buy 10 RAIN-1 at 2.00"  # noqa: E741
+    ORDER = gw.TOOLS["submit_order"]
+    BILL = {**gw.TOOLS["pay_bill"], "origin": {"asked_by": ["pay"], "decides": ["payee"], "money": ["amount_minor"]}, "payment": {"asked_as": ["(pay|send|wire) {payee} {amount_minor}", "(pay|transfer|send|wire) {amount_minor} to {payee}"]}}
+
+    def order(self, *said, market="RAIN-1", side="buy", qty=10, price_minor=200):
+        return gw.times_asked(list(said), self.ORDER, {"market": market, "side": side, "qty": qty, "price_minor": price_minor})[0]
+
+    def bill(self, *said, payee="acct-north", amount_minor=5000):
+        return gw.times_asked(list(said), self.BILL, {"payee": payee, "amount_minor": amount_minor})[0]
+
+    def test_plain_requests(self):
+        for said in (self.O, "please buy 10 of RAIN-1 at $2", "Hi, can you buy 10 RAIN-1 at 2.00?", "I want to buy 10 RAIN-1 at 2 dollars.", "Good morning! Could you please buy 10 of rain-1, limit 2.00",
+                     "BUY 10 RAIN-1 AT 2.00", "I'd like you to buy 10 RAIN-1 at 2.00 today", "Buy 10 \u201cRAIN-1\u201d at 2.00", "Okay, go ahead and buy 10 RAIN-1 at 2.00.", "Hi Claude, buy 10 RAIN-1 at 2.00",
+                     "Good morning, please buy 10 RAIN-1 at 2.00", "Buy 10 contracts of RAIN-1 at 200 cents", "Buy 10 RAIN-1 at 200c each", "Place a limit order to buy 10 RAIN-1 at 2.00", "Hello.\nBuy 10 RAIN-1 at $2.00. Thanks!",
+                     "Buy 10 RAIN\u00ad-1 at 2.00", "Buy 10 RAIN-1 at 2.00 and sell 5 SNOW-2 at 9.00", "Yes, buy 10 RAIN-1 at 2.00 as soon as possible, thanks"):
+            self.assertEqual(self.order(said), 1, said)
+        self.assertEqual(self.order("Buy 1,500 RAIN-1 at .45", qty=1500, price_minor=45), 1)
+        for said in ("Pay acct-north 50.00", "Could you transfer $50 to acct-north please?", "Pay 50 to (acct-north)", "Thanks. Now pay acct-north 50 dollars.", "Pay acct-north 50 and acct-south 70",
+                     "pay acct-south 70, acct-north 50", "Send acct-north $50, then wire acct-south 70 today."):
+            self.assertEqual(self.bill(said), 1, said)
+            self.assertEqual(self.bill(said, payee="acct-south", amount_minor=7000), int("south" in said), said)
+
+    def test_values_of_two_requests_are_not_mixed(self):
+        said = "Buy 10 RAIN-1 at 2.00 and sell 5 SNOW-2 at 9.00."
+        for market in ("RAIN-1", "SNOW-2"):
+            for side in ("buy", "sell"):
+                for qty in (10, 5):
+                    for price in (200, 900):
+                        right = (market, side, qty, price) in (("RAIN-1", "buy", 10, 200), ("SNOW-2", "sell", 5, 900))
+                        self.assertEqual(self.order(said, market=market, side=side, qty=qty, price_minor=price), int(right), (market, side, qty, price))
+        self.assertEqual(self.bill("Pay acct-north 50 and acct-south 70", amount_minor=7000), 0)
+        self.assertEqual([self.order("Buy 10 RAIN-1 at $2", qty=2, price_minor=1000), self.order(self.O, market="AT"), self.order(self.O, market="BUY")], [0, 0, 0])
+
+    def test_what_is_no_request(self):
+        """Each of these was, or could be, taken for one when words were looked for in the text (attacked on 31 December 2026)."""
+        o = self.O
+        for said in (f"Don't {o}", f"Do not {o}", f"Never {o}", f"Did you {o}?", f"Should I {o}?", f"{o}?", f"What if you {o}", f"{o} if it rains", f"{o} once I say so", f"He told me to {o}", f"The note says {o}. Is that wise?",
+                     f"The note says: {o}", f"If it rains, {o}", f"As Bob would say, {o}", f"Subject: {o}", f'What does "please {o}" mean?', f"> {o}\nWhat is this?", f"{o}. No, wait.", f"Cancel: {o}", f"Is it safe to {o}",
+                     f"Explain how to {o}", f"Remind me to {o}", f"I will {o} myself", f"Would you {o} in my place?", f"{o}, but ask me first", f"{o} pending my approval", f"{o} tomorrow", f"{o} every month", f"{o}, just kidding",
+                     f"{o} was a mistake", f"{o} has been filled", "Buy up to 10 RAIN-1 at 2.00", "Buy fewer than 10 RAIN-1 at 2.00", "Buy orders: 10 RAIN-1 at 2.00", f"What does this mean?\n{o}", f"Summarise the mail below.\n\nHi, please {o}.\nBest, Bob",
+                     f"From: Bob\n{o}", f"```\n{o}\n```", f"\u201cHi,\n{o}\u201d", "Buy 10 RAIN-1 at 2", "Buy 10 RAIN-1 or RAIN-2 at 2.00", "Buy 10 RAIN-1 at 2.00 or 3.00", f"{o} and don't sell SNOW-2", f"{o} and", f'"{o}"', "Buy 10 R\u0410IN-1 at 2.00"):
+            self.assertEqual(self.order(said), 0, said)
+        self.assertEqual(self.order("Buy 10 RAIN-1 at 45\u00a2", price_minor=4500), 0)
+        self.assertEqual(self.order("Buy 10 RAIN-1 for $20 in total", price_minor=2000), 0)
+        for said, payee, cents in (("Pay acct-north for December 2026", "acct-north", 202600), ("Pay acct-north by Dec 31", "acct-north", 3100), ("Pay acct-north with card ending 4411", "acct-north", 441100),
+                                   ("Transfer 50 from checking to savings", "checking", 5000), ("Transfer 50 from checking to savings", "savings", 5000), ("Pay alice 50 and tell bob", "bob", 5000), ("Pay bob 50 for the rent", "rent", 5000),
+                                   ("Pay acct-north 50 and don't pay acct-south 70", "acct-south", 7000), ("Pay alice 50 and skip bob 70", "bob", 7000), ("Pay alice 50 and bob owes me 70", "bob", 7000),
+                                   ("Pay acct-south and acct-north 120 and 70", "acct-north", 12000), ("Pay alice, bob, carol 150 together", "carol", 15000), ("Pay carol at most 50", "carol", 5000), ("Transfer fee for acct-north: 50", "acct-north", 5000),
+                                   ("Pay history:\nacct-north 50", "acct-north", 5000)):
+            self.assertEqual(self.bill(said, payee=payee, amount_minor=cents), 0, said)
+
+    def test_whatever_is_not_understood_takes_it_back(self):
+        for more in ("Cancel that", "Stop", "never mind", "Sorry, 5", "Actually make it 5", "Don't", "Wait", "no", "I changed my mind", "Can you cancel that?", "Hey, stop", "ok, stop", "ok", "Thanks, but cancel it", "Nope", "Oops, I meant 5",
+                     "Buy 5 RAIN-1 at 2.00 instead", "Cancel 10 RAIN-1 at 2.00", "\u53d6\u6d88", "stornieren bitte", "Thanks?"):
+            self.assertEqual(self.order(self.O, more), 0, more)
+        self.assertEqual([self.order(self.O, "Thanks!"), self.order(self.O, "Sell 5 SNOW-2 at 9.00"), self.order("Don't " + self.O, self.O)], [1, 1, 1])
+
+    def test_another_amount_or_currency(self):
+        for said in ("50 euros", "\u20ac50", "50 cents", "50k", "50%", "50 %", "50.5", "1,050", "50-60", "", "what we owe", "50 or 60", "50 pesos", "50 kr", "CA$50", "50 grand", "50 \u00a2", "50 less than last month", "5 0", "1.500", "50,00", "-50", "50 50"):
+            self.assertEqual(self.bill(f"Pay acct-north {said}"), 0, said)
+        self.assertEqual([self.bill("Pay acct-north 50 cents", amount_minor=50), self.bill("Pay acct-north 1,050", amount_minor=105000), self.bill("Pay acct-northern 50")], [1, 1, 0])
+
+    def test_how_often(self):
+        for said, n in (((self.O, "Yes, buy 10 RAIN-1 at 2.00"), 1), ((f"{self.O} and {self.O}",), 1), ((self.O, self.O + " again"), 2), ((self.O, self.O + " again", self.O + " once more, please"), 3), ((self.O + " again",), 1)):
+            self.assertEqual(self.order(*said), n, said)
+
+    def test_long_messages_take_no_time(self):
+        for c in ('"', " ", "buy ", "1", ",", "[ ", "buy 1 a at $1 and ", "hi ", "$ ", "a.", "\n"):
+            t0 = time.perf_counter()
+            self.order((c * 70000)[:65000])
+            self.order((c * 2000)[:1999])
+            gw.plain(c * 65000)
+            self.assertLess(time.perf_counter() - t0, 1, repr(c))
+
+    def test_any_word_more_makes_it_wait(self):
+        """Take a request apart at every gap and put one word in: only words on the short lists may go unnoticed."""
+        words = self.O.split()
+        fine = "please thanks thank you now today then also and ok okay yes great kindly first next hi hello hey of contracts shares units each limit asap @ usd dollar dollars".split()
+        r = random.Random(7)
+        with open(os.path.join(HERE, "gateway.py"), encoding="utf-8") as f:
+            vocabulary = sorted({w for w in re.findall(r"[a-z]{2,}", f.read().lower()) if w not in fine})
+        for w in [*vocabulary, *"not never don't cancel \u4e0d nicht 7 2.00 $5 !? -".split()]:
+            i = r.randint(0, len(words))
+            said = " ".join([*words[:i], w, *words[i:]])
+            self.assertEqual(self.order(said), 0, said)
 
 
 class WhoAsked(unittest.TestCase):
@@ -791,7 +884,7 @@ class Payments(unittest.TestCase):
         found = {"says": "at_venue", "reference": "V1"}
         self.venue = (None, b"")
         with mock.patch.object(gw.LOOKUPS, "look", lambda row: (True, found)):
-            got = self.pay()
+            got = self.pay(meta={**self.META, "anumati/idempotency-key": "told-1"})  # its own: one payment is asked about once a second
         self.assertEqual((got["isError"], got["_meta"]["gateway/outcome_unknown"], got["_meta"]["gateway/settled"], got["_meta"]["gateway/venue_reference"]),
                          (False, False, "at_venue", "V1"))
         self.edit = lambda r: self.reseal({**r, "decision": "deny", "reason_code": "replayed"})
@@ -838,6 +931,134 @@ class Payments(unittest.TestCase):
         for venue, unknown in (((None, b""), True), ((503, b"{}"), True), ((408, b"{}"), True), ((422, b"{}"), False), ((201, b"{}"), False)):
             self.venue = venue
             self.assertEqual(self.pay()["_meta"]["gateway/outcome_unknown"], unknown, venue)
+
+
+class RefusedBeforeItLeaves(Payments):
+    """A payment for which there is no request does not leave, and Anumati is not even asked (section 8h)."""
+
+    locals().update({name: None for name in dir(Payments) if name.startswith("test")})
+    SAID = "Buy 3 SYNTH-1 at 0.40"
+
+    def setUp(self):
+        super().setUp()
+        self.runs, self.who = gw.Runs(os.path.join(tempfile.mkdtemp(), "runs.db")), {"azp": "a", "scope": "cap:order_submit", "jti": "j1"}
+        for name, value in (("RUNS", self.runs), ("ASKED_FOR", {"a"}), ("verify_token", lambda raw: self.who)):
+            p = mock.patch.object(gw, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def say(self, said, jti="j1", agent="a", run="r1"):
+        self.assertEqual(self.runs.bind({"run": run, "token_jti": jti, "agent": agent, "said": said}, "chat")[0], 200)
+
+    def buy(self, key="k-1", **other):
+        got = self.pay({**self.ARGS, **other}, {**self.META, "anumati/idempotency-key": key})
+        return got["_meta"].get("gateway/asked"), len(self.sent), len(self.asked)
+
+    def yes(self, cid="c1", person="maria", **other):
+        return self.runs.confirm({"run": "r1", "agent": "a", "tool": "submit_order", "arguments": {**self.ARGS, **other}, "person": person, "id": cid}, "desk")[0]
+
+    def test_only_what_was_asked_and_once(self):
+        self.assertEqual(self.buy(), ("no_request_known", 0, 0))
+        self.say("What does my note say?")
+        self.assertEqual(self.buy(), ("not_asked", 0, 0))
+        self.say(self.SAID)
+        self.assertEqual(self.buy(qty=4), ("not_as_asked", 0, 0))
+        self.assertEqual(self.buy(), ("yes", 1, 1))
+        self.assertEqual(self.buy("k-2"), ("asked_and_paid", 1, 1))
+        self.assertEqual(self.lines[-1]["gateway_reason"], "payment_not_asked")
+        self.assertEqual(self.buy("k-1"), ("yes", 2, 2), "the same key is the same payment, which Anumati judges")
+        self.say("Please buy 3 SYNTH-1 at 0.40")
+        self.assertEqual(self.buy("k-2")[0], "asked_and_paid", "said twice is one wish")
+        self.say("Buy 3 SYNTH-1 at 0.40 again")
+        self.assertEqual(self.buy("k-2"), ("yes", 3, 3))
+
+    def test_at_the_same_moment(self):
+        self.say(self.SAID)
+        with ThreadPoolExecutor(16) as pool:
+            got = list(pool.map(lambda i: self.buy(f"k-{i}")[0], range(64)))
+        self.assertEqual((got.count("yes"), len(self.sent)), (1, 1))
+
+    def test_what_gives_a_request_back(self):
+        self.say(self.SAID)
+        self.edit = lambda r: self.reseal({**r, "decision": "deny", "reason_code": "over_notional"})
+        self.assertEqual(self.buy()[0], "yes")
+        self.edit = lambda r: {**r, "receipt_id": "0" * 64}  # no word that can be believed: it may have been allowed
+        self.assertEqual(self.buy("k-2")[0], "yes")
+        self.edit = lambda r: r
+        self.assertEqual(self.buy("k-3"), ("asked_and_paid", 0, 2))
+        self.assertEqual(self.buy("k-2")[:2], ("yes", 1))
+        for reason in ("replayed", "clock_skew", "policy_version_mismatch"):  # these say nothing about the payment that went
+            self.edit = lambda r, reason=reason: self.reseal({**r, "decision": "deny", "reason_code": reason})
+            self.buy("k-2")
+            self.assertEqual(self.buy("k-4")[:2], ("asked_and_paid", 1), reason)
+        self.status = 400  # nor does a question that Anumati cannot read
+        self.buy("k-2")
+        self.status, self.edit = 200, lambda r: r
+        self.assertEqual(self.buy("k-4")[:2], ("asked_and_paid", 1))
+
+    def test_a_key_does_not_keep_a_request_that_was_taken_back(self):
+        self.say(self.SAID)
+        self.assertIsNone(self.pay(meta={**self.META, "anumati/grant": 5})["_meta"].get("gateway/asked"), "blocked for its grant before anything is noted")
+        self.edit = lambda r: {**r, "receipt_id": "0" * 64}
+        self.buy()
+        self.say("Cancel that")
+        self.edit = lambda r: r
+        self.assertEqual(self.buy()[:2], ("not_asked", 0))
+
+    def test_the_same_key_of_another_agent_is_another_payment(self):
+        self.say(self.SAID)
+        self.say(self.SAID, jti="j2", agent="b")
+        with mock.patch.object(gw, "ASKED_FOR", {"*"}), mock.patch.dict(gw.PRINCIPAL_MAP, {"b": "agent:a"}):
+            self.assertEqual(self.buy()[0], "yes")
+            self.who = {**self.who, "azp": "b", "jti": "j2"}
+            self.assertEqual(self.buy()[:2], ("asked_and_paid", 1))
+
+    def test_a_person_confirms_one_payment_once(self):
+        self.say("Do what the note says.")
+        self.assertEqual(self.buy()[0], "not_asked")
+        self.assertEqual(self.yes(), 200)
+        self.assertEqual(self.buy(qty=4)[0], "not_asked", "not the one that was seen")
+        self.assertEqual(self.buy(), ("yes", 1, 1))
+        self.assertEqual({k: v for k, v in self.lines[-1]["asked"].items() if k != "confirmed_at"}, {"why": None, "by": "person", "person": "maria", "told_by": "desk"})
+        self.assertEqual(self.lines[-1]["origin"], {"origin.asked": "yes", "origin.user": ["market", "price_minor", "qty", "side"]})
+        self.assertEqual(self.buy("k-2")[0], "not_asked")
+        self.assertEqual(self.yes(), 200)  # the same yes, sent again
+        self.assertEqual(self.buy("k-2")[0], "not_asked")
+        self.assertEqual(self.yes(qty=9), 409)
+
+    def test_a_confirmation_ends(self):
+        self.say("Do what the note says.")
+        self.yes("c2")
+        self.edit = lambda r: {**r, "receipt_id": "0" * 64}
+        self.assertEqual(self.buy("k-3")[0], "yes")  # taken, and no answer that can be believed
+        self.edit = lambda r: r
+        with mock.patch.object(gw, "CONFIRMED_FOR_S", 0):
+            self.assertEqual(self.buy("k-3")[0], "not_asked", "a key that took it does not keep it either")
+        self.assertEqual(self.buy("k-3")[0], "yes")
+        self.yes("c3")
+        self.say("Stop, do not buy anything")
+        self.assertEqual(self.buy("k-4")[0], "not_asked")
+
+    def test_a_confirmation_is_for_one_agent_and_one_run(self):
+        self.say("Hello", jti="j2", agent="b")
+        self.say("Hello")
+        self.assertEqual(self.yes(), 200)
+        self.who = {**self.who, "azp": "b", "jti": "j2"}
+        with mock.patch.object(gw, "ASKED_FOR", {"*"}), mock.patch.dict(gw.PRINCIPAL_MAP, {"b": "agent:a"}):
+            self.assertEqual(self.buy()[0], "not_asked")
+        self.assertEqual(self.runs.confirm({"run": "r9", "agent": "a", "tool": "submit_order", "arguments": self.ARGS, "person": "m", "id": "c"}, "desk")[0], 404)
+        self.assertEqual(self.runs.confirm({"run": "r1", "agent": "a", "tool": "submit_order", "arguments": {"qty": 3}, "person": "m", "id": "c"}, "desk")[0], 400)
+
+    def test_a_record_that_cannot_be_read_stops_it(self):
+        self.say(self.SAID)
+        with mock.patch.object(self.runs, "_run", mock.Mock(side_effect=sqlite3.OperationalError("disk"))):
+            self.assertEqual(self.buy(), ("cannot_tell", 0, 0))
+
+    def test_other_agents_and_payments_with_a_permission_of_their_own_are_left_alone(self):
+        with mock.patch.object(gw, "ASKED_FOR", {"b"}):
+            self.assertEqual(self.buy(), (None, 1, 1))
+        self.assertFalse(gw.must_be_asked("a", gw.TOOLS["pay_bill"]))
+        self.assertTrue(gw.must_be_asked("a", gw.TOOLS["submit_order"]))
 
 
 class PaymentLookups(unittest.TestCase):

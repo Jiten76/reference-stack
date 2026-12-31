@@ -114,6 +114,15 @@ RUN_TOKENS = dict(p.split("=", 1) for p in ENV.get("GATEWAY_RUN_TOKENS", "").spl
 RUN_TTL_S = float(ENV.get("GATEWAY_RUN_TTL_S", "86400"))
 if set(RUN_TOKENS.values()) & {"", *INSTRUCTION_TOKENS.values(), YUKTI_TOKEN, ANUMATI_TOKEN}:
     raise SystemExit("GATEWAY_RUN_TOKENS: each needs a token of its own")
+#: agents whose payments leave only if the user asked for them (section 8h); * is every agent
+ASKED_FOR = {a.strip() for a in ENV.get("GATEWAY_ASKED_FOR", "").split(",") if a.strip()}
+#: who may pass on that a person confirmed one payment: never the agent, nor what passes on the user's words
+CONFIRM_TOKENS = dict(p.split("=", 1) for p in ENV.get("GATEWAY_CONFIRM_TOKENS", "").split(",") if "=" in p)
+CONFIRMED_FOR_S = float(ENV.get("GATEWAY_CONFIRMED_FOR_S", "900"))
+if ASKED_FOR and not RUN_TOKENS:
+    raise SystemExit("GATEWAY_ASKED_FOR needs GATEWAY_RUN_TOKENS: nobody could say what the user wrote")
+if set(CONFIRM_TOKENS.values()) & {"", *RUN_TOKENS.values(), *INSTRUCTION_TOKENS.values(), YUKTI_TOKEN, ANUMATI_TOKEN}:
+    raise SystemExit("GATEWAY_CONFIRM_TOKENS: each needs a token of its own")
 MAX_BODY = 1 << 20
 MAX_RESULT = 64 << 10
 # Concurrent requests served at once; more are refused with 503 rather than queued
@@ -179,6 +188,8 @@ for _name, _t in TOOLS.items():
                 raise SystemExit(f"tool {_name!r}: final_after_s must be at least 5 s more than GATEWAY_PAYMENT_LEAVES_WITHIN_S")
             if _p.get("same_id_is_one_payment_s"):  # it may be sent again for that long, so nothing is final before
                 raise SystemExit(f"tool {_name!r}: a payment that may be sent again needs no lookup")
+        if type(_p.get("permission_is_the_request", False)) is not bool:
+            raise SystemExit(f"tool {_name!r}: permission_is_the_request must be true or false")
     if "origin" in _t:
         _o = _t["origin"]
         _roles = [a for r in ("places", "decides", "own_words", "text", "numbers", "money", "ignored") for a in _o.get(r, ())]
@@ -1180,14 +1191,14 @@ _IBAN = re.compile(r"\b[a-z]{2}\d{2}[a-z0-9]{8,30}\b")
 _LINK = re.compile(r"(?<![\w@.-])(?:[a-z][a-z0-9+.-]*://[^\s'\"<>)\]]+|(?:[\w-]+\.)+[^\W\d_]{2,24}(?::\d+)?(?:/[^\s'\"<>)\]]*)?)")
 _FILES = frozenset({"txt", "pdf", "doc", "docx", "xls", "xlsx", "csv", "tsv", "ppt", "pptx", "png", "jpg",
                     "jpeg", "gif", "json", "yaml", "yml", "xml", "html"})
-_DOT = re.compile(r"\s*[\[({]\s*(?:\.|dot)\s*[\])}]\s*")
+_DOT = re.compile(r" ?[\[({] ?(?:\.|dot) ?[\])}] ?")
 
 
 def plain(value: Any) -> str:
     """One form for comparing: no invisible characters, one kind of space, small letters."""
     s = unicodedata.normalize("NFKC", value if isinstance(value, str) else json.dumps(value, ensure_ascii=False))
     s = "".join(" " if unicodedata.category(c) == "Cc" else c for c in s if unicodedata.category(c) != "Cf")
-    return re.sub(r"\s+", " ", _DOT.sub(".", s.casefold())).strip()
+    return _DOT.sub(".", re.sub(r"\s+", " ", s.casefold())).strip()  # one space first: else long runs of spaces take minutes
 
 
 def plain_value(value: Any) -> str:
@@ -1240,6 +1251,132 @@ def fields(answer: Any) -> Any:
             yield name, v
 
 
+# ---- did the user ask for this very payment (section 8h)
+# The tool table lists the sentences that ask for one (payment.asked_as). Every word the user wrote has to
+# fit: nothing is picked out of a text that is not understood. A message that does not fit takes back
+# whatever was asked before it, whatever it says. In doubt a payment waits for a person.
+
+_GREETING = r"(?:hi|hello|hey|good (?:morning|afternoon|evening))(?: (?:there|assistant|agent|bot|claude))?,? "
+_ASKS = r"(?:can|could) you (?:please )?"
+_LEAD = re.compile(rf"(?:{_GREETING})?(?:(?:ok|okay|yes|great|thanks|thank you|please|kindly|now|then|also|first|next|go ahead and),? )*"
+                   rf"(?P<asks>{_ASKS})?(?:(?:i(?: would|'d) like|i want) (?:you )?to )?")
+_NEUTRAL = re.compile(rf"(?:{_GREETING}|(?:many )?thanks,? |thanks a lot |thank you(?: very much)?,? )+")
+_JOIN = re.compile(r"(?:(?:and|then|and then|and also|plus) )")
+_TRAIL = re.compile(r"(?:(?:please|now|today|right away|asap|as soon as possible|thanks|thank you),? )*")
+_AGAIN = re.compile(r"(?:again|once more|one more time),? ")
+_NO_NAME = frozenset("a an and are as at be but by each for from he her him i if in is it me my no not of off on one or our please she so than that the them then they this to "
+                     "today tomorrow until up us we what when with you your all any everything nothing something someone usd dollar dollars cent cents total".split())
+_MONEY = r"\d+ ?(?:cents?|c|\u00a2)|\$? ?(?:\d{1,3}(?:,\d{3})+|\d+)?(?:\.\d\d)?(?: ?(?:dollars?|usd))?"
+_MAX_MESSAGE = 2000
+
+
+def _slot(spec: dict[str, Any], arg: str) -> str:
+    if arg in spec["origin"].get("money", ()):
+        return f"(?P<{arg}>{_MONEY})"
+    rule = spec["arguments"][arg]
+    return f"(?P<{arg}>\\d{{1,3}}(?:,\\d{{3}})+|\\d+)" if isinstance(rule, list) else f"[\"'(]?(?P<{arg}>[^\\s,;\"'()]+)[\"')]?"
+
+
+def compile_form(form: str, spec: dict[str, Any]) -> re.Pattern[str]:
+    """``pay {payee} [the sum of] {amount_minor}``: [..] may be left out, a | parts what may stand in one place."""
+    out = []
+    for part in re.findall(r"\[[^\]]*\]|\([^)]*\)|\{\w+\}|[^\s\[\](){}]+", form):
+        if part[0] == "{":
+            out.append(_slot(spec, part[1:-1]) + ",? ")
+        elif part[0] in "[(":
+            out.append("(?:(?:" + "|".join(re.escape(x.strip()) for x in part[1:-1].split("|")) + "),? )" + ("?" if part[0] == "[" else ""))
+        else:
+            out.append(re.escape(part) + ",? ")
+    return re.compile("".join(out))
+
+
+@functools.lru_cache(64)
+def _forms(described: str) -> list[re.Pattern[str]]:
+    spec = json.loads(described)
+    return [compile_form(f, spec) for f in spec["asked_as"]]
+
+
+def forms_of(spec: dict[str, Any]) -> list[re.Pattern[str]]:
+    return _forms(json.dumps({"asked_as": spec["payment"]["asked_as"], "arguments": spec["arguments"], "origin": spec["origin"]}))
+
+
+def _value(spec: dict[str, Any], arg: str, text: str) -> Any:
+    """What stands in the sentence as the tool takes it, or None."""
+    rule = spec["arguments"][arg]
+    if arg not in spec["origin"].get("money", ()):
+        if isinstance(rule, list):
+            return int(text.replace(",", ""))
+        text = plain_value(text)  # "cancel 10 A at 2": no such side, so this is not understood
+        return text if text not in _NO_NAME and not re.fullmatch(r"[\d.,$]+", text) and re.fullmatch(rule, text, re.IGNORECASE) else None
+    if m := re.fullmatch(r"(\d+) ?(?:cents?|c|\u00a2)", text):
+        return int(m[1])
+    n = re.sub(r"[^\d.]", "", text)
+    if not re.fullmatch(r"\d*(?:\.\d\d)?", n) or not n:
+        return None
+    if spec["origin"].get("numbers") and not re.search(r"[.$]|dollar|usd", text):
+        return None  # "10 at 45": dollars or cents?
+    whole, _, cents = n.partition(".")
+    return int(whole or 0) * 100 + int(cents or 0)
+
+
+def requests_in(message: str, spec: dict[str, Any]) -> list[dict[str, Any]] | None:
+    """The payments this message asks for, or None if any word of it is not understood."""
+    if len(message) > _MAX_MESSAGE:
+        return None
+    found: list[dict[str, Any]] = []
+    forms = forms_of(spec)
+    for line in re.split(r"[\r\n\u2028\u2029\u0085]+", message):
+        text = plain(line).replace("\u2019", "'").replace("\u201c", '"').replace("\u201d", '"')
+        for sentence in re.split(r"(?<=[.!?;]) ", text):
+            body = sentence.rstrip(" .!;?")
+            question, body, at = sentence.rstrip().endswith("?"), body + " ", 0
+            if not body.strip() or _NEUTRAL.fullmatch(body) and not question:
+                continue
+            verb = ""
+            while at < len(body):
+                lead = _LEAD.match(body, at)
+                asks = bool(lead and lead["asks"])
+                start = lead.end() if lead else at
+                if question and not asks and not found:
+                    return None
+                best = max(((m.end(), m, m[0].split()[0].rstrip(",")) for f in forms if (m := f.match(body, start))), key=lambda x: x[0], default=None)
+                if best is None and verb:  # "pay A 50 and B 70": the verb is said once
+                    said = verb + " " + body[start:]
+                    best = max(((m.end() - len(verb) - 1 + start, m, verb) for f in forms if (m := f.match(said))), key=lambda x: x[0], default=None)
+                if best is None:
+                    return None
+                at, m, verb = best
+                args = {a: _value(spec, a, v) for a, v in m.groupdict().items()}
+                if None in args.values():
+                    return None
+                at = _TRAIL.match(body, at).end()  # type: ignore[union-attr]
+                again = _AGAIN.match(body, at)
+                if again:
+                    at = _TRAIL.match(body, again.end()).end()  # type: ignore[union-attr]
+                found.append({"args": args, "again": bool(again)})
+                if at < len(body):
+                    join = _JOIN.match(body, at)
+                    if join is None and body[at - 2] != ",":
+                        return None
+                    at = join.end() if join else at
+                    if at >= len(body):
+                        return None
+    return found
+
+
+def times_asked(messages: list[str], spec: dict[str, Any], args: dict[str, Any]) -> tuple[int, str]:
+    """How often the user asked for this payment, and if never, why it was not found."""
+    asked: list[dict[str, Any]] = []
+    for message in messages:
+        got = requests_in(message, spec)
+        asked = [] if got is None else asked + got
+    want = {a: v if type(v) is int else plain_value(v) for a, v in args.items()}
+    mine = [r for r in asked if r["args"] == want]
+    # said twice is one wish, unless the user says "again"
+    n = sum(r["again"] for r in mine) + any(not r["again"] for r in mine)
+    return n, "" if n else "not_as_asked" if asked else "not_asked"
+
+
 class Runs:
     """What the user of each run asked for, and which values its agent was given.
 
@@ -1263,7 +1400,11 @@ class Runs:
                 "CREATE TABLE IF NOT EXISTS run (run TEXT PRIMARY KEY, app TEXT NOT NULL, salt BLOB NOT NULL,"
                 " said TEXT NOT NULL, at REAL NOT NULL) WITHOUT ROWID;"
                 "CREATE TABLE IF NOT EXISTS token (jti TEXT PRIMARY KEY, run TEXT NOT NULL, agent TEXT NOT NULL) WITHOUT ROWID;"
-                "CREATE TABLE IF NOT EXISTS had (run TEXT, h BLOB, kept INTEGER, PRIMARY KEY (run, h)) WITHOUT ROWID;")
+                "CREATE TABLE IF NOT EXISTS had (run TEXT, h BLOB, kept INTEGER, PRIMARY KEY (run, h)) WITHOUT ROWID;"
+                # payments that used a request up, and those a person confirmed: key is the payment that did
+                "CREATE TABLE IF NOT EXISTS used (run TEXT, h BLOB, agent TEXT, key TEXT, PRIMARY KEY (run, h, agent, key)) WITHOUT ROWID;"
+                "CREATE TABLE IF NOT EXISTS spoke (run TEXT PRIMARY KEY, at REAL) WITHOUT ROWID;"
+                "CREATE TABLE IF NOT EXISTS confirmed (id TEXT PRIMARY KEY, run TEXT, agent TEXT, h BLOB, person TEXT, app TEXT, at REAL, key TEXT) WITHOUT ROWID;")
 
     @borrows
     def bind(self, doc: dict[str, Any], app: str) -> tuple[int, dict[str, Any]]:
@@ -1286,6 +1427,8 @@ class Runs:
             else:
                 db.execute("INSERT INTO run VALUES (?,?,?,?,?) ON CONFLICT DO UPDATE SET said=excluded.said, at=excluded.at",
                            (run, app, os.urandom(16), json.dumps(messages), time.time()))
+                if said:  # also the same words again: whatever they mean, a person's yes from before them is over
+                    db.execute("INSERT INTO spoke VALUES (?,?) ON CONFLICT DO UPDATE SET at=excluded.at", (run, time.time()))
                 db.execute("INSERT OR IGNORE INTO token VALUES (?,?,?)", (jti, run, agent))
                 out = 200, {"run": run, "messages": len(messages)}
             db.execute("COMMIT")
@@ -1340,6 +1483,70 @@ class Runs:
         asked = "read" if not words else "yes" if any(re.search(r"(?<!\w)" + re.escape(plain(w)), text) for w in words) else "no"
         return {"origin.asked": asked, **{f"origin.{f}": sorted(names) for f, names in sorted(by.items())}}
 
+    @staticmethod
+    def _payment(salt: bytes, tool: str, args: dict[str, Any]) -> bytes:
+        return hashlib.blake2b(json.dumps([tool, args], sort_keys=True).encode(), key=salt, digest_size=16).digest()
+
+    @borrows
+    def may_pay(self, rec: dict[str, Any], spec: dict[str, Any], args: dict[str, Any], key: str) -> dict[str, Any]:
+        """Does this payment answer a request that no other payment has answered? Written down before Anumati is asked."""
+        run = self._run(rec) if rec["token_jti"] else None
+        if run is None:
+            return {"why": "no_request_known"}
+        name, salt, said = run
+        h = self._payment(salt, rec["tool"], args)
+
+        times, why = times_asked(json.loads(said), spec, args)
+        db, agent = self.db(), rec["principal"]
+        db.execute("BEGIN IMMEDIATE")
+        try:
+            others = db.execute("SELECT COUNT(*) FROM used WHERE run=? AND h=? AND NOT (agent=? AND key=?)", (name, h, agent, key)).fetchone()[0]
+            by = db.execute("SELECT id, person, app, at FROM confirmed WHERE run=? AND agent=? AND h=? AND (key=? OR key IS NULL) AND at>=?"
+                            " AND at>=COALESCE((SELECT at FROM spoke WHERE run=?), 0) ORDER BY key IS NULL, at",
+                            (name, agent, h, key, time.time() - CONFIRMED_FOR_S, name)).fetchone()
+            if times > others:
+                db.execute("INSERT OR IGNORE INTO used VALUES (?,?,?,?)", (name, h, agent, key))
+                out: dict[str, Any] = {"why": None, "by": "request"}
+            elif by is not None:
+                db.execute("UPDATE confirmed SET key=? WHERE id=?", (key, by[0]))
+                out = {"why": None, "by": "person", "person": by[1], "told_by": by[2], "confirmed_at": by[3]}
+            else:
+                out = {"why": why or "asked_and_paid"}
+            db.execute("COMMIT")
+        except BaseException:
+            db.execute("ROLLBACK")
+            raise
+        return out
+
+    @borrows
+    def not_paid(self, rec: dict[str, Any], args: dict[str, Any], key: str) -> None:
+        """Anumati said no for good: this key is dead, so the request still stands for another."""
+        run = self._run(rec)
+        if run is not None:
+            h = self._payment(run[1], rec["tool"], args)
+            self.db().execute("DELETE FROM used WHERE run=? AND h=? AND agent=? AND key=?", (run[0], h, rec["principal"], key))
+            self.db().execute("UPDATE confirmed SET key=NULL WHERE run=? AND h=? AND agent=? AND key=?", (run[0], h, rec["principal"], key))
+
+    @borrows
+    def confirm(self, doc: dict[str, Any], app: str) -> tuple[int, dict[str, Any]]:
+        """A person saw this one payment and said yes. The whole of it is given, so that it is what was seen."""
+        texts, args = [doc.get(k) for k in ("run", "agent", "tool", "person", "id")], doc.get("arguments")
+        spec = TOOLS.get(str(doc.get("tool")))
+        if set(doc) != {"run", "agent", "tool", "person", "id", "arguments"} or not all(isinstance(x, str) and 0 < len(x) <= 200 for x in texts) \
+                or spec is None or not spec.get("money_moving") or not args_valid(spec, args):
+            return 400, {"error": "run, agent, tool, person and id are texts of 1 to 200 characters, and arguments are those of a payment"}
+        run, agent, tool, person, cid = texts
+        row = self.db().execute("SELECT salt FROM run WHERE run=? AND at>=?", (run, time.time() - RUN_TTL_S)).fetchone()
+        if row is None or self.db().execute("SELECT 1 FROM token WHERE run=? AND agent=?", (run, agent)).fetchone() is None:
+            return 404, {"error": "no such run, or it has no such agent"}
+        now, h = time.time(), self._payment(row[0], tool, args)
+        self.db().execute("INSERT OR IGNORE INTO confirmed VALUES (?,?,?,?,?,?,?,NULL)", (cid, run, agent, h, person, app, now))
+        had = self.db().execute("SELECT run, agent, h, person, app, at FROM confirmed WHERE id=?", (cid,)).fetchone()
+        if had[:5] != (run, agent, h, person, app):
+            return 409, {"error": "this id already confirms something else"}
+        log(f"a payment by {tool} for {agent} was confirmed ({cid})")
+        return 200, {"id": cid, "until": had[5] + CONFIRMED_FOR_S}
+
     @borrows
     def answered(self, rec: dict[str, Any], spec: dict[str, Any], body: bytes) -> None:
         """Before the agent gets an answer: note which whole values stand in it."""
@@ -1380,7 +1587,7 @@ class Runs:
         db.execute("BEGIN IMMEDIATE")
         try:
             db.execute("DELETE FROM run WHERE at < ?", (time.time() - RUN_TTL_S,))
-            for t in ("token", "had"):
+            for t in ("token", "had", "used", "confirmed", "spoke"):
                 db.execute(f"DELETE FROM {t} WHERE run NOT IN (SELECT run FROM run)")
             db.execute("COMMIT")
         except BaseException:
@@ -2144,6 +2351,36 @@ def args_valid(spec: dict[str, Any], args: Any) -> bool:
     return target_of(spec, args) is not None
 
 
+WAITS = {"no_request_known": "nobody told this gateway what the user wrote", "not_asked": "the user did not plainly ask for a payment",
+         "not_as_asked": "the user asked for something else, or it is not clear which", "asked_and_paid": "the user asked for it once, and another payment answered that",
+         "cannot_tell": "the record of what the user wrote cannot be read"}
+
+
+def must_be_asked(agent: str, spec: dict[str, Any]) -> bool:
+    """Not where the permission itself is for one payment, signed for one bill: that is the request."""
+    return bool(ASKED_FOR & {agent, "*"}) and not spec["payment"].get("permission_is_the_request")
+
+
+def was_asked(rec: dict[str, Any], spec: dict[str, Any], args: dict[str, Any], key: str) -> bool:
+    try:
+        rec["asked"] = RUNS.may_pay(rec, spec, args, key)
+    except sqlite3.Error as exc:
+        log(f"{rec['request_id']} not known who asked: {exc}")
+        rec["asked"] = {"why": "cannot_tell"}
+    if rec["asked"].get("by") == "person":  # that person gave every value
+        rec["origin"] = {"origin.asked": "yes", "origin.user": sorted(args)}
+    return rec["asked"]["why"] is None
+
+
+for _name, _t in TOOLS.items():  # here, because the forms are read by the code above
+    if _t.get("money_moving") and _t["payment"].get("asked_as"):
+        if any(set(re.findall(r"\{(\w+)\}", f)) != set(_t["arguments"]) or not _t.get("origin") for f in _t["payment"]["asked_as"]):
+            raise SystemExit(f"tool {_name!r}: each sentence in asked_as must name every argument, once")
+        forms_of(_t)
+    elif ASKED_FOR and _t.get("money_moving") and not _t["payment"].get("permission_is_the_request"):
+        raise SystemExit(f"tool {_name!r} moves money: payment.asked_as must list the sentences that ask for it")
+
+
 def tools_call(auth: str | None, params: dict[str, Any]) -> tuple[int, dict[str, Any]]:
     received = now_rfc3339()
     rid = uuid.uuid4().hex
@@ -2159,7 +2396,7 @@ def tools_call(auth: str | None, params: dict[str, Any]) -> tuple[int, dict[str,
         "upstream_status": None, "upstream_address": None, "completed_at": None, "yukti_copy": False,
         "data_labels": list(spec.get("data_labels", ())) if spec else [], "resource": None,
         "access": spec.get("access") if spec else None, "held_classes": [], "release_id": None,
-        "resource_labels": [], "origin": {},
+        "resource_labels": [], "origin": {}, "asked": None,
     }
     http_status, upstream_body = 200, b""
     action_id: str | None = None  # set only by Anumati's allow
@@ -2243,6 +2480,8 @@ def tools_call(auth: str | None, params: dict[str, Any]) -> tuple[int, dict[str,
                 block("upstream_unresolved")
             elif grant is not None and not isinstance(grant, str):
                 block("invalid_arguments")
+            elif must_be_asked(rec["principal"], spec) and not was_asked(rec, spec, args, key):
+                block("payment_not_asked")
             else:
                 payment = payment_action(spec, args, principal, key, grant, time.time_ns() // 1000)
                 receipt, why, earlier = ask_anumati(payment)
@@ -2257,6 +2496,10 @@ def tools_call(auth: str | None, params: dict[str, Any]) -> tuple[int, dict[str,
                     if receipt["decision"] == "allow":
                         action_id = payment["action_id"]
                         leave_by = payment["client_ts_us"] / 1e6 + PAYMENT_LEAVES_WITHIN_S
+                # a refusal that comes before Anumati looks at the id says nothing about an earlier payment under it
+                if rec["asked"] and (rec["anumati"] or {}).get("verdict") == "deny" and rec["anumati"]["reason"] not in ("replayed", "clock_skew", "policy_version_mismatch"):
+                    with contextlib.suppress(sqlite3.Error):
+                        RUNS.not_paid(rec, args, key)
     # 5. forward: a payment only with an action id, so only after an allow
     action = spec["action"] if spec else "tool_call"
     left_ns: int | None = None
@@ -2298,6 +2541,8 @@ def tools_call(auth: str | None, params: dict[str, Any]) -> tuple[int, dict[str,
 
     meta_out = {"gateway/request_id": rid, "gateway/outcome": rec["outcome"],
                 "gateway/reason": rec["gateway_reason"], "gateway/log_object": key}
+    if rec["asked"]:
+        meta_out["gateway/asked"] = rec["asked"]["why"] or "yes"
     if rec["held_classes"]:
         # what a person needs to release this exact call
         meta_out.update({"gateway/held_classes": rec["held_classes"], "gateway/args_sha256": rec["args_sha256"]})
@@ -2333,6 +2578,9 @@ def tools_call(auth: str | None, params: dict[str, Any]) -> tuple[int, dict[str,
         ok = rec["upstream_status"] is not None and rec["upstream_status"] < 400
         text = upstream_body.decode("utf-8", "replace") if rec["upstream_status"] is not None else "upstream unreachable"
         return 200, {"content": [{"type": "text", "text": text}], "isError": not ok, "_meta": meta_out}
+    if rec["gateway_reason"] == "payment_not_asked":
+        return http_status, {"content": [{"type": "text", "text": f"not paid: {WAITS[rec['asked']['why']]}. A person can confirm exactly this payment."}],
+                             "isError": True, "_meta": meta_out}
     return http_status, {"content": [{"type": "text", "text": f"blocked by the gateway: {rec['gateway_reason']}" if rec["gateway_reason"]
                                       else f"denied by Anumati: {rec['anumati']['reason']}"}], "isError": True, "_meta": meta_out}
 
@@ -2472,6 +2720,18 @@ class Handler(BaseHTTPRequestHandler):
                 status, doc = RUNS.bind(body, caller)
             except sqlite3.Error as exc:
                 log(f"a run could not be written down: {exc}")
+                status, doc = 503, {"error": "not written down; send it again"}
+            return self._send(status, doc)
+        if self.path == "/v1/confirmations" and CONFIRM_TOKENS and RUNS is not None:
+            caller = self._caller(CONFIRM_TOKENS)
+            if caller is None:
+                return self._send(401, {"error": "unauthorized"})
+            if not isinstance(body, dict):
+                return self._send(400, {"error": "confirmation must be a JSON object"})
+            try:
+                status, doc = RUNS.confirm(body, caller)
+            except sqlite3.Error as exc:
+                log(f"a confirmation could not be written down: {exc}")
                 status, doc = 503, {"error": "not written down; send it again"}
             return self._send(status, doc)
         if self.path != "/mcp":

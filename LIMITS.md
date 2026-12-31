@@ -149,11 +149,19 @@ Reference stack, production-equivalent components, laboratory scale. Not product
 - A payment whose answer was lost is sent again only if its tool names how long the venue
   takes two payments with one id as one (`same_id_is_one_payment_s`). The simulated bank
   does. The venue does not, so there a person has to look.
-- **Who asked is reported, not enforced (gateway 0.7.0, section 8f).** Yukti holds such a call for a person after
-  it has left. A swapped payee that Anumati's permission allows is paid. Anumati refuses permissions that let an
+- **Who asked is reported for most calls, and enforced for payments only where `GATEWAY_ASKED_FOR` names the agent**
+  (sections 8f and 8h). Yukti holds any other call for a person after it has left. Where it is not set, a swapped payee that Anumati's permission allows is paid. Anumati refuses permissions that let an
   agent choose the payee unless it is started with `--allow-open-grants`.
 - **A run belongs to one pool.** What an agent read through another pool is unknown here, so an honest call is held.
 - **Text the user pastes counts as the user's words**, and so does "do not pay acct-7" for `pay` and `acct-7`.
+- **The refusal reads a fixed list of sentences.** A clear request in other words waits for a person, and so does a payment
+  to an account that the user named only through a record. A text that somebody else wrote, pasted alone with
+  nothing around it, counts as the user's words.
+- **Somebody who is fooled can still ask.** If a caller with a cloned voice makes the user write "pay acct-7 500", that is
+  what the user asked for. The list of payees that a person signed is what then stands in the way.
+- **A stolen bank key goes past all of it.** Nothing here is asked. What helps is set at the bank, for payments sent by API as
+  well: a list of payees, limits for a payment and a day, and a second person to release. ACH Positive Pay is
+  about money that others draw from the account, not about payments out of it.
 - **"Do what the note says" is held.** From outside it is the same as a planted instruction.
 - The combined run (`prodlab/asked`) uses the real gateway, Yukti and Anumati as processes, with stand-ins for Keycloak, the
   log bucket and the services. It has not been run in the container stack, whose Yukti is still 0.8.0.

@@ -46,3 +46,14 @@ gateway now holds each payment against what the user wrote and refuses it first.
 | W14 | every clear request is paid. How many honest but unclear ones wait for a person is counted and shown |
 
 Known before it is built: words are compared, not understood. In doubt the payment waits.
+
+### What the first version got wrong
+
+It looked for the right words in what the user wrote and ignored the rest. An attack with about 6,600 phrasings, written by
+somebody who had not built it, got a payment through on hundreds of them: "I changed my mind" was not noticed, "Pay A for
+December 2026" paid 2,026.00, "and don't pay B 70" paid B. It also paid twice for one request when an agent had its first key
+refused for something else, and when two agents used one key. Now the tool table lists the sentences that ask for a payment
+(`payment.asked_as`), every word has to fit, and a message that does not fit takes back what was asked before it. Rule W14
+changed with it: a payment to an account that the user did not write, but that stood in a record they named, now waits.
+
+Still open: a text that somebody else wrote and the user pastes alone, with nothing around it, counts as the user's words.

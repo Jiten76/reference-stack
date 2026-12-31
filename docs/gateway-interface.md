@@ -476,6 +476,35 @@ It only reads. Nothing is sent again.
 - The arguments of such a payment are kept on the pool's disk until a day after it is settled.
 - A tool with `same_id_is_one_payment_s` needs no lookup: the same payment may simply go again.
 
+## 8h. A payment the user did not ask for is refused before it leaves (off until an agent is named)
+
+Section 8f tells Yukti, after the call has gone. For a payment that is too late. For each agent in `GATEWAY_ASKED_FOR`
+(names, or `*` for all; it needs `GATEWAY_RUN_TOKENS`) the gateway asks first whether the user asked for this very payment:
+the same payee, thing and amount. If not, it does not ask Anumati and the payment does not leave. The answer has the
+reason `payment_not_asked`, and `_meta gateway/asked` says which of these it was:
+
+| | |
+|---|---|
+| `not_asked` | no message asks for a payment that can be read |
+| `not_as_asked` | something else was asked for, or it is not clear which |
+| `asked_and_paid` | it was asked for once, and another payment answered that |
+| `no_request_known` | nobody told this gateway what the user wrote |
+| `cannot_tell` | the record of what the user wrote cannot be read |
+
+- **The tool table lists the sentences** (`payment.asked_as`): `{name}` is an argument, `[a|b]` may be left out, `(a|b)` is a choice. Every word
+  that the user wrote has to fit. A message with one word that does not fit asks for nothing, and takes back what was
+  asked for before it. So "I changed my mind", "if", "don't" and a question need no rule of their own.
+- **One request pays once.** The same idempotency key may go again, a new key may not. Said twice is one wish, unless the user says
+  "again" or "once more". What Anumati refuses for its own reasons is given back, except `replayed`, `clock_skew` and
+  `policy_version_mismatch`.
+- **A person can confirm the one that waits:** `POST /v1/confirmations` with `run`, `agent`, `tool`, `arguments`, `person` and an `id`, and a token from
+  `GATEWAY_CONFIRM_TOKENS`, which may not be a token that sends users' words. It counts for exactly these arguments, once, for
+  `GATEWAY_CONFIRMED_FOR_S` (900). The log line and the state keep who confirmed.
+- **`permission_is_the_request`** on a tool says that its permission is already for one bill, signed by the bills desk. `pay_bill` has it: what is owed is
+  not decided in a chat. The bills desk's own limits hold there (Anumati decisions 0033 and 0034).
+
+What it costs and what it leaves open is in LIMITS.md.
+
 ## 9. Money-moving calls (raised by the Anumati session 2026-12-21; approved by the owner as written 2026-12-22; in effect from v0.5)
 
 1. **`check()` is durable, so it takes milliseconds.** Anumati releases an answer only
