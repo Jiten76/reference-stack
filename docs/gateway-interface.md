@@ -211,7 +211,8 @@ to, so v0.2.1 writes one per call. Up to v0.2.2 the key was
 `<gateway_id>/<YYYY-MM-DD>/<HH>/<request_id>.jsonl`.) The bucket's default compliance
 retention covers every object. If a write fails, the gateway refuses
 every call until a real test write succeeds; test writes go under
-`<gateway_id>/_probe/`. A read-only identity (`logreader`) can read objects, their
+`<gateway_id>/_probe/`. A line that is refused while test writes succeed does not keep it closed:
+it is tried again later, and `/healthz` counts it as `unwritten`. A read-only identity (`logreader`) can read objects, their
 retention and the bucket's lock setting, and cannot write or delete.
 
 | Field | Meaning |
@@ -363,8 +364,9 @@ an instruction's `span_id` names the call. Attributes:
 - An unexpected fault while a call is handled is answered 500 and written to the gateway's
   own output. That call has no line in the locked log.
 - A request body with text that cannot be stored (half a surrogate pair) is answered 400.
-- **A busy log store (429 or 503) is retried** up to three times before the gateway stops
-  taking calls.
+- **A busy log store is retried** up to three times before the gateway stops taking calls: one that
+  says 429 or 503, and one that breaks off its answer within 2 seconds. The same line goes to the same
+  place again, so a try that did arrive leaves only a second, identical version.
 - The request id is sent to the upstream as `X-Request-Id`.
 - `GATEWAY_FLOW_GUARD=off` turns the check off. The main stack runs with it on. Its smoke
   run turns it off for GW-02, GW-03, FAULT-1, YK-1 and YK-2 only: they need a call that Yukti

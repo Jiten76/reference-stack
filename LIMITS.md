@@ -63,7 +63,9 @@ Reference stack, production-equivalent components, laboratory scale. Not product
   on its own disk before it leaves. If it is killed before it could log it, or the log store
   is away, it writes the log line and Yukti's copy when it is back, with the time the call
   left. The line says `forwarded` with no upstream status if the answer was not known. Until
-  then the call is missing from both. A gateway whose disk is lost never finishes them, and a
+  then the call is missing from both. A line that the store refuses while it takes others is tried
+  again ever later; `/healthz` counts these (`unwritten`), and at 100 in one worker the gateway
+  refuses calls (`GATEWAY_UNWRITTEN_MAX`). A gateway whose disk is lost never finishes them, and a
   power cut can lose the last moments. For payments, Anumati's receipts still name the orders.
 - **The data flow check knows only what the tool table says.** `read_customer` is marked as
   returning customer data. A tool that returns such data without the mark is not noticed: the

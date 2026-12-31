@@ -228,7 +228,7 @@ class PoolStats:
     HEADER = ("processes", "unused")
     FIELDS = ("pid", "started_at", "heartbeat", "healthy", "restarts", "calls",
               "refused_capacity", "log_write_retries", "refused_log_unavailable", "refused_connections",
-              "connections_open", "connections_peak", "yukti_sent", "yukti_failed", "yukti_skipped")
+              "connections_open", "connections_peak", "yukti_sent", "yukti_failed", "yukti_skipped", "unwritten")
 
     def __init__(self, path: str | None, processes: int, create: bool = False) -> None:
         self.processes = processes
@@ -547,6 +547,8 @@ class GatewayLog:
     whose write failed may already have been forwarded; LIMITS.md states that window.
     """
 
+    LOST_ANSWER_S = 2.0  # a write without an answer is tried again only within this time of its start
+
     def __init__(self) -> None:
         self.healthy = True
         self.lock = threading.Lock()
@@ -561,14 +563,18 @@ class GatewayLog:
         body = (json.dumps(rec, separators=(",", ":"), sort_keys=True) + "\n").encode()
         key = self.key_for(rec)
         md5 = base64.b64encode(hashlib.md5(body).digest()).decode()
+        begun = time.monotonic()
         for wait in (0.05, 0.15, 0.4, None):
+            lost = False
             try:
                 status, _ = s3_request("PUT", key, body, {"content-md5": md5, "content-type": "application/x-ndjson"})
             except Exception as exc:
                 status = f"{type(exc).__name__}: {exc}"
+                lost = time.monotonic() - begun < self.LOST_ANSWER_S
             # "Slow down" is a busy store, not a broken one: this call waits its turn (the
             # same key and bytes again), instead of every agent being refused until a probe.
-            if status not in (429, 503) or wait is None:
+            # A busy store also breaks off answers (seen 2026-12-30 at 1,000 lines a second).
+            if status not in (429, 503) and not lost or wait is None:
                 break
             count("log_write_retries")
             time.sleep(wait * (0.5 + random.random()))
@@ -1468,6 +1474,7 @@ class YuktiCopy:
 
     BATCH = 100
     MAX_WAITING = int(ENV.get("GATEWAY_YUKTI_QUEUE_MAX", "1000000"))
+    MAX_UNWRITTEN = int(ENV.get("GATEWAY_UNWRITTEN_MAX", "100"))  # for each worker process
 
     def __init__(self, path: str) -> None:
         u = urllib.parse.urlsplit(YUKTI_URL)
@@ -1484,6 +1491,8 @@ class YuktiCopy:
             db.execute("CREATE TABLE IF NOT EXISTS leaving (rid TEXT PRIMARY KEY, worker INTEGER NOT NULL,"
                        " action TEXT NOT NULL, at_ns INTEGER NOT NULL, doc TEXT NOT NULL, copied INTEGER NOT NULL)")
         self.active: set[str] = set()  # this process is still working on these
+        # calls whose line the store refuses while it takes others: when to try again, and how long after that
+        self.unwritten: dict[str, tuple[float, float]] = {}
         self.waiting_writes: collections.deque[list[Any]] = collections.deque()
         self.commit_lock = threading.Lock()
 
@@ -1529,12 +1538,17 @@ class YuktiCopy:
 
     def finish_cut_off(self) -> int:
         """Write the line, and queue the copy, of each call that nobody is working on any more.
-        What the destination answered is not known; that it was sent has to be assumed."""
+        What the destination answered is not known; that it was sent has to be assumed.
+
+        A line that the store refuses while it takes others is put off, and tried again after 5
+        seconds, then ever later. Until 2026-12-30 one such line stopped every call of the
+        gateway for good: this wrote it, failed and closed the gateway, the probe opened it, and
+        so on. With MAX_UNWRITTEN of them the gateway does refuse calls: they left unrecorded."""
         done = 0
         with self.db.borrow() as db:
             rids = db.execute("SELECT rid FROM leaving WHERE worker=? OR (?=0 AND worker>=?)", (SLOT, SLOT, PROCESSES)).fetchall()
         for (rid,) in rids:
-            if rid in self.active:
+            if rid in self.active or time.monotonic() < self.unwritten.get(rid, (0.0, 0.0))[0]:
                 continue
             # read only now: until it left ``active`` its own thread could still change it
             with self.db.borrow() as db:
@@ -1544,12 +1558,28 @@ class YuktiCopy:
             rec = json.loads(row[2])
             if not row[3]:
                 rec["yukti_copy"] = span_copy(rec, row[0], row[1])
-            GLOG.write(rec)
+            try:
+                GLOG.write(rec)
+            except OSError:
+                if not GLOG.probe():
+                    raise  # the store takes nothing
+                wait = min(300.0, 2 * self.unwritten.get(rid, (0.0, 2.5))[1])
+                self.unwritten[rid] = (time.monotonic() + wait, wait)
+                POOL.set(SLOT, "unwritten", len(self.unwritten))
+                log(f"{rid} left, and its line cannot be written though others can: again in {wait:.0f} s, {len(self.unwritten)} such")
+                if self.too_many_unwritten():
+                    GLOG.healthy = False
+                continue
+            self.unwritten.pop(rid, None)
+            POOL.set(SLOT, "unwritten", len(self.unwritten))
             self.logged(rid)
             log(f"{rid} was cut off after it left: recorded now")
             count("calls")
             done += 1
         return done
+
+    def too_many_unwritten(self) -> bool:
+        return len(self.unwritten) >= self.MAX_UNWRITTEN
 
     @borrows
     def waiting(self) -> int:
@@ -2135,7 +2165,7 @@ def pool_health() -> dict[str, Any]:
         up = now - sl["heartbeat"] < HEARTBEAT_STALE_S and sl["healthy"] == 1
         workers.append({"gateway_id": f"{POOL_ID}-{chr(ord('a') + i)}", "up": up, "pid": int(sl["pid"]),
                         **{k: int(sl[k]) for k in PoolStats.FIELDS if k not in ("pid", "started_at", "heartbeat", "healthy")}})
-    total = {k: sum(w[k] for w in workers) for k in ("calls", "refused_capacity", "refused_log_unavailable", "refused_connections")}
+    total = {k: sum(w[k] for w in workers) for k in ("calls", "refused_capacity", "refused_log_unavailable", "refused_connections", "unwritten")}
     return {
         "ok": all(w["up"] for w in workers), "pool_id": POOL_ID, "served_by": GATEWAY_ID, "region": REGION, "v": V,
         "processes": PROCESSES,
@@ -2294,12 +2324,12 @@ def probe_loop() -> None:
     one succeeds. While it is writable, finish what was cut off, first of all after a start."""
     while True:
         try:
-            if GLOG.healthy:
+            if GLOG.healthy or YUKTI.too_many_unwritten():
                 YUKTI.finish_cut_off()
         except Exception as exc:
             log(f"calls that were cut off are not recorded yet: {type(exc).__name__}: {exc}")
         time.sleep(1)
-        if not GLOG.healthy and GLOG.probe():
+        if not GLOG.healthy and not YUKTI.too_many_unwritten() and GLOG.probe():
             log("gateway log writable again; accepting calls")
 
 
