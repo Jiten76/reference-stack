@@ -10,6 +10,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 from datetime import datetime
 from pathlib import Path
 
@@ -258,6 +259,43 @@ class Google(unittest.TestCase):
         self.assertIn(f"echo {until + 1200} > /etc/end-at", done)
         self.assertIn("10.60.0.40 load", done)
         self.assertIn("case host-2 in host-*)", done)
+
+
+class OnLoad(unittest.TestCase):
+    """What the machine called load does with a lab that breaks."""
+
+    def failures(self, codes: dict[str, int]) -> tuple[list[str], str]:
+        import on_load
+        ran: list[str] = []
+
+        def run(command: str, minutes: float, **env: str) -> None:
+            ran.append(command.split()[-1])
+            if code := codes.get(ran[-1], 0):
+                raise subprocess.CalledProcessError(code, command)
+        said: list[str] = []
+        with mock.patch.multiple(on_load, run=run, say=said.append, END=time.time() + 9999, OUT=Path("/r")), \
+                mock.patch.object(on_load.subprocess, "run", return_value=mock.Mock(stdout="one two three")):
+            try:
+                on_load.with_logs("end", on_load.failures)()
+            except RuntimeError as exc:
+                said.append(str(exc))
+        return ran, " ".join(said)
+
+    def test_the_rest_is_run_after_one_that_fails_and_the_logs_are_kept(self) -> None:
+        ran, said = self.failures({"two": 1})
+        self.assertEqual(ran, ["one", "two", "/r/logs/two", "three", "/r/logs/end"])
+        self.assertIn("2 of 3 kinds passed", said)
+
+    def test_nothing_is_run_on_a_lab_that_is_already_broken(self) -> None:
+        ran, said = self.failures({"two": 3})
+        self.assertEqual(ran, ["one", "two", "/r/logs/end"])
+        self.assertIn("1 of 3 kinds passed", said)
+        self.assertIn("already broken", said)
+
+    def test_both_sides_mean_the_same_exit_code(self) -> None:
+        import on_load
+        text = (HERE.parents[1] / "prodlab/failures.py").read_text()
+        self.assertEqual(int(re.search(r"^NOT_WHOLE = (\d+)", text, re.M)[1]), on_load.NOT_WHOLE)
 
 
 if __name__ == "__main__":

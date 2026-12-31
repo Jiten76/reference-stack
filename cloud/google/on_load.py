@@ -23,6 +23,7 @@ BASE = {"LAB_MACHINES": "1", "LAB_AGENTS": "40000", "YUKTI_SRC": f"{TEST}/yukti/
 # Yukti's rates and times, shorter than docs/cloud-test-plan.md; its limits are the same
 SPEED = {"STEP_SECONDS": "60", "WARM_SECONDS": "20", "CALL_RATES": "100,300,500,1000", "EVENT_RATES": "500,1500,2500,5000"}
 REGION = "r01"
+NOT_WHOLE = 3  # what prodlab/failures.py says when the lab was broken before it began
 ON = {"keeper-1": ("host-1", 8097), "keeper-2": ("host-2", 8097), "keeper-3": ("host-3", 8097), "authority": ("support", 8096),
       "a": ("gateway-1", 8095), "b": ("gateway-2", 8095), "alone": ("gateway-1", 8094)}
 
@@ -138,20 +139,41 @@ def images() -> None:
     run(f"python3 {STACK}/prodlab/fleet.py push", 20, LAB_KEY=f"{TEST}/key", LAB_TOLD=str(TOLD))
 
 
+def keep_logs(when: str) -> None:
+    """The machines are deleted. What their services said must not go with them."""
+    run(f"python3 /lab/fleet.py logs {OUT}/logs/{when}", 5)
+
+
+def with_logs(when: str, do: Callable[[], None]) -> Callable[[], None]:
+    def both() -> None:
+        try:
+            do()
+        finally:
+            keep_logs(when)
+    return both
+
+
 def failures() -> None:
-    """Every kind once, each by itself, so that one that fails does not keep the others from running."""
+    """Every kind once, each by itself, so that one that fails does not keep the others from running. If the
+    lab is broken before one begins, the rest is not run: it would test nothing, and cost as much."""
     names = subprocess.run(["python3", "-c", "import failures as f; print(*[x.__name__ for x in f.FAILURES + f.CONTROLS])"], cwd="/lab",
                            env={**os.environ, **BASE}, capture_output=True, text=True, check=True).stdout.split()
-    bad = []
+    bad, passed = [], 0
     for n in names:
         if (left := (END - time.time()) / 60 - 5) < 5:
             bad.append(f"{n} (not run: no time left)")
             continue
         try:
             run(f"python3 /lab/failures.py 1 {n}", min(left, 12))
-        except subprocess.CalledProcessError:
+        except subprocess.CalledProcessError as exc:
+            if exc.returncode == NOT_WHOLE:
+                bad.append(f"{n} and all after it (not run: the lab was already broken)")
+                break
             bad.append(n)
-    say(f"{len(names) - len(bad)} of {len(names)} kinds passed")
+            keep_logs(n)
+        else:
+            passed += 1
+    say(f"{passed} of {len(names)} kinds passed")
     if bad:
         raise RuntimeError(f"not passed: {', '.join(bad)}")
 
@@ -163,9 +185,9 @@ def main() -> None:
         part("Anumati: separate machines", 50, anumati)
         if part("Yukti: build and copy", 30, images) and part("Yukti: start", 12, lambda: run("python3 /lab/fleet.py deploy", 12)):
             part("Yukti: the lab's own checks", 8, lambda: run("python3 /lab/lab.py test && python3 /lab/scenarios.py", 8))
-            part("Yukti: speed", 70, lambda: run("python3 /lab/measure.py steps", 70, **SPEED))
-            part("Yukti: machines that die, freeze and are cut off, once each", 20, failures)
-    subprocess.run(["bash", "-c", f"cp /lab/.run/*.jsonl {OUT}/"], check=False, capture_output=True)
+            part("Yukti: speed", 70, with_logs("speed", lambda: run("python3 /lab/measure.py steps", 65, **SPEED)))
+            part("Yukti: machines that die, freeze and are cut off, once each", 20, with_logs("end", failures))
+    subprocess.run(["bash", "-c", f"cp /lab/.run/*.jsonl /lab/.run/load-*.json {OUT}/"], check=False, capture_output=True)
     (OUT / "FINISHED").write_text(time.strftime("%Y-%m-%dT%H:%M:%SZ\n", time.gmtime()))
     say("FINISHED")
 

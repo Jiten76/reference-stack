@@ -4,6 +4,7 @@
     LAB_MACHINES=1 YUKTI_SRC=<yukti>/src LAB_KEY=<private key> <python> prodlab/fleet.py push
                                        # to rented ones, which cloud/main.tf describes; the
                                        # rest is run on the machine called load
+    LAB_MACHINES=1 <python> prodlab/fleet.py logs <folder>   # what every service said
     LAB_MACHINES=1 <python> prodlab/fleet.py down
 
 Everything done to a machine is a command run on it as root: over SSH for a rented one, with
@@ -12,6 +13,7 @@ own disk and its own address. The rehearsal machines share one kernel and one cl
 """
 from __future__ import annotations
 
+import gzip
 import json
 import os
 import re
@@ -295,6 +297,23 @@ def settled(standbys: int = 2) -> bool:
     return len(good) >= standbys
 
 
+def logs(to: Path) -> None:
+    """What every service on every machine said so far, and how it is. Rented machines are deleted,
+    and on 2026-12-30 the reason why the gateways had stopped went with them."""
+    to.mkdir(parents=True, exist_ok=True)
+
+    def take(m: Machine) -> None:
+        said = m.sh("docker ps -a --format '{{.Names}} {{.Status}}'; docker stats --no-stream; free -m; df -h /; "
+                    "dmesg 2>/dev/null | grep -i 'out of memory\\|killed process' | tail -20; "
+                    "for c in $(docker ps -aq); do echo; echo \"== $(docker inspect -f '{{.Name}} restarts={{.RestartCount}} "
+                    "oom={{.State.OOMKilled}} exit={{.State.ExitCode}} started={{.State.StartedAt}}' $c)\"; "
+                    "docker logs -t --tail 20000 $c 2>&1 | tail -c 8000000; done", check=False)
+        with gzip.open(to / f"{m.name}.txt.gz", "wt") as f:
+            f.write(said)
+
+    everywhere(take)
+
+
 def down() -> None:
     if inventory()["kind"] != "rehearsal":
         everywhere(lambda m: m.compose("down", "-v", check=False))
@@ -314,6 +333,8 @@ def main() -> None:
     if what in ("rehearse", "deploy"):
         import lab
         lab.up()
+    if what == "logs":
+        logs(Path(sys.argv[2]))
     if what == "down":
         down()
         (RUN / "secrets.env").unlink(missing_ok=True)
