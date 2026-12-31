@@ -16,9 +16,8 @@ services:
     volumes: ["${ANUMATI_SRC:?}:/app/src:ro", "authority:/data"]
   decider-1:
     <<: *anumati
-    command: ["python", "-m", "anumati.decider", "--region", "r01", "--data", "/data", "--grants", "/grants",
-              "--policy", "/app/frozen/policy.json", "--authority", "http://authority:8096"]
-    environment: {ANUMATI_GATEWAY_TOKENS: "gw-r01=${ANUMATI_GATEWAY_TOKEN}", ANUMATI_DESK_TOKENS: "desk=${ANUMATI_DESK_TOKEN}"}
+    command: ["sh", "-c", "exec python -m anumati.decider --region r01 --data /data --grants /grants --policy /app/frozen/policy.json --authority http://authority:8096 $$DECIDER_MORE"]
+    environment: {DECIDER_MORE: "${DECIDER_MORE-}", ANUMATI_GATEWAY_TOKENS: "gw-r01=${ANUMATI_GATEWAY_TOKEN}", ANUMATI_DESK_TOKENS: "desk=${ANUMATI_DESK_TOKEN}"}
     volumes: ["${ANUMATI_SRC:?}:/app/src:ro", "./.run/theft/grants:/grants:ro", "decider:/data"]
     restart: on-failure
   bills:

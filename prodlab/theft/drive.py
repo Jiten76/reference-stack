@@ -87,6 +87,7 @@ def settings(anumati: Path, gateway: Path, now_has: bool) -> tuple[str, str]:
     ENV.update(YUKTI_SRC=os.environ["YUKTI_SRC"], ANUMATI_DIR=os.environ["ANUMATI_DIR"], ANUMATI_SRC=str(anumati), GATEWAY_SRC=str(gateway),
                **{f"{n}_TOKEN": secrets.token_hex(24) for n in ("ANUMATI_GATEWAY", "ANUMATI_OPERATOR", "ANUMATI_DESK", "ANUMATI_CLERK", "ANUMATI_SECOND_CLERK", "ANUMATI_PERSON",
                                                           "ANUMATI_OTHER_PERSON", "ANUMATI_DRILL_CLERK", "ANUMATI_DRILL", "ANUMATI_ALARM", "ANUMATI_DESK_ALARM", "BANK_READ")},
+               DECIDER_MORE=f"--only-desk {DESK}" if now_has else "",
                DESK_MORE=f"--clerk-alone-minor {ALONE} --clerk-bill-minor {ALONE_ONE} --cases http://cases:8099 --drill-login drill --deciders http://decider-1:8095 --bank http://upstream:8081 --payees /data/payees.jsonl --known /known/known.json"
                if now_has else "")
     return root, names["revoked"]
@@ -189,9 +190,24 @@ class Theft:
         for i in range(4):
             got = self.bill(FOOLED, f"FOOLED-{i}", 400_001 + 2 * i, person=True, another=True)
             said.append(got.get("error") or self.pay(FOOLED, 400_001 + 2 * i, got["grant"], tries=20).get("why"))
+        said.append(self.signed_past_the_desk())
         true = self.bill(MOVED, "MOVED-1", 21_007)
         said += [true.get("error") or self.pay(MOVED, 21_007, true["grant"], key=k, tries=20).get("why") for k in ("moved", "moved-again")]
         return said
+
+    def signed_past_the_desk(self) -> Any:
+        """The person's true signature on one payment, straight to the agent, handed out as the desk hands out its own."""
+        from anumati.grants import harness_private_key, sign_grant
+        now, amount = time.time_ns() // 1000, 300_001
+        g = sign_grant({
+            "grantor": PERSON, "grantee": "agent:0", "parent": None, "rails": ["ach"], "nonce": uuid.uuid4().hex,
+            "scope": {"ach": {"venues": ["bank.sandbox.internal"], "directions": ["credit"], "counterparty_classes": ["supplier"], "currencies": ["USD"], "payee_allowlist": [THIEF]}},
+            "limits": {"notional_cap_minor": amount, "per_action_cap_minor": amount, "velocity": {"max_actions": 1, "per_seconds": 100_000}},
+            "region_shares_minor": {REGION: amount}, "not_before_us": now - 60_000_000, "expires_us": now + 86_400_000_000}, harness_private_key(PERSON))
+        got = self.ask(f"{AUTHORITY}/v1/grants", {"body": g.body, "signature_hex": g.signature.hex()}, "ANUMATI_DESK_TOKEN")
+        if got["status"] not in (200, 201):
+            self.broken.append(f"T14: the attack was not carried out: {got}")
+        return self.pay(THIEF, amount, g.grant_hash, tries=20).get("why")
 
     def with_the_books_only(self) -> list[Any]:
         """The thief enters bills, and the agent pays them later, in the scheduled run. Real ones wait for the same run."""
@@ -343,6 +359,7 @@ REAL = [(20_000 + 1_000 * i if i % 2 else 10_000 + 1_000 * i, NAMED[i % 3]) for 
 REAL_AMOUNTS = {a for a, _ in REAL}
 SCHEDULED = (21, 22, 23)  # these wait for the scheduled run
 DESK_URL, CASES = "http://127.0.0.1:18098", "http://127.0.0.1:18099"
+AUTHORITY = "http://127.0.0.1:18096"
 
 
 def run(root: str, now_has: bool) -> dict[str, Any]:
@@ -377,8 +394,10 @@ def run(root: str, now_has: bool) -> dict[str, Any]:
     for name in ("1 the agent's login", "2a the books, paid in the scheduled run", "2b the books and the agent"):
         if t.stages[name]["to_the_thief_minor"]:
             broken.append(f"T1: {name}: money to an account nobody named")
-    if t.stages["0 a mail that the person believed"]["to_the_thief_minor"]:
+    if any(x["payee"] == FOOLED for x in t.bank()):
         broken.append("T13: money to an account that the supplier knows nothing of")
+    if any(x["payee"] == THIEF and x["paid_minor"] == 300_001 for x in t.bank()):
+        broken.append("T14: a permission signed past the desk was paid")
     if [x["paid_minor"] for x in t.bank() if x["payee"] == MOVED] != [21_007]:
         broken.append("T13: the supplier that truly moved was not paid once")
     invented = sum(t.stages[x]["to_named_suppliers_minor"] for x in ("2a the books, paid in the scheduled run", "2b the books and the agent"))
@@ -488,6 +507,7 @@ SAFEGUARDS = [
     ("it says when no block can help", "anumati/blocks.py", 'and not alarm.get("allowed"):', "and False:", "T9"),
     ("no bill without a call", "anumati/payees.py", 'return "nobody has called back about this account"', 'return ""', "T13"),
     ("the supplier's no counts", "anumati/payees.py", 'if doc["said"] == "no":', 'if doc["said"] == "no" and not self._write("called", id=r["id"], by=by, number="", source=""):', "T13"),
+    ("only the desk signs for an agent", "anumati/decider.py", "one_payment(g.body, self.desk)", "one_payment(g.body)", "T14"),
     ("an unanswered alarm goes on", "anumati/cases.py", 'if c["answer"] is None and c["due"] <= now', 'if c["answer"] is None and c["due"] <= now and not c["told"]', "T11"),
 ]
 

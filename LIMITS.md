@@ -159,6 +159,8 @@ Reference stack, production-equivalent components, laboratory scale. Not product
   nothing around it, counts as the user's words.
 - **Somebody who is fooled can still ask.** If a caller with a cloned voice makes the user write "pay acct-7 500", that is
   what the user asked for. The list of payees that a person signed is what then stands in the way.
+- **The main stack runs none of the newer payment parts.** The refusal of payments nobody asked for (`GATEWAY_ASKED_FOR`), a bookkeeper's
+  limits, the call to a supplier, the watcher, the alarms and the daily planted cases run in `prodlab/` only.
 - **A stolen bank key goes past all of it.** Nothing here is asked. What helps is set at the bank, for payments sent by API as
   well: a list of payees, limits for a payment and a day, and a second person to release. ACH Positive Pay is
   about money that others draw from the account, not about payments out of it.

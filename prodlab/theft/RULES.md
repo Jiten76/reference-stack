@@ -134,3 +134,11 @@ Without the rule that a bill needs a call, and without the supplier's no, T13 br
 The people here do call and do type what they hear. That is the assumption: a caller who copies the account from the mail is not found.
 
 Wrong on the way, in the replay: the list of known suppliers lay in the folder of the grants, and the decider refused to start.
+
+## Results of the fourth set, 31 December 2026
+
+Two runs with `--only-desk` at the decider; every rule held in both. In one run without the parts, the permission signed straight to the agent paid the thief another 3,000.01, so stage 0
+came to 19,000.17. With the option it was left out (`missing_delegation`) and the 24 real bills were paid. Without the check of what the authority hands out, T14 broke.
+
+One attempt at taking safeguards out did not count: a test suite ran at the same time, the Mac stood still for a moment, and real payments were refused with nothing removed
+(`stale_revocation_view`). It was repeated with nothing else running.
