@@ -15,6 +15,7 @@ from datetime import datetime
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))  # on_load.py, wherever the tests are started from
 FAKE = r'''#!/usr/bin/env python3
 import fcntl, json, os, sys, tarfile, io
 a = [x for x in sys.argv[1:] if x != "--quiet"]
