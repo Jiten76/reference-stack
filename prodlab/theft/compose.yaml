@@ -34,7 +34,7 @@ services:
       DESK_MORE: ${DESK_MORE-}
     networks: [control, edge]
     ports: ["127.0.0.1:18098:8098"]
-    volumes: ["${ANUMATI_SRC:?}:/app/src:ro", "./.run/theft/grants:/grants:ro", "bills:/data"]
+    volumes: ["${ANUMATI_SRC:?}:/app/src:ro", "./.run/theft/grants:/grants:ro", "./.run/theft/known:/known:ro", "bills:/data"]
     restart: on-failure
   # alarms wait here for a person, and go on to the next one if nobody answers
   cases:
@@ -53,7 +53,7 @@ services:
     <<: *anumati
     profiles: [drill]
     command: ["python", "-m", "anumati.drill", "--region", "r01", "--grants", "/grants/drill.json", "--decider", "http://decider-1:8095", "--cases", "http://cases:8099",
-              "--desk", "http://bills:8098", "--bank", "http://upstream:8081", "--planted", "/out/planted.json", "--wait-s", "15", "--clock-s", "25"]
+              "--desk", "http://bills:8098", "--bank", "http://upstream:8081", "--planted", "/out/planted.json", "--wait-s", "15", "--clock-s", "25", "--call-back"]
     environment:
       ANUMATI_GATEWAY_TOKEN: ${ANUMATI_GATEWAY_TOKEN}
       ANUMATI_DRILL_TOKEN: ${ANUMATI_DRILL_TOKEN}

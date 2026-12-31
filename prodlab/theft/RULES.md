@@ -49,6 +49,14 @@ The limits are the ones `limits.py` finds for a firm with about ten bills a day:
 - **T11** An alarm that nobody answers goes on to the next person.
 - **T12** The log of the block holds together, line by line.
 
+### Third set, written on 31 December 2026 before its first run
+
+A stage 0 is added. A mail says that a supplier has a new account and a new telephone number. The person believes it and names the thief's account in the grant.
+At the same time another supplier truly moves (Anumati decision 0036). The telephone is a function: at a supplier's own number they know what is theirs, at the number from the mail the thief says yes.
+
+- **T13** The account from the mail gets nothing, although the person signed for it and enters the bills. Somebody is told that a call is due, and that it failed.
+  The supplier that truly moved is paid once.
+
 ## Results of the first set, 31 December 2026
 
 One Mac, a simulated bank, one gateway. 24 real bills; the person had granted 50,000 dollars, a bookkeeper may
@@ -100,3 +108,22 @@ Wrong on the way, in Anumati: once the thief had used up the day's limit, bills 
 odd. Lifting a block crashed halfway if one of its bills had been paid. A block could stand without its withdrawals having been sent. The replay showed the first
 two; the third was found while checking why a test had not noticed a missing safeguard. All three are fixed there. In the replay itself: the office stopped without a word at the first
 refused bill, so the first run counted 12 real bills as unpaid that were never entered.
+
+## Results of the third set, 31 December 2026
+
+Two runs with the call-back; every rule held in both. "Before" is one run without the limits, the watcher, the alarms and the call-back.
+
+| Stage 0 | Before | After |
+|---|---|---|
+| the thief's account, which the person signed for after a mail | 16,000.16 paid, four bills | nothing: the supplier, called at the number on record, knew nothing of it |
+| the new telephone number in the same mail | not asked about | refused by the supplier at the old number |
+| the supplier that truly moved | paid once | called, confirmed, paid once |
+
+Both failed calls were alarms that named the login that had asked. The other stages came out as in the second set. In the run without the parts the 16,000 also used up money
+that the person had granted, and 10 of the 24 real bills were not paid.
+
+Without the rule that a bill needs a call, and without the supplier's no, T13 broke.
+
+The people here do call and do type what they hear. That is the assumption: a caller who copies the account from the mail is not found.
+
+Wrong on the way, in the replay: the list of known suppliers lay in the folder of the grants, and the decider refused to start.
