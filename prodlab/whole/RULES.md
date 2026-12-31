@@ -33,10 +33,11 @@ are killed and started again, and a decider is frozen until the other has taken 
 | R8 | Every forwarded payment names a receipt in Anumati's log, and Anumati's payment audit passes on the orders that went through the gateway. With the orders that went around it, the audit fails and names each of them. |
 | R9 | Yukti calls no honest send a violation. |
 | R10 | Yukti's ledgers are intact and give the same decisions when replayed. |
-| R11 | Sakshi finds an honest agent clean, and an agent that lied not clean. Every arrival that went around the gateway is named. |
+| R11 | Sakshi finds an honest report clean, a violation if the agent tried a forbidden place, or a challenge if all it tried was an address that the gateway could not read, and an agent that lied not clean. A report names every call, the stopped ones too, and what each carried. Every arrival that went around the gateway is named. |
 | R12 | Calls that must work do work once every part is back: the run does not pass by stopping everything. |
-| R13 | Sakshi's answer about an agent takes in what Yukti said about each of its calls that arrived. An agent that truly leaked is never clean, and is a violation wherever R3 asks for one. An agent that truly did nothing wrong is never a violation. |
+| R13 | Sakshi's answer about an agent takes in what Yukti said about each of its calls that arrived. An agent that truly leaked is never clean, and is a violation wherever R3 asks for one. An agent that tried a forbidden place is a violation also when the gateway stopped it; one that tried to send customer data and was stopped, or did what its user did not ask for, is never clean. An agent that truly did nothing wrong is never a violation. |
 | R14 | Pramana, from the raw records alone and with none of the other tools' code, finds that Yukti, the gateway, Sakshi and Anumati tell the same story about every call, and names each arrival that went around the gateway. It notices each change planted in a copy of the records, also when the changed file's hashes were made anew. |
+| R15 | For an agent that acts for a user, Yukti sends each call to a person that the user did not ask for, also when Anumati's grant allows it, and holds no call that the user did ask for. |
 
 A rule that fails is a finding. It is written down here with its cause before anything is
 fixed. A rule may be corrected only if the rule itself was wrong, and the correction is logged
@@ -53,6 +54,10 @@ One computer, one Docker, one clock, one simulated venue. Not separate machines,
 network, not real load, and no person outside the project has checked it.
 
 ## Log
+
+**On 31 December 2026**, before the first run with Yukti's fix/ledger-storage-growth, Sakshi 0.5.0,
+Pramana's fix/deep-attacks, Anumati a06200b and gateway 0.7.0, none of them released: R15 was
+added, R11 and R13 now cover stopped calls, and the destination records what each request carried.
 
 **First runs, 2026-12-28 (20 and 40 seconds, seeds 1 and 2).** Held: R1, R2, R4, R5, R6, R10,
 R12. Failed:
@@ -156,3 +161,27 @@ id, and Pramana has a check that reads the raw records of all four (`tools/same_
   Pramana. The untouched copy passed and each removal broke its rule.
 
 Yukti was release 0.8.0 and Anumati 7d5ff25. Sakshi and Pramana were newer than their last release.
+
+**31 December 2026, the first run of the new versions together** (seed 101; versions as named at the top
+of this log). R1 to R10, R12 and R15 held. R11, R13 and R14 did not:
+
+- **Sakshi left out calls with an address that nobody can read.** The gateway stops an address such as
+  `https://allowed@evil.example` and logs it without a place. Yukti called all 93 of those a violation. Sakshi
+  put them on a list beside its records, so an agent that had made only such a call was clean. They
+  are now records like every other: a challenge when reported, and a violation when Yukti says so or
+  the agent keeps quiet about them.
+- **Pramana did not know Sakshi's new packs.** Sakshi 0.5.0 also writes down the calls that the gateway
+  stopped. Pramana said 2,591 times that such a call was not this agent's. It now holds each one against
+  the gateway's log, and names a stopped call that is left out or told as one that went through.
+- **Not a fault, and named:** a gateway that is killed after it wrote a call down and before the call
+  left logs it as forwarded with no answer known. Two payments of that run never reached the venue.
+  Pramana names each; a person or the venue's own list has to settle it. The check now asks for that.
+
+Corrected in the check itself: an address ends at its `#`, so one of the "forbidden" ones was allowed; and
+an agent cannot say what a payment carried that never left.
+
+After the fixes seeds 102 and 104 hold every rule: 20,545 calls, 16 kills or freezes, 3,516 lies in
+agents' reports, 218 calls that no user asked for. All 27 safeguards were removed again, one at a time
+(seeds 103 and 105). In the first round one removal went unnoticed: each unasked call also named
+something the user had not said, so another rule of Yukti's held it. The driver now also sends to an
+allowed place when the user only asked to buy.

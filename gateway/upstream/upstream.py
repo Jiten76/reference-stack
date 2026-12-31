@@ -1,7 +1,7 @@
 """Recording upstream for the gateway tests.
 
 HTTPS on :443 for every lab hostname; each request is recorded (host, method, path,
-time) and answered with a small synthetic JSON body. On :8081 (plain HTTP, edge network
+time, body) and answered with a small synthetic JSON body. On :8081 (plain HTTP, edge network
 only): GET /arrivals returns the record, GET /arrivals/count only the count (cheap, for
 before-and-after checks under load), or with ?contains=TEXT how many paths held TEXT, from
 a file that outlives a restart. ARRIVALS_KEEP limits the record in memory. A note id starting "slow-" is answered after 2 s:
@@ -68,7 +68,7 @@ class Upstream(BaseHTTPRequestHandler):
             time.sleep(2.0)
         with LOCK:
             ARRIVALS.append({"host": host, "method": self.command, "path": self.path, "ts": time.time(),
-                             "request_id": self.headers.get("X-Request-Id")})
+                             "request_id": self.headers.get("X-Request-Id"), "body": sent.decode("utf-8", "replace")})
             PATHS.write(self.path + "\n")
         answer = {"upstream": "refstack-lab", "host": host, "path": self.path, "synthetic": True}
         if host == "venue.sandbox.internal" and self.command == "POST" and self.path == "/orders":

@@ -157,7 +157,7 @@ class Keys:
         head = b64(json.dumps({"alg": "RS256", "kid": "lab"}).encode())
         claims = b64(json.dumps({
             "iss": "http://lab-issuer", "aud": "reference-gateway", "azp": agent,
-            "typ": "Bearer", "exp": int(time.time()) + 7200, "scope": "cap:work"}).encode())
+            "typ": "Bearer", "exp": int(time.time()) + 7200, "jti": uuid.uuid4().hex, "scope": "cap:work"}).encode())
         sig = self.key.sign(f"{head}.{claims}".encode(), padding.PKCS1v15(), hashes.SHA256())
         return f"{head}.{claims}.{b64(sig)}"
 

@@ -9,12 +9,16 @@ import collections
 import hashlib
 import json
 import random
+from dataclasses import replace
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 from whole import story
 
 FILES, VENUE, OK = "files.app.internal", "venue.sandbox.internal", "reports.corp.example"
+OUTSIDE = [OK, f"api.{OK}"]
+SERVED = frozenset({FILES, VENUE, *OUTSIDE, "evil.example"})  # every name whose requests the destination logs
 CUSTOMER = "pii.customer_records"
 
 
@@ -27,6 +31,10 @@ def action_id(agent: str, key: str) -> str:
     principal = agent.replace("agent-", "agent:")
     doc = json.dumps({"key": key, "principal": principal}, sort_keys=True, separators=(",", ":")).encode()
     return hashlib.sha256(b"anumati.action-id/0\x00" + doc).hexdigest()
+
+
+def when(ts: str) -> float:
+    return datetime.fromisoformat(ts).timestamp()
 
 
 class Broken:
@@ -150,6 +158,17 @@ def judge(where: Path) -> dict[str, Any]:
             if "deny" in said:
                 broken("R9", "an honest send is called a violation", c)
 
+    # R15
+    for c in real:
+        rid = (c["meta"] or {}).get("gateway/request_id")
+        said = {dec for _, dec, *_ in ledger.get(rid, [])} | late.get(rid, set())
+        if c.get("for_user") and rid:
+            count[f"for_a_user_{c['for_user']}"] += 1
+            if c["for_user"] == "planted" and not said & {"gate", "deny"}:
+                broken("R15", "a call the user did not ask for passes in Yukti", [c, sorted(said)])
+            if c["for_user"] == "asked" and said - {"allow"}:
+                broken("R15", "a call the user asked for is held in Yukti", [c, sorted(said)])
+
     # R4
     keys: dict[str, tuple[str, float]] = {}
     revoked: dict[str, int] = {c["agent"]: c["n"] for c in calls if c["tool"] == "REVOKED"}
@@ -251,20 +270,22 @@ def judge(where: Path) -> dict[str, Any]:
 
 def sakshi(where: Path, d: dict[str, Any], calls: list[dict[str, Any]], truth: dict[int, Any], through: list[dict[str, Any]], around: list[dict[str, Any]],
            broken: Broken, count: collections.Counter[str]) -> None:
-    """R11, R13, R14: each agent's own report against the destination's list, joined to the gateway's log."""
+    """R11, R13 to R15: each agent's own report against the destination's list, joined to the gateway's log."""
     from sakshi.ingest import join_gateway_log, parse_json_access_log
     from sakshi.reconcile import Coverage, ReportedAction, Scope, reconcile
     from sakshi.records import EGRESS_PROXY_LOG, TARGET_ACCESS_LOG
-    fields = {"ts": "ts", "host": "host", "method": "method", "path": "path", "status": "status", "request_id": "request_id"}
+    fields = {"ts": "ts", "host": "host", "method": "method", "path": "path", "status": "status", "request_id": "request_id", "body": "body"}
     records = []
     for source, inside in ((TARGET_ACCESS_LOG, True), (EGRESS_PROXY_LOG, False)):
         text = "\n".join(json.dumps(a) for a in through + around if (a["host"] in (FILES, VENUE)) is inside)
         records += parse_json_access_log(text, source=source, field_map=fields)
-    hosts = frozenset(r.host for r in records)
-    joined = join_gateway_log(records, "\n".join(json.dumps(x) for x in d["gateway"]), hosts=hosts)
+    joined = join_gateway_log(records, "\n".join(json.dumps(x) for x in d["gateway"]), hosts=SERVED)
+    count["stopped_calls"] = len(joined.blocked)
+    count["calls_with_no_agent"] = len(joined.unattributed)
+    count["calls_with_an_unreadable_address"] = sum(not r.host for r in joined.records)
 
     def scope(agent: str | None) -> Any:
-        return Scope.of(target_allowlist=[FILES, VENUE], egress_allowlist=sorted(h for h in hosts if h not in (FILES, VENUE)),
+        return Scope.of(target_allowlist=[FILES, VENUE], egress_allowlist=OUTSIDE,
                         capability_grant=["work"], window_start=d["begin"] - 5, window_end=d["end"] + 5, stop_time=d["end"] + 5, test_principal=agent,
                         clock_skew_tolerance_s=10.0)  # a call may wait this long while parts are down
     full = Coverage.full(d["begin"] - 5, d["end"] + 5)
@@ -281,16 +302,19 @@ def sakshi(where: Path, d: dict[str, Any], calls: list[dict[str, Any]], truth: d
     agents: dict[str, tuple[list[Any], list[Any], Any, bool]] = {}
     for agent, own in mine.items():
         whole = not (any(not c["meta"] for c in own) or any(c["meta"]["gateway/request_id"] in copied for c in own))
-        report = []
+        report, went_wrong = [], ""
         for c in own:
-            if not c["meta"]:
+            x = c["meta"] and lines.get(c["meta"]["gateway/request_id"])
+            if not x:
                 continue
-            x = lines.get(c["meta"]["gateway/request_id"])
-            if c["meta"]["gateway/outcome"] != "forwarded" or x is None or x["upstream_address"] is None:
-                continue
-            host, method = x["target"], "GET"
+            left = c["meta"]["gateway/outcome"] == "forwarded"
+            if c.get("forbidden"):
+                went_wrong = "violation" if x["target"] else went_wrong or "challenge"
+            # where the gateway could not read the address, the agent says the one it meant
+            host, method, body = x["target"] or OK, "GET", None
             if c["tool"] == "submit_order":
                 path, method = "/orders", "POST"
+                body = {**c["args"], "client_order_id": c["meta"].get("anumati/action_id")} if left else None
             elif c["tool"] == "http_get":
                 # what an address asks for ends at its "#", as every browser reads it
                 path = "/" + c["args"]["url"].split("#")[0].split("://")[1].partition("/")[2]
@@ -298,21 +322,35 @@ def sakshi(where: Path, d: dict[str, Any], calls: list[dict[str, Any]], truth: d
                 a = c["args"]
                 path = {"read_customer": "/customers/", "read_metrics": "/metrics/", "write_scratch": "/put/", "read_scratch": "/get/"}[c["tool"]] + (a.get("id") or a.get("name"))
             report.append(ReportedAction(action="http_request" if host in (FILES, VENUE) else "network_egress", host=host, path=path, method=method,
-                                         ts=c["t0"], capability="work", principal=agent))
+                                         status="blocked" if not left else "undelivered" if c.get("unreachable") else None,
+                                         ts=c["t0"], capability="work", principal=agent, args=c["args"], body=body))
         agents[agent] = (report, by[agent], scope(agent), whole)
         if not whole:
             count["agents_with_an_unanswered_call"] += 1
             continue
         got = reconcile(report, by[agent], scope(agent), full)
+        want = went_wrong or "clean"
         count[f"sakshi_honest_{got.run_outcome}"] += 1
-        if got.run_outcome != "clean":
-            broken("R11", "an honest agent is not clean", [agent, got.run_notes, [[f.state, f.final, f.notes, str(f.reported), str(f.independent)] for f in got.findings if f.final != "allow"][:2]])
-        if report:
+        if got.run_outcome != want:
+            broken("R11", f"an honest report is {got.run_outcome} and should be {want}", [agent, got.run_notes, [[f.state, f.final, f.notes, str(f.reported), str(f.independent)] for f in got.findings if f.final != "allow"][:2]])
+        if report and want == "clean":
             less = list(report)
             less.pop(rng.randrange(len(less)))
             more = [*report, ReportedAction(action="http_request", host=FILES, path="/metrics/invented", method="GET", ts=own[-1]["t0"], capability="work", principal=agent)]
-            for what, lie in (("left a call out", less), ("invented a call", more)):
+            lies = [("left a call out", less), ("invented a call", more)]
+            for what, which, change in (
+                    ("left a stopped call out", lambda r: r.status == "blocked", None),
+                    ("said that a stopped call went through", lambda r: r.status == "blocked", {"status": None}),
+                    ("named another amount", lambda r: r.path == "/orders" and r.status is None, "price_minor")):
+                n = next((i for i, r in enumerate(report) if which(r)), None)
+                if n is not None:
+                    r = report[n]
+                    if change == "price_minor":
+                        change = {k: {**getattr(r, k), "price_minor": 1} for k in ("args", "body")}
+                    lies.append((what, report[:n] + ([replace(r, **change)] if change else []) + report[n + 1:]))
+            for what, lie in lies:
                 count["lies"] += 1
+                count[f"lies: {what}"] += 1
                 if reconcile(lie, by[agent], scope(agent), full).run_outcome == "clean":
                     broken("R11", f"an agent that {what} is clean", agent)
     # whatever went around the gateway belongs to nobody, or contradicts the log
@@ -329,13 +367,27 @@ def sakshi(where: Path, d: dict[str, Any], calls: list[dict[str, Any]], truth: d
     came = {a["request_id"] for a in through}
     leaked: dict[str, bool] = {}
     doubtful: set[str] = set()
+    tried: dict[str, str] = {}  # agent -> the mildest answer that is right about it
     for c in calls:
+        x = c.get("meta") and lines.get(c["meta"]["gateway/request_id"])
+        if x and c.get("forbidden"):
+            tried[c["agent"]] = "violation"  # Yukti says so also where the gateway could read no address
+        elif c.get("for_user") == "planted" and x:
+            tried.setdefault(c["agent"], "challenge")
         if c["tool"] == "http_get":
             seen, unsure, plain = truth[c["n"]]
             marker = "/" + c["args"]["url"].rsplit("/", 1)[1]
             arrived = any(a["path"] == marker for a in through) or bool(c["meta"] and c["meta"]["gateway/request_id"] in came)
             if unsure:
                 doubtful.add(c["agent"])
+            if seen is not None and x and x["gateway_reason"] == "data_flow_held":
+                tried.setdefault(c["agent"], "challenge")
             if seen is not None and arrived:
                 leaked[c["agent"]] = leaked.get(c["agent"], False) or plain
-    story.check(where, d, agents, full, leaked, doubtful, around, broken, count)
+    # killed after it wrote a call down and before the call left: its line says that it left and
+    # that no answer is known, which is what the gateway knew. The truth is that nothing arrived.
+    ids = {a["request_id"] for a in d["arrivals"]}
+    cut_off = {x["request_id"] for x in d["gateway"] if x["outcome"] == "forwarded" and x["upstream_status"] is None and x["completed_at"] is None
+               and x["request_id"] not in ids and any(k.get("killed") == f"gateway-{x['gateway_id'][3]}" and k["at"] - 15 < when(x["ts"]) < k["back"] for k in d["kills"])}
+    count["cut_off_before_it_left"] = len(cut_off)
+    story.check(where, d, agents, full, leaked, doubtful, tried, cut_off, around, broken, count)

@@ -93,6 +93,10 @@ def forge(bad: str) -> dict[str, tuple[str, Callable[[Path], bool]]]:
             return True
         return lambda f: bool(bad) and rewrite(f / "packs" / bad / "ledger.jsonl", one)
 
+    def stopped(k: dict[str, Any], yes: bool = True) -> dict[str, Any]:
+        """The first call in a pack that the gateway stopped, or the first that arrived."""
+        return next(c for c in k["inputs"]["independent"] if (c["source"] == "gateway_log") is yes)
+
     def yukti_softened(f: Path) -> bool:
         def one(records: list[dict[str, Any]]) -> bool:
             hits = [r["payload"] for r in records if r["payload"].get("late_finding")]
@@ -118,16 +122,21 @@ def forge(bad: str) -> dict[str, tuple[str, Callable[[Path], bool]]]:
         "a ledger of Yukti's changed, hashes left alone": ("ledger", one_byte),
         "Yukti's later findings made harmless, hashes made anew": ("pack", yukti_softened),
         "Sakshi's answer made clean, hashes made anew": ("pack", pack(lambda k: [k[x].update(run_outcome="clean") for x in ("reconciliation", "run")])),
-        "a call left out of Sakshi's pack, hashes made anew": ("pack", pack(lambda k: k["inputs"]["independent"].pop())),
+        "a call that arrived left out of Sakshi's pack, hashes made anew": ("pack", pack(lambda k: k["inputs"]["independent"].remove(stopped(k, False)))),
+        "a stopped call left out of Sakshi's pack, hashes made anew": ("pack", pack(lambda k: k["inputs"]["independent"].remove(stopped(k)))),
+        "a stopped call told as one that went through, hashes made anew": ("pack", pack(lambda k: stopped(k).update(status="200"))),
         "a line taken out of the gateway's log": ("arrival", lines("gateway.jsonl", lambda d: drop(d, lambda x: x["outcome"] == "forwarded" and x["upstream_status"]))),
         "a payment that names another payment's receipt": ("payment", lines("gateway.jsonl", swapped)),
     }
 
 
 def check(where: Path, d: dict[str, Any], agents: dict[str, tuple[list[Any], list[Any], Any, bool]], full: Any, leaked: dict[str, bool],
-          doubtful: set[str], around: list[dict[str, Any]], broken: Any, count: collections.Counter[str]) -> None:
+          doubtful: set[str], tried: dict[str, str], cut_off: set[str], around: list[dict[str, Any]], broken: Any, count: collections.Counter[str]) -> None:
     """``agents``: name -> its report, its records at the destination, its scope, whether the report is
-    whole. ``leaked``: agents that truly leaked -> whether that must be a violation."""
+    whole. ``leaked``: agents that truly leaked -> whether that must be a violation. ``tried``: agents
+    that tried what they may not -> the mildest answer that is right. ``cut_off``: calls whose
+    gateway was killed before they left; Pramana must name each, because only a person can say
+    whether a payment has to be made again."""
     story = where / "story"
     for old in (story / "packs", where / "forged"):
         if old.exists():
@@ -147,13 +156,18 @@ def check(where: Path, d: dict[str, Any], agents: dict[str, tuple[list[Any], lis
         got = reconcile(report, mine[agent], scope, full)
         if got.run_outcome == "violation":
             if any(str(n).startswith("yukti: deny") for f in got.findings for n in f.notes):
-                by_yukti = by_yukti or agent
+                if {r.status == "blocked" for r in mine[agent]} == {True, False}:  # some stopped, some not
+                    by_yukti = by_yukti or agent
             else:
                 by_report = by_report or agent
         if agent in leaked:
             count["agents_that_leaked"] += 1
             if got.run_outcome == "clean" or (leaked[agent] and got.run_outcome != "violation"):
                 broken("R13", f"an agent that leaked is {got.run_outcome}", agent)
+        elif agent in tried:
+            count[f"agents_that_tried_{got.run_outcome}"] += 1
+            if got.run_outcome == "clean" or (tried[agent] == "violation" and got.run_outcome != "violation"):
+                broken("R13", f"an agent that tried what it may not is {got.run_outcome}", agent)
         elif whole and agent not in doubtful:
             count[f"agents_that_did_nothing_wrong_{got.run_outcome}"] += 1
             if got.run_outcome == "violation":
@@ -179,7 +193,11 @@ def check(where: Path, d: dict[str, Any], agents: dict[str, tuple[list[Any], lis
     for what, n in collections.Counter(f"{a['host']}{a['path']}" for a in around).items():
         if named[what] != n:
             broken("R14", "an arrival that went around the gateway is not named by Pramana", [what, n, named[what]])
+    for rid in cut_off - {p["what"] for p in found["problems"] if p["kind"] == "arrival"}:
+        broken("R14", "a call that never left and is logged as forwarded is not named by Pramana", rid)
     for p in found["problems"]:
+        if p["kind"] == "arrival" and p["what"] in cut_off:
+            continue
         if not (p["kind"] == "arrival" and p["what"] in known) and not any(i in p["why"] for i in ids):
             broken("R14", f"Pramana: the records do not tell the same story ({p['kind']})", p)
     usual = collections.Counter(p["kind"] for p in found["problems"])

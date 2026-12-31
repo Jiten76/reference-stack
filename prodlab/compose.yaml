@@ -5,7 +5,7 @@
 name: prodlab
 
 x-yukti: &yukti
-  build: {context: ., dockerfile: Dockerfile.yukti}
+  build: {context: ., dockerfile: Dockerfile.yukti, args: {YUKTI_IMAGE: "${YUKTI_IMAGE:-refstack-yukti:0.8.0}"}}
   image: prodlab-yukti:local
   command: ["python", "/lab/yukti_serve.py"]
   environment: &yukti_env

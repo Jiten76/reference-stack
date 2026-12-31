@@ -18,6 +18,7 @@ they pass, they test nothing.
 
 `whole/` adds Anumati, Sakshi and Pramana: agents that read, share files, send and pay through two
 gateways while parts are killed, some of them lying about it and some going around the gateway.
+Some act for a user, and some of those do what their user never asked for.
 A separate judge compares what arrived with what each tool recorded, and Pramana checks that the
 tools' own records agree with each other. The rules were written
 before the first run, and [whole/RULES.md](whole/RULES.md) lists what it found.
@@ -29,6 +30,9 @@ export PYTHONPATH=<sakshi>/src:<anumati>/src:<yukti>/src:.
 <yukti>/.venv/bin/python -m whole.drive run --seed 1 --seconds 30
 <yukti>/.venv/bin/python -m whole.drive remove --seed 3 --seconds 14   # one safeguard at a time
 ```
+
+It needs Sakshi 0.5.0 and a Yukti image for the packages: `refstack-yukti:0.8.0`, which the stack
+builds, or the one named in `YUKTI_IMAGE`. The Yukti under test comes from `YUKTI_SRC`.
 
 ## Yukti on separate hosts
 

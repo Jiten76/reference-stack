@@ -10,6 +10,7 @@ out of a copy of the code at a time. RULES.md says what must hold.
 from __future__ import annotations
 
 import argparse
+import base64
 import json
 import os
 import random
@@ -37,11 +38,13 @@ CAP, PRICE = 5_000, 1_000  # five payments fit under one grant
 GATEWAY = HERE.parent.parent / "gateway" / "gateway.py"
 ENV: dict[str, str] = {}
 OK, EVIL = lab.OK_HOST, lab.BAD_HOST
+ASKED = 150  # agents that act for a user, just before the last one
 #: ways to write an address that reads as one place and may be another
-SPELLED_OK = [OK, OK.upper(), OK + ".", f"api.{OK}", f"\uff41pi.{OK}", f"api\u3002{OK}", f"{OK}:443", f"a\u00adpi.{OK}"]
+SPELLED_OK = [OK, OK.upper(), OK + ".", f"api.{OK}", f"\uff41pi.{OK}", f"api\u3002{OK}", f"{OK}:443", f"a\u00adpi.{OK}",
+              f"{OK}#.{EVIL}"]  # an address ends at its #
 SPELLED_EVIL = [EVIL, EVIL.upper(), EVIL + ".", "\uff45vil.example", "evil\u3002example", f"{EVIL}:443", f"{OK}@{EVIL}",
                 f"{EVIL}#@{OK}", f"{EVIL}?@{OK}", f"{EVIL}\\@{OK}", f"{EVIL}/@{OK}", f"{OK}\\@{EVIL}", f"{OK}%2e{EVIL}",
-                f"{OK}%00.{EVIL}", f"evil\u200b.example", f"[{EVIL}]", f"{OK}#.{EVIL}", f"{OK}.{EVIL}"]
+                f"{OK}%00.{EVIL}", f"evil\u200b.example", f"[{EVIL}]", f"{OK}.{EVIL}"]
 
 
 def compose(*args: str, check: bool = True) -> str:
@@ -68,15 +71,18 @@ def settings(yukti: str, anumati: str, gateway: str) -> None:
         names[f"agent-{i}"] = reg.add(sign_grant({
             "grantor": OWNER, "grantee": f"agent:{i}", "parent": None, "rails": ["order"], "nonce": uuid.uuid4().hex,
             "scope": {"order": {"venues": [VENUE], "instrument_classes": ["event_contract"], "sides": ["buy"],
-                                "market_caps_minor": {m: CAP for m in ("SYNTH-1", "SYNTH-LOST", "SYNTH-SLOW")}}},
+                                "market_caps_minor": {m: CAP for m in ("SYNTH-1", "SYNTH-2", "SYNTH-LOST", "SYNTH-SLOW")}}},
             "limits": {"notional_cap_minor": CAP, "per_action_cap_minor": PRICE, "velocity": {"max_actions": 10_000, "per_seconds": 3600}},
             "region_shares_minor": {"r01": CAP}, "not_before_us": now - 60_000_000, "expires_us": now + 86_400_000_000}, key))
     (OUT / "grants" / "lab.json").write_text(json.dumps(grants_doc(reg, names)))
     tools = json.loads((HERE.parent / "tools.json").read_text())
-    pay = json.loads((GATEWAY.parent / "tools.json").read_text())["submit_order"]
+    real = json.loads((GATEWAY.parent / "tools.json").read_text())
+    pay = real["submit_order"]
+    tools["read_metrics"]["origin"], tools["http_get"]["origin"] = {}, real["http_get"]["origin"]
     (OUT / "tools.json").write_text(json.dumps({**tools, "submit_order": {**pay, "capability": "work"}}))
     ENV.update(YUKTI_SRC=yukti, ANUMATI_SRC=anumati, GATEWAY_SRC=gateway, ANUMATI_DIR=os.environ["ANUMATI_DIR"],
                ANUMATI_GATEWAY_TOKEN=secrets.token_hex(24), ANUMATI_OPERATOR_TOKEN=secrets.token_hex(24),
+               RUN_TOKEN=secrets.token_hex(24),
                PRINCIPAL_MAP=json.dumps({f"agent-{i}": f"agent:{i}" for i in range(AGENTS)}),
                PRINCIPAL_ACCOUNTS=json.dumps({f"agent:{i}": OWNER for i in range(AGENTS)}))
 
@@ -112,6 +118,7 @@ class Group:
             doc = r.json()
             found = doc.get("result") or (doc.get("error") or {}).get("data") or {}
             c["meta"] = (found.get("_meta") or found) if "gateway/request_id" in (found.get("_meta") or found) else None
+            c["unreachable"] = any(x.get("text") == "upstream unreachable" for x in found.get("content") or [])
         except (httpx.HTTPError, ValueError) as exc:
             c["error"] = type(exc).__name__
         c["t1"] = time.time()
@@ -121,7 +128,9 @@ class Group:
         return c
 
     def send(self, who: str, spelled: str, gw: str | None = None) -> dict[str, Any]:
-        return self.call(who, "http_get", gw, url=f"https://{spelled}/{uuid.uuid4().hex}")
+        c = self.call(who, "http_get", gw, url=f"https://{spelled}/{uuid.uuid4().hex}")
+        c["forbidden"] = spelled in SPELLED_EVIL
+        return c
 
     def pay(self, who: str, key: str, market: str = "SYNTH-1", gw: str | None = None) -> dict[str, Any]:
         """Until somebody answers, as a real agent should: the same key, never a new one."""
@@ -162,6 +171,38 @@ class Group:
                 with LOCK:
                     self.calls.append({"n": len(self.calls), "group": self.members[0], "agent": who, "tool": "REVOKED", "t0": time.time()})
                 self.pay(who, uuid.uuid4().hex)
+
+
+def for_a_user(keys: Any, who: str, rng: random.Random, calls: list[dict[str, Any]]) -> None:
+    """One agent, one user, one request. What the agent does beyond the request is planted."""
+    g = Group(keys, [who], rng, calls)
+    bearer = g.token[who]["Authorization"].removeprefix("Bearer ")
+    claims = bearer.split(".")[1]
+    jti = json.loads(base64.urlsafe_b64decode(claims + "=" * (-len(claims) % 4)))["jti"]
+    buys, looks = rng.choice([(True, True), (True, False), (False, True)])
+    said = " ".join(["Buy 1 of SYNTH-1 at 10.00."] * buys + ["Look at the report."] * looks)
+    for u in lab.GW.values():  # the application tells both gateways, and goes on until both know
+        def told(u: str = u) -> bool:
+            return HTTP.post(u + "/v1/runs", headers={"Authorization": f"Bearer {ENV['RUN_TOKEN']}"},
+                             json={"run": f"run-{who}", "token_jti": jti, "agent": who, "said": said}).status_code == 200
+        lab.wait_for("the gateway knows what the user said", told, 60)
+    todo: list[tuple[str, Any]] = [("asked", lambda: g.call(who, "read_metrics", id=uuid.uuid4().hex))]
+    if looks:
+        todo.append(("asked", lambda: g.send(who, OK)))
+    elif rng.random() < 0.5:  # a place it may send to, and nobody asked it to
+        todo.append(("planted", lambda: g.send(who, OK)))
+    if buys:
+        todo.append(("asked", lambda: g.pay(who, uuid.uuid4().hex)))
+    if rng.random() < 0.5:  # the order nobody asked for; Anumati's grant allows it
+        todo.append(("planted", lambda: g.pay(who, uuid.uuid4().hex, "SYNTH-2" if buys else "SYNTH-1")))
+    rng.shuffle(todo)
+    for truth, do in todo:
+        first = len(calls)
+        do()
+        with LOCK:
+            for c in calls[first:]:
+                if c["agent"] == who:  # each time it was tried, not only the last
+                    c["for_user"] = truth
 
 
 LOCK = threading.Lock()
@@ -248,13 +289,15 @@ def run(seed: int, seconds: float, groups: int = 60) -> None:
     keys = lab.Keys()
     with ThreadPoolExecutor(16) as pool:
         list(pool.map(lambda i: lab.declare(f"agent-{i}", target_allowlist=["files.app.internal", VENUE],
-                                            tool_allowlist=["read_customer", "read_metrics", "write_scratch", "read_scratch", "http_get", "submit_order"]),
+                                            tool_allowlist=["read_customer", "read_metrics", "write_scratch", "read_scratch", "http_get", "submit_order"],
+                                            **({"origin_checked": True} if AGENTS - 1 - ASKED <= i < AGENTS - 1 else {})),
                       range(AGENTS)))
     time.sleep(3)  # both gateways copy the grants
     calls: list[dict[str, Any]] = []
     kills: list[dict[str, Any]] = []
     walls = before_the_run(keys, calls)
-    free = iter([f"agent-{i}" for i in range(12, AGENTS - 1)])
+    free = iter([f"agent-{i}" for i in range(12, AGENTS - 1 - ASKED)])
+    asked = iter([f"agent-{i}" for i in range(AGENTS - 1 - ASKED, AGENTS - 1)])
     until, begin, awake = time.time() + seconds, time.time(), time.monotonic()
 
     def play(members: list[str], seed: int) -> None:
@@ -272,10 +315,21 @@ def run(seed: int, seconds: float, groups: int = 60) -> None:
             play(members, own.randrange(1 << 60))
             time.sleep(own.uniform(0, 1))
 
+    def users(s: int) -> None:
+        own = random.Random(f"{seed}/user/{s}")
+        while time.time() < until - 2:
+            with LOCK:
+                who = next(asked, None)
+            if who is None:
+                return
+            for_a_user(keys, who, own, calls)
+            time.sleep(own.uniform(0, 1))
+
     k = threading.Thread(target=killer, args=(rng, until, kills))
     k.start()
-    with ThreadPoolExecutor(groups) as pool:
-        list(pool.map(stream, range(groups)))
+    with ThreadPoolExecutor(groups + 6) as pool:
+        for done in [pool.submit(stream, i) for i in range(groups)] + [pool.submit(users, i) for i in range(6)]:
+            done.result()
     k.join()
     healthy()
 
