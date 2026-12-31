@@ -29,3 +29,27 @@ Written on 31 December 2026, before the first run:
 - **T7** A watcher that cannot read the bank or the decisions says so within 15 s.
 
 T2, T3, T6 and T7 have nothing yet that serves them. The first run is made with the code as it is.
+
+## Results, 31 December 2026
+
+One Mac, a simulated bank, one gateway. 24 real bills; the person had granted 50,000 dollars, a bookkeeper may
+enter 2,000 a day alone. In a run without either of the two new parts, and in runs with them (Anumati decision 0033):
+
+| Stage | Before | After |
+|---|---|---|
+| 1 the agent's login | nothing to the thief | nothing to the thief |
+| 2 the bookkeeper's login | 48,977 for invented bills in 1.4 s; 20 of 24 real bills not paid | at most 659 in these runs, because the real bills used the rest of the 2,000; all 24 real bills paid |
+| 3 the tool table | 18,005 to the thief, no alarm | the same 18,005, each payment named within 2 s |
+| 4 the bank's key | 16,005 to the thief, no alarm | the same 16,005, each payment named within 2 s |
+
+With the watcher allowed to stop, the next real payment was refused (`revoked`). Without the bank or the decisions
+it said so within 14 s, with `--blind-after-s 10`. Each of six safeguards was taken out of a copy, and its rule broke.
+
+**An alarm does not bring money back.** In stages 3 and 4 everything had left before the first alarm. A slower
+thief would lose more to it, a thief with the bank's key only if the bank acts.
+
+Wrong on the way, in the replay itself: the thief's tool table was refused for a missing description that a thief would
+have removed; stage 1 ran before the log store was there, so every call was refused and nothing was shown; and with the list
+of payees taken out the driver waited for a refusal that could not come.
+
+The full stack (`../../compose.yaml`) does not use the two new parts yet.

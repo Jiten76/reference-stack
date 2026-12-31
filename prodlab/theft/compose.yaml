@@ -1,0 +1,64 @@
+# Laid over ../compose.yaml: a bills desk, Anumati and a simulated bank. One gateway, one Yukti copy.
+name: theftlab
+
+x-anumati: &anumati
+  build: {context: "${ANUMATI_DIR:?}"}
+  image: theftlab-anumati:local
+  networks: [control]
+  mem_limit: 256m
+
+services:
+  authority:
+    <<: *anumati
+    command: ["python", "-m", "anumati.authority", "--file", "/data/revocations.jsonl"]
+    environment: {ANUMATI_OPERATOR_TOKENS: "lab=${ANUMATI_OPERATOR_TOKEN}", ANUMATI_DESK_TOKENS: "desk=${ANUMATI_DESK_TOKEN}"}
+    ports: ["127.0.0.1:18096:8096"]
+    volumes: ["${ANUMATI_SRC:?}:/app/src:ro", "authority:/data"]
+  decider-1:
+    <<: *anumati
+    command: ["python", "-m", "anumati.decider", "--region", "r01", "--data", "/data", "--grants", "/grants",
+              "--policy", "/app/frozen/policy.json", "--authority", "http://authority:8096"]
+    environment: {ANUMATI_GATEWAY_TOKENS: "gw-r01=${ANUMATI_GATEWAY_TOKEN}", ANUMATI_DESK_TOKENS: "desk=${ANUMATI_DESK_TOKEN}"}
+    volumes: ["${ANUMATI_SRC:?}:/app/src:ro", "./.run/theft/grants:/grants:ro", "decider:/data"]
+    restart: on-failure
+  bills:
+    <<: *anumati
+    entrypoint: ["sh", "-c", "exec python -m anumati.bills --root /grants/root.json --agent agent:0 --region r01 --file /data/bills.jsonl --authority http://authority:8096 $DESK_MORE"]
+    command: []
+    environment:
+      ANUMATI_DESK_TOKEN: ${ANUMATI_DESK_TOKEN}
+      ANUMATI_CLERK_TOKENS: clerk=${ANUMATI_CLERK_TOKEN}
+      ANUMATI_PERSON_TOKENS: person=${ANUMATI_PERSON_TOKEN}
+      DESK_MORE: ${DESK_MORE-}
+    ports: ["127.0.0.1:18098:8098"]
+    volumes: ["${ANUMATI_SRC:?}:/app/src:ro", "./.run/theft/grants:/grants:ro", "bills:/data"]
+    restart: on-failure
+  # reads two lists and may have a permission withdrawn. It cannot pay, and cannot allow a payment
+  watch:
+    <<: *anumati
+    profiles: [watch]
+    entrypoint: ["sh", "-c", "exec python -m anumati.payment_watch --log /decider/r01.log --bank http://upstream:8081 --alarms /out/alarms.jsonl --blind-after-s 10 $WATCH_MORE"]
+    command: []
+    environment:
+      ANUMATI_BANK_TOKEN: ${BANK_READ_TOKEN}
+      ANUMATI_OPERATOR_TOKEN: ${ANUMATI_OPERATOR_TOKEN}
+      WATCH_MORE: ${WATCH_MORE-}
+    networks: [control, edge]
+    volumes: ["${ANUMATI_SRC:?}:/app/src:ro", "decider:/decider:ro", "./.run/theft/out:/out"]
+    restart: on-failure
+  gateway-a:
+    environment:
+      GATEWAY_ANUMATI_URL: http://decider-1:8095
+      GATEWAY_ANUMATI_TOKEN: ${ANUMATI_GATEWAY_TOKEN}
+      GATEWAY_PRINCIPAL_MAP: '{"agent-0": "agent:0"}'
+      GATEWAY_PRINCIPAL_ACCOUNTS: '{"agent:0": "human:refstack-owner"}'
+      GATEWAY_TOOLS: /lab/.run/theft/tools.json
+    volumes: ["${GATEWAY_SRC:?}:/app/gateway.py:ro"]
+  upstream:
+    environment: {ARRIVALS_KEEP: "0", BANK_READ_TOKEN: "${BANK_READ_TOKEN}"}
+    networks: {edge: {aliases: [bank.sandbox.internal]}}
+
+volumes:
+  authority:
+  decider:
+  bills:
