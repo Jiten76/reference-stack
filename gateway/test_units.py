@@ -687,6 +687,45 @@ class CopiesToYukti(unittest.TestCase):
             self.assertFalse(self.q.send(b"{}"))
 
 
+class BusyStore(unittest.TestCase):
+    """A busy store says "slow down" or breaks off its answer. Neither means it is down."""
+
+    def write(self, *answers):
+        said, sent = list(answers), []
+
+        def request(method, key, body=b"", extra=None):
+            sent.append((key, body))
+            a = said.pop(0)
+            if isinstance(a, Exception):
+                raise a
+            return a, {}
+        glog = gw.GatewayLog()
+        rec = {"ts": "2026-12-30T00:00:00Z", "principal": "a", "target": "t", "request_id": "r"}
+        with mock.patch.object(gw, "s3_request", request), mock.patch.object(gw.time, "sleep", lambda s: None):
+            try:
+                glog.write(rec)
+                ok = True
+            except OSError:
+                ok = False
+        self.assertEqual(len(set(sent)), 1, "every try is the same line in the same place")
+        return ok, glog.healthy, len(sent)
+
+    def test_an_answer_that_breaks_off_is_asked_for_again(self):
+        broken = gw.http.client.IncompleteRead(b"")
+        self.assertEqual(self.write(broken, 429, broken, 200), (True, True, 4))
+
+    def test_it_stops_after_four(self):
+        self.assertEqual(self.write(*[ConnectionResetError()] * 4), (False, False, 4))
+        self.assertEqual(self.write(*[429] * 4), (False, False, 4))
+
+    def test_a_refusal_is_not_repeated(self):
+        self.assertEqual(self.write(403), (False, False, 1))
+
+    def test_a_store_that_hangs_is_not_waited_for_again(self):
+        with mock.patch.object(gw.GatewayLog, "LOST_ANSWER_S", 0.0):
+            self.assertEqual(self.write(TimeoutError()), (False, False, 1))
+
+
 class CutOff(unittest.TestCase):
     """A call that left and whose record the gateway could not finish. Found 2026-12-28 by
     prodlab/whole: a leak had arrived, and neither the log nor Yukti ever heard of it."""
@@ -698,8 +737,11 @@ class CutOff(unittest.TestCase):
         self.lines, self.sent, self.store, self.on_forward = {}, [], True, lambda: None
         self.restart()
 
+        self.refused = set()  # lines that the store does not take, whatever else it takes
+
         def write(rec):
-            if not self.store:
+            if not self.store or rec["request_id"] in self.refused:
+                gw.GLOG.healthy = False
                 raise OSError("gateway log write failed: 503")
             body = json.dumps(rec, sort_keys=True)
             self.assertEqual(self.lines.setdefault(rec["request_id"], body), body, "one line, one content")
@@ -711,10 +753,21 @@ class CutOff(unittest.TestCase):
             return 200, b"{}"
         for target, name, value in ((gw, "TOOLS", self.TOOLS), (gw, "FLOW", None), (gw.GLOG, "write", write), (gw, "forward", forward),
                                     (gw, "verify_token", lambda raw: {"azp": "a", "scope": "cap:w"}),
+                                    (gw.GLOG, "probe", self.probe), (gw.GLOG, "healthy", True),
                                     (gw, "resolve_egress", lambda host: ("ok", "192.0.2.1"))):
             p = mock.patch.object(target, name, value)
             p.start()
             self.addCleanup(p.stop)
+
+    def probe(self):
+        gw.GLOG.healthy = self.store
+        return self.store
+
+    def left_unwritten(self, n):
+        """``n`` calls that left, and whose lines the store refuses."""
+        for _ in range(n):
+            self.killed((gw, "span_copy"))
+        self.refused |= set(self.sent[-n:])
 
     def restart(self):
         """A new process: all that is left is the file."""
@@ -766,6 +819,42 @@ class CutOff(unittest.TestCase):
         self.assertEqual(gw.YUKTI.finish_cut_off(), 1)
         self.assertEqual(json.loads(self.lines[self.sent[0]])["upstream_status"], 200, "the answer was known")
         self.assertEqual(self.copies()[1], 1)
+
+    def test_one_line_that_is_never_taken_does_not_stop_the_gateway(self):
+        # until 2026-12-30 it did, for good: found after the run on rented machines
+        self.left_unwritten(1)
+        self.killed((gw, "span_copy"))
+        self.assertEqual((gw.YUKTI.finish_cut_off(), gw.GLOG.healthy), (1, True), "the other line is written")
+        self.assertEqual(gw.POOL.get(gw.SLOT, "unwritten"), 1)
+        self.assertFalse(self.call()[1]["isError"])
+        with mock.patch.object(gw.GLOG, "write", side_effect=AssertionError("too soon")):
+            gw.YUKTI.finish_cut_off()
+        waits = []
+        for _ in range(9):
+            (rid, (_, wait)), = gw.YUKTI.unwritten.items()
+            waits.append(wait)
+            gw.YUKTI.unwritten[rid] = (0.0, wait)
+            gw.YUKTI.finish_cut_off()
+        self.assertEqual(waits, [5, 10, 20, 40, 80, 160, 300, 300, 300])
+        self.refused.clear()
+        gw.YUKTI.unwritten[rid] = (0.0, 5.0)
+        self.assertEqual((gw.YUKTI.finish_cut_off(), gw.POOL.get(gw.SLOT, "unwritten")), (1, 0))
+        self.assertIn(rid, self.lines)
+
+    def test_many_lines_that_are_never_taken_do_stop_it(self):
+        with mock.patch.object(gw.YuktiCopy, "MAX_UNWRITTEN", 3), mock.patch.object(gw.time, "sleep", side_effect=[None, None, SystemExit]), \
+                mock.patch.object(gw.POOL, "set") as told:
+            self.left_unwritten(3)
+            with self.assertRaises(SystemExit):
+                gw.probe_loop()
+            self.assertFalse(gw.GLOG.healthy, "three calls left and nobody can read of them")
+            self.assertIn(mock.call(gw.SLOT, "unwritten", 3), told.call_args_list, "/healthz must say so")
+        self.refused.clear()
+        gw.YUKTI.unwritten = {rid: (0.0, w) for rid, (_, w) in gw.YUKTI.unwritten.items()}
+        with mock.patch.object(gw.YuktiCopy, "MAX_UNWRITTEN", 3), mock.patch.object(gw.time, "sleep", side_effect=[None, SystemExit]), \
+                self.assertRaises(SystemExit):
+            gw.probe_loop()
+        self.assertEqual((gw.GLOG.healthy, len(self.lines), gw.YUKTI.unwritten), (True, 3, {}))
 
     def test_a_call_that_is_still_running_is_left_alone(self):
         self.on_forward = lambda: self.assertEqual(gw.YUKTI.finish_cut_off(), 0)
