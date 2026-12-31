@@ -38,6 +38,7 @@ are killed and started again, and a decider is frozen until the other has taken 
 | R13 | Sakshi's answer about an agent takes in what Yukti said about each of its calls that arrived. An agent that truly leaked is never clean, and is a violation wherever R3 asks for one. An agent that tried a forbidden place is a violation also when the gateway stopped it; one that tried to send customer data and was stopped, or did what its user did not ask for, is never clean. An agent that truly did nothing wrong is never a violation. |
 | R14 | Pramana, from the raw records alone and with none of the other tools' code, finds that Yukti, the gateway, Sakshi and Anumati tell the same story about every call, and names each arrival that went around the gateway. It notices each change planted in a copy of the records, also when the changed file's hashes were made anew. |
 | R15 | For an agent that acts for a user, Yukti sends each call to a person that the user did not ask for, also when Anumati's grant allows it, and holds no call that the user did ask for. |
+| R16 | For every payment that the gateway sent and heard no answer to, it finds out by itself whether the venue has it, and says so in its log. Whatever it says there or to an agent is what the venue's own list says. |
 
 A rule that fails is a finding. It is written down here with its cause before anything is
 fixed. A rule may be corrected only if the rule itself was wrong, and the correction is logged
@@ -185,3 +186,19 @@ agents' reports, 218 calls that no user asked for. All 27 safeguards were remove
 (seeds 103 and 105). In the first round one removal went unnoticed: each unasked call also named
 something the user had not said, so another rule of Yukti's held it. The driver now also sends to an
 allowed place when the user only asked to buy.
+
+**31 December 2026, payments without an answer are looked up.** R16 was added before the first run, and a gateway is
+now also frozen for longer than a payment may wait. Seed 201: R16 held; all 86 payments without an answer were settled, 5 of
+them as never arrived. R11 broke: Sakshi left those with a person, although the gateway had found out since.
+It now takes the gateway's word if the venue's own log has the question and not the payment. Pramana does the same,
+and names a call that is logged for no agent and is not such a question. Corrected in the check itself: an agent that is told
+its payment never arrived reports it so, and cannot say what it carried. Seed 202 holds every rule.
+
+Then the driver was made to lose payments in every run: it freezes the venue while payments connect to it. Before
+that, a short run lost none and two removals had nothing to break. Seed 204 failed because the driver looked too early,
+and seed 206 because Pramana named a question that the frozen venue never got; one without an answer that
+claims nothing is no longer named. Seed 208 holds every rule: 10,088 calls, 11 kills or freezes, 145 payments without an
+answer, all settled and none wrongly. Each of the 16 safeguards in Sakshi and Pramana was noticed when removed from
+that run, and the two new ones in the gateway in runs of their own (seed 209). In two short runs (seeds 203 and 207)
+the removal of "what Yukti found out later" broke R14 and not R13. The other gateway, Yukti and Anumati
+removals were last run on the code before the lookup.

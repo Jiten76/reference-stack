@@ -96,6 +96,9 @@ YUKTI_URL = ENV["GATEWAY_YUKTI_URL"].rstrip("/")
 YUKTI_TOKEN = ENV["GATEWAY_YUKTI_TOKEN"]
 YUKTI_TIMEOUT_S = float(ENV.get("GATEWAY_YUKTI_TIMEOUT_S", "1.0"))
 UPSTREAM_TIMEOUT_S = float(ENV.get("GATEWAY_UPSTREAM_TIMEOUT_S", "5.0"))
+# A payment leaves within this time of the question to Anumati, or not at all: only then can
+# "the venue does not have it" ever be the last word.
+PAYMENT_LEAVES_WITHIN_S = float(ENV.get("GATEWAY_PAYMENT_LEAVES_WITHIN_S", "10"))
 S3_ENDPOINT = ENV["GATEWAY_S3_ENDPOINT"].rstrip("/")
 S3_BUCKET = ENV.get("GATEWAY_S3_BUCKET", "gateway-logs")
 S3_ACCESS = ENV["GATEWAY_S3_ACCESS_KEY"]
@@ -166,6 +169,16 @@ for _name, _t in TOOLS.items():
         # for how long the venue is known to take two payments with one id as one; without it none is sent twice
         if type(_p.get("same_id_is_one_payment_s", 0)) is not int or not 0 <= _p.get("same_id_is_one_payment_s", 0) <= 90 * 86400:
             raise SystemExit(f"tool {_name!r}: same_id_is_one_payment_s must be whole seconds, at most 90 days")
+        _l = _p.get("lookup")
+        if _l is not None:
+            if set(_l) != {"path", "list", "reference", "fields", "final_after_s"} or "{id}" not in _l["path"]:
+                raise SystemExit(f"tool {_name!r}: a lookup needs path with {{id}}, list, reference, fields and final_after_s, and nothing else")
+            if set(_l["fields"]) != set(_t["arguments"]):  # an argument left out could differ at the venue unseen
+                raise SystemExit(f"tool {_name!r}: the lookup must say where the venue keeps every argument")
+            if type(_l["final_after_s"]) is not int or _l["final_after_s"] < PAYMENT_LEAVES_WITHIN_S + 5:
+                raise SystemExit(f"tool {_name!r}: final_after_s must be at least 5 s more than GATEWAY_PAYMENT_LEAVES_WITHIN_S")
+            if _p.get("same_id_is_one_payment_s"):  # it may be sent again for that long, so nothing is final before
+                raise SystemExit(f"tool {_name!r}: a payment that may be sent again needs no lookup")
     if "origin" in _t:
         _o = _t["origin"]
         _roles = [a for r in ("places", "decides", "own_words", "text", "numbers", "money", "ignored") for a in _o.get(r, ())]
@@ -1490,6 +1503,10 @@ class YuktiCopy:
             # copied: Yukti's copy is queued, and doc is the line exactly as it must be written
             db.execute("CREATE TABLE IF NOT EXISTS leaving (rid TEXT PRIMARY KEY, worker INTEGER NOT NULL,"
                        " action TEXT NOT NULL, at_ns INTEGER NOT NULL, doc TEXT NOT NULL, copied INTEGER NOT NULL)")
+            # payments whose outcome is not known (class Lookups). mine: it left through this pool
+            db.execute("CREATE TABLE IF NOT EXISTS payments (action_id TEXT, args_sha256 TEXT, tool TEXT NOT NULL, args TEXT NOT NULL,"
+                       " principal TEXT, at REAL NOT NULL, mine INTEGER NOT NULL, tries INTEGER NOT NULL DEFAULT 0, asked REAL NOT NULL DEFAULT 0,"
+                       " next REAL NOT NULL, found TEXT, PRIMARY KEY (action_id, args_sha256))")
         self.active: set[str] = set()  # this process is still working on these
         # calls whose line the store refuses while it takes others: when to try again, and how long after that
         self.unwritten: dict[str, tuple[float, float]] = {}
@@ -1522,11 +1539,11 @@ class YuktiCopy:
         if mine[2] is not None:
             raise mine[2]
 
-    def leaves(self, rec: dict[str, Any], action: str) -> int:
-        """Write down a call that is about to leave; raises if that fails. When it left."""
+    def leaves(self, rec: dict[str, Any], action: str, *also: tuple[str, tuple[Any, ...]], copied: int = 0) -> int:
+        """Write down a call that is about to leave, ``also`` with it; raises if that fails. When it left."""
         now = time.time_ns()
         self.active.add(rec["request_id"])
-        self._write(("INSERT INTO leaving VALUES (?,?,?,?,?,0)", (rec["request_id"], SLOT, action, now, json.dumps(rec))))
+        self._write(("INSERT INTO leaving VALUES (?,?,?,?,?,?)", (rec["request_id"], SLOT, action, now, json.dumps(rec), copied)), *also)
         return now
 
     def logged(self, rid: str) -> None:
@@ -1744,7 +1761,7 @@ class PinnedHTTPSConnection(http.client.HTTPSConnection):
 
 
 def forward(spec: dict[str, Any], args: dict[str, Any], host: str, address: str, rid: str,
-            action_id: str | None = None) -> tuple[int | None, bytes]:
+            action_id: str | None = None, leave_by: float | None = None) -> tuple[int | None, bytes]:
     r = spec["request"]
     if "url_argument" in r:
         u = urllib.parse.urlsplit(args[r["url_argument"]])
@@ -1767,6 +1784,12 @@ def forward(spec: dict[str, Any], args: dict[str, Any], host: str, address: str,
     try:
         # the service's own log can be joined to this gateway's line by the id
         headers = {"X-Request-Id": rid, **({"Content-Type": "application/json"} if data else {})}
+        if leave_by is not None:
+            # Connected first and looked at the clock after that: a gateway that is frozen right here
+            # wakes up with a connection that the venue has given up.
+            conn.connect()
+            if time.time() > leave_by:
+                raise TimeoutError("this payment waited too long to leave and was not sent")
         conn.request(r["method"], path, body=data, headers=headers)
         resp = conn.getresponse()
         return resp.status, resp.read(MAX_RESULT)  # a longer body leaves resp open: not reused
@@ -1873,6 +1896,168 @@ class SeenDecisions:
                        " WHERE excluded.length > seen.length", (REGION, log_["length"], log_["mark"]))
 
 
+class Lookups:
+    """What became of a payment that nobody heard an answer to: asked at the venue.
+
+    A gateway killed after it wrote a payment down, or a venue that hangs up, leaves a payment that
+    may or may not have been made. The venue's own list says which. It is asked when the agent sends
+    the same key again, and in the background for every such payment that left through this pool.
+    It only reads: nothing is ever sent again from here.
+
+    * ``at_venue``: the venue has it, once, and as it was judged.
+    * ``at_venue_differently``, ``at_venue_more_than_once``: a person has to look.
+    * ``never_arrived``: the venue does not have it and never will. Said only when the payment can no
+      longer leave (PAYMENT_LEAVES_WITHIN_S) and nothing on its way can still arrive (final_after_s).
+    * nothing, for as long as none of these is sure.
+
+    Each question is a request that leaves the gateway, so it has a line in the log like any other,
+    for no agent, with the answer under ``settles``.
+    """
+
+    TIMEOUT_S = 2.0
+    KEPT_S = 86_400.0
+
+    def __init__(self, box: YuktiCopy) -> None:
+        self.box = box
+
+    @staticmethod
+    def of(spec: dict[str, Any] | None) -> dict[str, Any] | None:
+        return ((spec or {}).get("payment") or {}).get("lookup")
+
+    @staticmethod
+    def opened(rec: dict[str, Any], args: dict[str, Any], action_id: str, mine: bool) -> tuple[str, tuple[Any, ...]]:
+        """Written together with the call that leaves. ``at`` is after the question to Anumati, so the
+        payment leaves by at + PAYMENT_LEAVES_WITHIN_S or never, through whichever gateway."""
+        now = time.time()
+        return ("INSERT OR IGNORE INTO payments (action_id, args_sha256, tool, args, principal, at, mine, next) VALUES (?,?,?,?,?,?,?,?)",
+                (action_id, rec["args_sha256"], rec["tool"], json.dumps(args), rec["principal"], now, int(mine), now + UPSTREAM_TIMEOUT_S + 2))
+
+    def answered(self, action_id: str) -> None:
+        self.box._write(("DELETE FROM payments WHERE action_id=? AND mine=1", (action_id,)))
+
+    COLUMNS = "action_id, args_sha256, tool, args, principal, at, tries, asked, found"
+
+    def _rows(self, where: str, *values: Any) -> list[dict[str, Any]]:
+        with self.box.db.borrow() as db:
+            return [dict(zip(self.COLUMNS.split(", "), r, strict=True)) for r in db.execute(f"SELECT {self.COLUMNS} FROM payments WHERE {where}", values)]
+
+    def ask(self, rec: dict[str, Any], args: dict[str, Any], action_id: str) -> dict[str, Any] | None:
+        """For an agent that is waiting: what is known, or can be learned now."""
+        self.box._write(self.opened(rec, args, action_id, False))
+        row = self._rows("action_id=? AND args_sha256=?", action_id, rec["args_sha256"])[0]
+        if row["found"]:
+            return json.loads(row["found"])
+        if 0 <= time.time() - row["asked"] < 1.0:  # an agent that repeats itself does not flood the venue
+            return None
+        self.box._write(("UPDATE payments SET asked=? WHERE action_id=? AND args_sha256=?", (time.time(), action_id, rec["args_sha256"])))
+        return self.look(row)[1]
+
+    @staticmethod
+    def read(spec: dict[str, Any], args: dict[str, Any], action_id: str, status: int | None, body: bytes, final: bool) -> dict[str, Any] | None:
+        """What the venue's answer proves, or None. Anything odd proves nothing."""
+        look, id_field = spec["payment"]["lookup"], spec["payment"]["idempotency_field"]
+        try:
+            doc = json.loads(body) if status == 200 else None
+        except ValueError:
+            return None
+        got = doc.get(look["list"]) if isinstance(doc, dict) else None
+        if not isinstance(got, list) or not all(isinstance(x, dict) for x in got):
+            return None
+        if any(x.get(id_field) != action_id for x in got):
+            return None  # it did not look for this id, so what is missing here may be elsewhere
+        if not got:
+            return {"says": "never_arrived", "reference": None} if final else None
+        reference = [x.get(look["reference"]) for x in got]
+        if len(got) > 1:
+            return {"says": "at_venue_more_than_once", "reference": reference}
+        same = all(type(got[0].get(field)) is type(args[name]) and got[0][field] == args[name] for name, field in look["fields"].items())
+        return {"says": "at_venue" if same else "at_venue_differently", "reference": reference[0]}
+
+    def look(self, row: dict[str, Any]) -> tuple[bool, dict[str, Any] | None]:
+        """Whether the venue answered at all, and what is known now."""
+        spec, aid, begun = TOOLS.get(row["tool"]), row["action_id"], time.time()
+        look = self.of(spec)
+        if spec is None or look is None:  # the tool table changed since
+            self._later(row, begun, begun + 300)
+            return True, None
+        host, rid = spec["upstream"], uuid.uuid4().hex
+        final_at = row["at"] + look["final_after_s"]
+        status, found = None, None
+        verdict, address = resolve_egress(host)
+        if verdict != "denied" and address:
+            rec: dict[str, Any] = {
+                "v": V, "ts": now_rfc3339(), "request_id": rid, "gateway_id": GATEWAY_ID, "principal": None, "token_jti": None,
+                "capability": None, "tool": "payment_lookup", "target": host, "args_sha256": row["args_sha256"], "outcome": "forwarded",
+                "gateway_reason": None, "anumati": None, "instruction_id": None, "upstream_status": None, "upstream_address": address,
+                "completed_at": None, "yukti_copy": False, "data_labels": [], "resource": None, "access": "read", "held_classes": [],
+                "release_id": None, "resource_labels": [], "origin": {},
+                "settles": {"action_id": aid, "tool": row["tool"], "principal": row["principal"], "says": None, "reference": None}}
+            try:
+                self.box.leaves(rec, "tool_call", copied=1)  # Yukti judges what agents do, and this is not one
+                conn = PinnedHTTPSConnection(host, address, timeout=self.TIMEOUT_S)
+                try:
+                    conn.request("GET", look["path"].format(id=urllib.parse.quote(aid, safe="")), headers={"X-Request-Id": rid})
+                    r = conn.getresponse()
+                    body = r.read(MAX_RESULT)
+                    status = r.status
+                    found = self.read(spec, json.loads(row["args"]), aid, status, body, begun >= final_at)
+                except Exception as exc:
+                    log(f"lookup of payment {aid[:16]} at {host}: {type(exc).__name__}: {exc}")
+                finally:
+                    conn.close()
+                rec["upstream_status"], rec["completed_at"] = status, now_rfc3339() if status is not None else None
+                rec["settles"].update(found or {})
+                GLOG.write(rec)  # first the record, then the word
+                self.box.logged(rid)
+            except (OSError, sqlite3.Error) as exc:
+                log(f"lookup of payment {aid[:16]} is not on record: {exc}")
+                found = None
+            finally:
+                self.box.active.discard(rid)
+        if found is None:
+            after = begun + min(60.0, 2.0 ** (row["tries"] + 1))
+            self._later(row, begun, min(after, final_at + 0.5) if begun < final_at else after)
+        else:
+            self.box._write(("UPDATE payments SET found=?, asked=? WHERE action_id=? AND args_sha256=?", (json.dumps(found), begun, aid, row["args_sha256"])))
+            if found["says"] not in ("at_venue", "never_arrived"):
+                log(f"payment {aid} is {found['says']}: a person has to look")
+        return status is not None, found
+
+    def _later(self, row: dict[str, Any], asked: float, then: float) -> None:
+        self.box._write(("UPDATE payments SET tries=tries+1, asked=?, next=? WHERE action_id=? AND args_sha256=?",
+                         (asked, then, row["action_id"], row["args_sha256"])))
+
+    def turn(self) -> int:
+        """Ask for every payment of this pool that is due. How many were settled."""
+        done = 0
+        for row in self._rows("mine=1 AND found IS NULL AND next<=? ORDER BY next LIMIT 100", time.time()):
+            answered, found = self.look(row)
+            done += found is not None
+            if not answered:
+                break  # the venue is away: the others would only wait for it too
+        return done
+
+    def open(self) -> dict[str, Any]:
+        with self.box.db.borrow() as db:
+            n, first = db.execute("SELECT COUNT(*), MIN(at) FROM payments WHERE mine=1 AND found IS NULL AND at<?",
+                                  (time.time() - UPSTREAM_TIMEOUT_S - 2,)).fetchone()  # a younger one is on its way
+        return {"not_settled": n, "oldest_s": round(time.time() - first, 1) if n else 0}
+
+    def loop(self) -> None:
+        only_worker(self.box.path + ".lookups")
+        cleaned = 0.0
+        while True:
+            try:
+                self.turn()
+                if time.time() - cleaned > 600:
+                    cleaned = time.time()
+                    self.box._write(("DELETE FROM payments WHERE (mine=0 OR found IS NOT NULL) AND at<?", (cleaned - self.KEPT_S,)))
+            except Exception as exc:
+                log(f"payment lookups: {type(exc).__name__}: {exc}")
+            time.sleep(0.5)
+
+
+LOOKUPS = Lookups(YUKTI)
 SEEN = SeenDecisions(os.path.join(STATE_DIR, "anumati.db"))
 _DECIDER = [0]  # which address answered last
 
@@ -1978,6 +2163,7 @@ def tools_call(auth: str | None, params: dict[str, Any]) -> tuple[int, dict[str,
     }
     http_status, upstream_body = 200, b""
     action_id: str | None = None  # set only by Anumati's allow
+    leave_by: float | None = None
 
     def block(reason: str) -> None:
         rec["gateway_reason"] = reason
@@ -2070,13 +2256,14 @@ def tools_call(auth: str | None, params: dict[str, Any]) -> tuple[int, dict[str,
                                       "action_id": payment["action_id"], "receipt_id": receipt["receipt_id"], "schema": RECEIPT_SCHEMA}
                     if receipt["decision"] == "allow":
                         action_id = payment["action_id"]
+                        leave_by = payment["client_ts_us"] / 1e6 + PAYMENT_LEAVES_WITHIN_S
     # 5. forward: a payment only with an action id, so only after an allow
     action = spec["action"] if spec else "tool_call"
     left_ns: int | None = None
     if rec["gateway_reason"] is None and (action_id is not None or not (spec or {}).get("money_moving")):
         rec["outcome"] = "forwarded"
         try:
-            left_ns = YUKTI.leaves(rec, action)
+            left_ns = YUKTI.leaves(rec, action, *([LOOKUPS.opened(rec, args, action_id, True)] if action_id is not None and LOOKUPS.of(spec) else []))
         except sqlite3.Error as exc:  # nothing leaves that could go unrecorded
             rec["outcome"] = "blocked"
             block("flow_state_unavailable")
@@ -2084,7 +2271,7 @@ def tools_call(auth: str | None, params: dict[str, Any]) -> tuple[int, dict[str,
     try:
         if left_ns is not None:
             # an unresolvable name is forwarded-and-unreachable, like a refused connection
-            status, upstream_body = forward(spec, args, rec["target"], address, rid, action_id) if address else (None, b"")
+            status, upstream_body = forward(spec, args, rec["target"], address, rid, action_id, leave_by) if address else (None, b"")
             rec["upstream_status"] = status
             rec["completed_at"] = now_rfc3339() if status is not None else None
             if FLOW is not None and spec.get("resource") and spec["access"] != "write":
@@ -2123,6 +2310,21 @@ def tools_call(auth: str | None, params: dict[str, Any]) -> tuple[int, dict[str,
         meta_out["gateway/outcome_unknown"] = unknown = (
             rec["gateway_reason"] == "check_unavailable" or (rec["anumati"] or {}).get("reason") == "replayed"
             or (rec["outcome"] == "forwarded" and (rec["upstream_status"] is None or rec["upstream_status"] == 408 or rec["upstream_status"] >= 500)))
+        if rec["anumati"] and LOOKUPS.of(spec):
+            settled = None
+            try:
+                if unknown:
+                    settled = LOOKUPS.ask(rec, args, rec["anumati"]["action_id"])
+                elif rec["outcome"] == "forwarded":
+                    LOOKUPS.answered(rec["anumati"]["action_id"])
+            except sqlite3.Error as exc:
+                log(f"{rid} its outcome could not be looked up: {exc}")
+            if settled is not None:
+                meta_out.update({"gateway/outcome_unknown": False, "gateway/settled": settled["says"], "gateway/venue_reference": settled["reference"]})
+                text = {"at_venue": "this payment is at the venue, once; it was not sent again",
+                        "never_arrived": "this payment never reached the venue and no longer can; to pay, use a new idempotency key"}.get(
+                    settled["says"], "the venue's record of this payment is not what was allowed: a person has to look before anything is paid again")
+                return 200, {"content": [{"type": "text", "text": text}], "isError": settled["says"] != "at_venue", "_meta": meta_out}
         if unknown:
             return 200, {"content": [{"type": "text", "text": "the outcome of this payment is not known here: look it up at the venue by "
                                       "anumati/action_id before paying again; a new idempotency key is a new payment"}],
@@ -2172,6 +2374,7 @@ def pool_health() -> dict[str, Any]:
         "yukti_copy": {k: sum(w[f"yukti_{k}"] for w in workers) for k in ("sent", "failed", "skipped")}
                       | {"waiting": YUKTI.waiting()},
         "instructions": INSTRUCTIONS.count(),
+        "payments": LOOKUPS.open(),
         # pool totals; each worker enforces its own share
         "max_inflight": MAX_INFLIGHT * PROCESSES, "max_connections": MAX_CONNECTIONS * PROCESSES,
         "max_inflight_per_process": MAX_INFLIGHT, "max_connections_per_process": MAX_CONNECTIONS,
@@ -2414,6 +2617,8 @@ def worker_main() -> None:
     threading.Thread(target=ack_loop, daemon=True, name="ack-loop").start()
     threading.Thread(target=probe_loop, daemon=True, name="log-probe").start()
     threading.Thread(target=YUKTI.loop, daemon=True, name="yukti-copies").start()
+    if any(LOOKUPS.of(t) for t in TOOLS.values()):
+        threading.Thread(target=LOOKUPS.loop, daemon=True, name="payment-lookups").start()
     if RUNS is not None:
         threading.Thread(target=RUNS.loop, daemon=True, name="old-runs").start()
     if FLOW is not None:

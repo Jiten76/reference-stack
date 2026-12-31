@@ -11,7 +11,8 @@ library only.
 The venue (venue.sandbox.internal, POST /orders) executes every order it receives, a
 repeated client_order_id included: a double payment must show, not be hidden by the venue.
 Market SYNTH-LOST executes and hangs up without an answer; SYNTH-SLOW executes and answers
-after 7 s, later than the gateway waits. GET :8081/orders is the venue's own record.
+after 7 s, later than the gateway waits. GET /orders?client_order_id= lists the orders with that id.
+GET :8081/orders is the venue's own record.
 
 The bank (bank.sandbox.internal, POST /transfers) takes two transfers with one
 client_order_id as one, as banks with an idempotency key do. It sends back the first transfer
@@ -82,6 +83,10 @@ class Upstream(BaseHTTPRequestHandler):
             if order["market"] == "SYNTH-SLOW":
                 time.sleep(7.0)
             answer["order"] = order
+        if host == "venue.sandbox.internal" and self.command == "GET" and urlsplit(self.path).path == "/orders":
+            wanted = parse_qs(urlsplit(self.path).query).get("client_order_id", [None])[0]
+            with LOCK:
+                answer["orders"] = [o for o in ORDERS if o.get("client_order_id") == wanted]
         if host == "bank.sandbox.internal" and self.command == "POST" and self.path == "/transfers":
             answer["transfer"] = transfer(json.loads(sent))
         body = json.dumps(answer).encode()

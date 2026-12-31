@@ -28,6 +28,7 @@ x-pay: &pay
   GATEWAY_PRINCIPAL_MAP: ${PRINCIPAL_MAP}
   GATEWAY_PRINCIPAL_ACCOUNTS: ${PRINCIPAL_ACCOUNTS}
   GATEWAY_TOOLS: /lab/.run/whole/tools.json
+  GATEWAY_PAYMENT_LEAVES_WITHIN_S: "3"  # a gateway is frozen for longer than this
   GATEWAY_RUN_TOKENS: chat=${RUN_TOKEN}  # the application in which users type
 
 services:

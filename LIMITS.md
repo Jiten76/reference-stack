@@ -59,6 +59,11 @@ Reference stack, production-equivalent components, laboratory scale. Not product
   when the gateway dies, or the venue is unreachable, after the decision. The audit lists them.
 - **An agent that sends a new key after an unknown outcome can pay twice.** The gateway says
   the outcome is unknown and not to do that. The grant's caps still hold.
+- **What became of a payment is looked up only where the tool table says how** (section 8g). It believes the
+  venue's list: a venue that shows an order late, or closes idle connections later than the table allows for, could make
+  `never_arrived` wrong. The gateway sends no credential with the question, so a real venue needs that added. A pool whose
+  disk is lost does not ask by itself; an agent that sends the same key again still gets the answer.
+  `never_arrived` does not give the grant its money back.
 - **A call that was cut off is logged late, not at once.** The gateway writes each call down
   on its own disk before it leaves. If it is killed before it could log it, or the log store
   is away, it writes the log line and Yukti's copy when it is back, with the time the call

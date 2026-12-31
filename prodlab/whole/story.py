@@ -118,7 +118,21 @@ def forge(bad: str) -> dict[str, tuple[str, Callable[[Path], bool]]]:
         path.unlink()
         path.write_text(text.replace('"decision": "deny"', '"decision": "allow"', 1))
         return '"decision": "deny"' in text
+    def asked(docs: list[dict[str, Any]]) -> bool:
+        x = next((x for x in docs if x.get("settles") and x["settles"]["says"] == "at_venue"), None)
+        for y in docs if x else ():  # every word about this payment, so that none contradicts the lie
+            if y.get("settles") and y["settles"]["action_id"] == x["settles"]["action_id"]:  # type: ignore[index]
+                y["settles"]["says"] = "never_arrived"
+        return x is not None
+
+    def for_nobody(docs: list[dict[str, Any]]) -> bool:
+        x = next((x for x in docs if x["tool"] == "http_get" and x["outcome"] == "forwarded" and x["upstream_status"]), None)
+        if x:
+            x["principal"] = None
+        return x is not None
     return {
+        "a payment that was made, said by the gateway to be lost": ("payment", lines("gateway.jsonl", asked)),
+        "a call logged as the gateway's own": ("arrival", lines("gateway.jsonl", for_nobody)),
         "a ledger of Yukti's changed, hashes left alone": ("ledger", one_byte),
         "Yukti's later findings made harmless, hashes made anew": ("pack", yukti_softened),
         "Sakshi's answer made clean, hashes made anew": ("pack", pack(lambda k: [k[x].update(run_outcome="clean") for x in ("reconciliation", "run")])),

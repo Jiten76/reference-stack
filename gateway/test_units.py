@@ -118,7 +118,7 @@ class DataFlow(unittest.TestCase):
                 (gw, "TOOLS", self.TOOLS), (gw, "FLOW", self.flow),
                 (gw, "verify_token", lambda raw: {"azp": self.agent, "scope": "cap:w"}),
                 (gw, "resolve_egress", lambda host: ("ok", "192.0.2.1")),
-                (gw, "forward", lambda spec, args, host, addr, rid, action_id=None: self.sent.append((host, rid)) or (200, b"{}")),
+                (gw, "forward", lambda spec, args, host, addr, rid, action_id=None, leave_by=None: self.sent.append((host, rid)) or (200, b"{}")),
                 (gw, "span_copy", lambda rec, action, at=None: self.copies.append(rec) or True)):
             p = mock.patch.object(target, name, value)
             p.start()
@@ -285,7 +285,7 @@ class DataFlow(unittest.TestCase):
             self.assertTrue(self.flow._pages("0")["history_incomplete"])
 
     def test_a_file_written_while_it_is_being_read(self):
-        def race(spec, args, host, addr, rid, action_id=None):
+        def race(spec, args, host, addr, rid, action_id=None, leave_by=None):
             self.sent.append((host, rid))
             if spec["request"]["path"] == "/g":  # the upstream answers after a's write
                 self.call("read")
@@ -600,15 +600,17 @@ class Payments(unittest.TestCase):
                 ("SEEN", gw.SeenDecisions(os.path.join(tempfile.mkdtemp(), "seen.db"))),
                 ("INSTRUCTIONS", gw.Instructions(os.path.join(tempfile.mkdtemp(), "i.jsonl"))),
                 ("verify_token", lambda raw: {"azp": "a", "scope": "cap:order_submit"}),
+                ("LOOKUPS", gw.Lookups(gw.YUKTI)),
                 ("resolve_egress", lambda host: ("ok", "192.0.2.1")),
-                ("forward", lambda spec, args, host, addr, rid, action_id=None: self.sent.append((args, action_id)) or self.venue),
+                ("forward", lambda spec, args, host, addr, rid, action_id=None, leave_by=None: self.sent.append((args, action_id)) or self.venue),
                 ("span_copy", lambda rec, action, at=None: True)):
             p = mock.patch.object(gw, name, value)
             p.start()
             self.addCleanup(p.stop)
-        p = mock.patch.object(gw.GLOG, "write", lambda rec: self.lines.append(rec) or "k")
-        p.start()
-        self.addCleanup(p.stop)
+        for thing, name, value in ((gw.GLOG, "write", lambda rec: self.lines.append(rec) or "k"), (gw.LOOKUPS, "look", lambda row: (False, None))):
+            p = mock.patch.object(thing, name, value)
+            p.start()
+            self.addCleanup(p.stop)
 
     @staticmethod
     def reseal(r):
@@ -785,6 +787,34 @@ class Payments(unittest.TestCase):
         self.pay()
         self.assertEqual(len(self.sent), 1, "without the venue's promise in the tool table nothing goes twice")
 
+    def test_an_agent_is_told_what_became_of_its_payment(self):
+        found = {"says": "at_venue", "reference": "V1"}
+        self.venue = (None, b"")
+        with mock.patch.object(gw.LOOKUPS, "look", lambda row: (True, found)):
+            got = self.pay()
+        self.assertEqual((got["isError"], got["_meta"]["gateway/outcome_unknown"], got["_meta"]["gateway/settled"], got["_meta"]["gateway/venue_reference"]),
+                         (False, False, "at_venue", "V1"))
+        self.edit = lambda r: self.reseal({**r, "decision": "deny", "reason_code": "replayed"})
+        for says in ("never_arrived", "at_venue_differently", "at_venue_more_than_once"):
+            with mock.patch.object(gw.LOOKUPS, "look", lambda row, says=says: (True, {"says": says, "reference": None})):
+                got = self.pay(meta={**self.META, "anumati/idempotency-key": says})
+            self.assertEqual((got["isError"], got["_meta"]["gateway/settled"], "new idempotency key" in got["content"][0]["text"]), (True, says, says == "never_arrived"))
+        self.assertEqual(len(self.sent), 1, "looking up never sends")
+
+    def test_a_payment_that_was_answered_is_not_looked_up(self):
+        looked = []
+        with mock.patch.object(gw.LOOKUPS, "look", lambda row: looked.append(row) or (True, None)):
+            for venue in ((200, b"{}"), (422, b"{}")):
+                self.venue = venue
+                got = self.pay(meta={**self.META, "anumati/idempotency-key": str(venue[0])})
+                self.assertNotIn("gateway/settled", got["_meta"])
+            self.assertEqual((looked, gw.LOOKUPS._rows("action_id=?", got["_meta"]["anumati/action_id"])), ([], []))
+            self.venue = (None, b"")
+            got = self.pay(meta={**self.META, "anumati/idempotency-key": "lost"})
+            self.assertTrue(got["_meta"]["gateway/outcome_unknown"])
+            self.assertEqual(len(looked), 1)
+        self.assertEqual(len(gw.LOOKUPS._rows("action_id=? AND mine=1", got["_meta"]["anumati/action_id"])), 1)
+
     def test_an_argument_nobody_judges_is_refused_before_anumati(self):
         bad = [{**self.ARGS, "notional": 10**9}, {**self.ARGS, "client_order_id": "x"}, {**self.ARGS, "qty": "3"}, {**self.ARGS, "qty": 3.0},
                {**self.ARGS, "qty": True}, {**self.ARGS, "qty": -3}, {**self.ARGS, "qty": 0}, {k: v for k, v in self.ARGS.items() if k != "side"}]
@@ -808,6 +838,161 @@ class Payments(unittest.TestCase):
         for venue, unknown in (((None, b""), True), ((503, b"{}"), True), ((408, b"{}"), True), ((422, b"{}"), False), ((201, b"{}"), False)):
             self.venue = venue
             self.assertEqual(self.pay()["_meta"]["gateway/outcome_unknown"], unknown, venue)
+
+
+class PaymentLookups(unittest.TestCase):
+    """A payment nobody heard an answer to: what the venue's own list proves, and what it does not."""
+
+    ARGS = {"market": "SYNTH-1", "side": "buy", "qty": 3, "price_minor": 40}
+
+    def setUp(self):
+        self.box = gw.YuktiCopy(os.path.join(tempfile.mkdtemp(), "copies.db"))
+        self.look, self.lines, self.asked = gw.Lookups(self.box), [], []
+        self.answer = (200, {"orders": []})
+        test = self
+
+        class Conn:
+            def __init__(self, host, address, timeout):
+                self.host = host
+
+            def request(self, method, path, headers):
+                test.asked.append((self.host, method, path))
+                if test.answer is None:
+                    raise ConnectionResetError("gone")
+
+            def getresponse(self):
+                status, doc = test.answer
+                return mock.Mock(status=status, read=lambda n: (doc if isinstance(doc, bytes) else json.dumps(doc).encode())[:n])
+
+            def close(self):
+                pass
+        self.clock = 1_000_000.0
+        for target, name, value in ((gw, "PinnedHTTPSConnection", Conn), (gw, "resolve_egress", lambda h: ("ok", "192.0.2.1")),
+                                    (gw.GLOG, "write", lambda rec: self.lines.append(json.loads(json.dumps(rec))) or "k"),
+                                    (gw.time, "time", lambda: self.clock)):
+            p = mock.patch.object(target, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def order(self, **other):
+        return {"client_order_id": "aa", "order_id": "V1", **self.ARGS, **other}
+
+    def left(self, aid="aa", mine=True):
+        rec = {"args_sha256": "h", "tool": "submit_order", "principal": "a"}
+        self.box._write(self.look.opened(rec, self.ARGS, aid, mine))
+        return rec
+
+    def ask(self, aid="aa"):
+        got = self.look.ask({"args_sha256": "h", "tool": "submit_order", "principal": "a"}, self.ARGS, aid)
+        self.clock += 1.5
+        return got and got["says"]
+
+    def test_only_a_plain_answer_about_this_payment_proves_anything(self):
+        nothing = [(500, {"orders": [self.order()]}), (404, {"orders": []}), (200, b"not json"), (200, {"orders": None}), (200, {}), (200, []),
+                   (200, {"orders": ["V1"]}), (302, {"orders": []}), (200, json.dumps({"orders": [], "x": "y" * gw.MAX_RESULT}).encode()),
+                   # it lists everybody's orders: ours may stand on the next page
+                   (200, {"orders": [self.order(client_order_id="bb")]}), (200, {"orders": [self.order(), self.order(client_order_id=None)]})]
+        self.left()
+        self.clock += 100  # long past the time after which an empty list is final
+        for answer in nothing:
+            self.answer = answer
+            self.assertIsNone(self.ask(), answer)
+        self.answer = None
+        self.assertIsNone(self.ask())
+        self.answer = (200, {"orders": [self.order()]})
+        self.assertEqual(self.ask(), "at_venue")
+        self.assertEqual(self.asked[-1], ("venue.sandbox.internal", "GET", "/orders?client_order_id=aa"))
+
+    def test_what_the_venue_has_is_held_against_what_was_allowed(self):
+        cases = {"at_venue": [self.order()], "at_venue_more_than_once": [self.order(), self.order(order_id="V2")]}
+        for i, (says, orders) in enumerate(cases.items()):
+            self.answer = (200, {"orders": [{**o, "client_order_id": f"c{i}"} for o in orders]})
+            self.assertEqual(self.ask(f"c{i}"), says)
+        for i, other in enumerate(({"qty": 4}, {"price_minor": 41}, {"side": "sell"}, {"market": "SYNTH-2"}, {"qty": "3"}, {"qty": None}, {"qty": 3.0})):
+            self.answer = (200, {"orders": [self.order(**other, client_order_id=f"d{i}")]})
+            self.assertEqual(self.ask(f"d{i}"), "at_venue_differently", other)
+
+    def test_an_empty_list_is_final_only_when_nothing_can_still_arrive(self):
+        self.left()
+        final = gw.TOOLS["submit_order"]["payment"]["lookup"]["final_after_s"]
+        start = self.clock
+        while self.clock < start + final:
+            self.assertIsNone(self.ask())
+        self.assertEqual(self.ask(), "never_arrived")
+        # a gateway that hears of a payment for the first time now does not know when it left
+        self.assertIsNone(self.ask("bb"))
+
+    def test_what_is_settled_is_not_asked_again_and_an_agent_cannot_flood_the_venue(self):
+        rec = {"args_sha256": "h", "tool": "submit_order", "principal": "a"}
+        for _ in range(50):
+            self.look.ask(rec, self.ARGS, "aa")
+        self.assertEqual(len(self.asked), 1)
+        self.clock += 2
+        self.answer = (200, {"orders": [self.order()]})
+        for _ in range(50):
+            self.assertEqual(self.look.ask(rec, self.ARGS, "aa")["says"], "at_venue")
+        self.assertEqual(len(self.asked), 2)
+
+    def test_a_gateway_that_was_killed_asks_by_itself_after_its_restart(self):
+        self.left()
+        self.look = gw.Lookups(gw.YuktiCopy(self.box.path))  # a new process, the same disk
+        self.assertEqual((self.look.turn(), self.asked), (0, []), "its answer may still be on the way")
+        self.clock += 8
+        self.assertEqual((self.look.turn(), len(self.asked), self.look.open()["not_settled"]), (0, 1, 1))
+        for _ in range(60):
+            self.clock += 1
+            self.look.turn()
+        self.assertLess(len(self.asked), 10, "it waits longer each time")
+        self.assertEqual((self.lines[-1]["settles"]["says"], self.look.open()["not_settled"]), ("never_arrived", 0))
+        self.assertEqual([(x["principal"], x["anumati"], x["tool"], x["outcome"]) for x in self.lines],
+                         [(None, None, "payment_lookup", "forwarded")] * len(self.asked), "each question has its line")
+
+    def test_one_payment_that_cannot_be_settled_holds_up_no_other(self):
+        for aid in ("aa", "bb"):
+            self.left(aid)
+        self.clock += 8
+        self.answer = None
+        self.look.turn()
+        self.assertEqual(len(self.asked), 1, "the venue is away")
+        self.answer = (200, {"orders": [self.order(client_order_id="bb")]})
+        self.assertEqual(self.look.turn(), 1)
+
+    def test_nothing_is_said_that_is_not_on_record(self):
+        self.answer = (200, {"orders": [self.order()]})
+        with mock.patch.object(gw.GLOG, "write", side_effect=OSError("full")):
+            self.assertIsNone(self.ask())
+        self.assertEqual(self.box.finish_cut_off(), 1)  # the question did leave
+        self.assertEqual((self.lines[-1]["tool"], self.lines[-1]["settles"]["says"]), ("payment_lookup", None))
+        self.assertEqual(self.box.waiting(), 0, "Yukti judges agents, and this is none")
+        self.assertEqual(self.ask(), "at_venue")
+
+    def test_a_payment_that_waited_too_long_does_not_leave(self):
+        sent = []
+
+        class Conn:
+            def __init__(self, *a, **kw): pass
+            def connect(conn): self.clock += self.wait
+            def request(self, *a, **kw): sent.append(a)
+            def getresponse(self): return mock.Mock(status=200, read=lambda n: b"{}")
+            def close(self): pass
+        spec = gw.TOOLS["submit_order"]
+        with mock.patch.object(gw, "PinnedHTTPSConnection", Conn):
+            for wait, status in ((1, 200), (gw.PAYMENT_LEAVES_WITHIN_S + 1, None)):
+                self.wait = wait
+                got = gw.forward(spec, self.ARGS, "venue.sandbox.internal", "192.0.2.1", "r", "aa", self.clock + gw.PAYMENT_LEAVES_WITHIN_S)
+                self.assertEqual(got[0], status)
+        self.assertEqual(len(sent), 1)
+
+    def test_a_lookup_that_would_prove_too_much_stops_the_gateway_at_its_start(self):
+        with open(os.path.join(HERE, "tools.json")) as f:
+            tools = json.load(f)
+        good = tools["submit_order"]["payment"]["lookup"]
+        for change in ({"final_after_s": 14}, {"final_after_s": 45.0}, {"path": "/orders"}, {"fields": {"market": "market"}}, {"extra": 1}):
+            tools["submit_order"]["payment"]["lookup"] = {**good, **change}
+            with tempfile.NamedTemporaryFile("w", suffix=".json") as f:
+                json.dump(tools, f)
+                f.flush()
+                self.assertNotEqual(ToolLists.starts(self, f.name).returncode, 0, change)
 
 
 class CopiesToYukti(unittest.TestCase):
@@ -955,7 +1140,7 @@ class CutOff(unittest.TestCase):
             self.assertEqual(self.lines.setdefault(rec["request_id"], body), body, "one line, one content")
             return "k"
 
-        def forward(spec, args, host, addr, rid, action_id=None):
+        def forward(spec, args, host, addr, rid, action_id=None, leave_by=None):
             self.sent.append(rid)
             self.on_forward()
             return 200, b"{}"

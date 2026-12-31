@@ -446,6 +446,36 @@ which users type). Without that setting the path does not exist.
 Also new: a payment that Anumati refuses as malformed (400) is blocked as `check_refused`. It was not decided, so
 `gateway/outcome_unknown` is false.
 
+## 8g. What became of a payment that nobody heard an answer to
+
+Additive, in the gateway after 0.6.0. A gateway that is killed on the way, or a venue that hangs up, leaves a payment that
+may or may not have been made. If the tool's `payment` has a `lookup`, the gateway asks the venue: when the agent
+gets no answer or sends the same key again, and in the background for each such payment that left through its pool.
+It only reads. Nothing is sent again.
+
+| `lookup` | |
+|---|---|
+| `path` | the venue's list for one id, with `{id}` |
+| `list`, `reference` | where the answer holds the orders, and the venue's own name for one |
+| `fields` | where an order holds each argument. All must be named: they are compared with what was allowed |
+| `final_after_s` | after this, an empty list means never |
+
+- **`gateway/settled`** in the answer to the agent is `at_venue`, `never_arrived`, `at_venue_differently` or
+  `at_venue_more_than_once`, and `gateway/outcome_unknown` is then false. The last two are for a person.
+  `at_venue` says that the venue took the order, not that it was filled. After `never_arrived` a new key is safe.
+- **`never_arrived` needs a limit on how late a payment can leave.** The gateway sends one only within
+  `GATEWAY_PAYMENT_LEAVES_WITHIN_S` (10 s) of its question to Anumati, and looks at the clock after it has connected. A gateway
+  that is frozen after that look wakes up with a connection that the venue has closed, if `final_after_s` is longer than
+  that limit plus the time after which the venue closes an idle connection. The gateway demands 5 s more than the limit; the
+  venue's part is for whoever writes the table.
+- **An odd answer proves nothing:** another status than 200, a list cut short, or an order with another id in it, because
+  then the venue did not search for ours.
+- **Each question has a log line**: `tool` is `payment_lookup`, `principal` is null, and `settles` holds the `action_id`,
+  the agent, what was found and the venue's reference. Yukti gets no copy: it judges what agents do.
+- `/healthz` has `payments.not_settled` and the age of the oldest.
+- The arguments of such a payment are kept on the pool's disk until a day after it is settled.
+- A tool with `same_id_is_one_payment_s` needs no lookup: the same payment may simply go again.
+
 ## 9. Money-moving calls (raised by the Anumati session 2026-12-21; approved by the owner as written 2026-12-22; in effect from v0.5)
 
 1. **`check()` is durable, so it takes milliseconds.** Anumati releases an answer only

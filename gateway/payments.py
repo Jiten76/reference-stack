@@ -97,9 +97,9 @@ def races() -> None:
         key = f"{run}-{market}"
         first = pay(key, market=market)
         again = [pay(key, market=market) for _ in range(3)]
-        v.record(vid, f"the venue pays and {what}: the outcome is reported as unknown, and three retries do not pay again", [
-            v.chk("first answer says unknown", True, first["gateway/outcome_unknown"]),
-            v.chk("every retry says decided before, outcome unknown", [["replayed", True]] * 3, [[answer(m), m["gateway/outcome_unknown"]] for m in again]),
+        v.record(vid, f"the venue pays and {what}: the gateway finds the order at the venue, and three retries do not pay again", [
+            v.chk("first answer says it is there", ["at_venue", False], [first.get("gateway/settled"), first["gateway/outcome_unknown"]]),
+            v.chk("every retry says the same", [["replayed", "at_venue"]] * 3, [[answer(m), m.get("gateway/settled")] for m in again]),
             v.chk("the agent can find the one order by action id", 1, at_venue(first["anumati/action_id"]))])
 
     before = answer(pay(f"{run}-r1", "revocable"))

@@ -212,15 +212,15 @@ HTTP = httpx.Client(timeout=20, limits=httpx.Limits(max_connections=400, max_kee
 
 def killer(rng: random.Random, until: float, done: list[dict[str, Any]]) -> None:
     order: list[str] = []
-    parts = ["gateway-a", "gateway-b", "yukti-a", "yukti-b", "yukti-c", "decider-1", "decider-2", "keeper", "frozen decider", "minio"]
+    parts = ["gateway-a", "gateway-b", "yukti-a", "yukti-b", "yukti-c", "decider-1", "decider-2", "keeper", "frozen decider", "frozen gateway", "minio"]
     while time.time() < until - 4:
         order = order or rng.sample(parts, len(parts))
         victim = order.pop()
         t = time.time()
-        if victim == "frozen decider":  # long enough to be replaced, and it does not know
-            victim = rng.choice(["decider-1", "decider-2"])
+        if victim.startswith("frozen"):  # a decider is replaced meanwhile and does not know; a gateway has payments on their way
+            victim = rng.choice(["decider-1", "decider-2"] if victim == "frozen decider" else ["gateway-a", "gateway-b"])
             compose("pause", victim)
-            time.sleep(rng.uniform(3, 5))
+            time.sleep(rng.uniform(3.5, 5))
             compose("unpause", victim)
             done.append({"frozen": victim, "at": t, "back": time.time()})
             continue
@@ -280,6 +280,26 @@ def clocks_agree() -> None:
                                   "import time; print(time.time())"], text=True, check=True, capture_output=True).stdout)
     if not before - 0.5 < there < time.time() + 0.5:
         raise SystemExit(f"the containers' clock is {there - before:+.0f} s from this computer's: restart Docker, or run again")
+
+
+def lose_a_payment(keys: Any, calls: list[dict[str, Any]], kills: list[dict[str, Any]]) -> None:
+    """Freeze the venue while payments connect to it, for longer than a payment may wait: they must
+    not leave. By chance alone a payment misses its time in some runs and not in others."""
+    before = compose("logs", "--no-color", "gateway-a", "gateway-b").count("waited too long to leave")
+    t = time.time()
+    compose("pause", "upstream")
+    try:
+        with ThreadPoolExecutor(12) as pool:
+            sent = [pool.submit(Group(keys, [f"agent-{i}"], random.Random(i), calls).pay, f"agent-{i}", uuid.uuid4().hex, "SYNTH-2", "ab"[i % 2]) for i in range(12)]
+            time.sleep(3.8)
+            compose("unpause", "upstream")
+            for s in sent:
+                s.result()
+    finally:
+        subprocess.run(["docker", "unpause", compose("ps", "-q", "upstream").strip()], capture_output=True)
+    kills.append({"frozen": "upstream", "at": t, "back": time.time()})
+    if compose("logs", "--no-color", "gateway-a", "gateway-b").count("waited too long to leave") == before:
+        raise SystemExit("no payment missed its time: the run says nothing about lost payments")
 
 
 def run(seed: int, seconds: float, groups: int = 60) -> None:
@@ -346,6 +366,14 @@ def run(seed: int, seconds: float, groups: int = 60) -> None:
             after.append(c["n"])
     lab.wait_for("every copy reached Yukti", drained, 60)
     time.sleep(2)
+
+    lose_a_payment(keys, calls, kills)
+    lab.wait_for("every copy reached Yukti", drained, 60)
+    # R16: before anybody goes around the gateway with an id that is taken
+    time.sleep(8)  # until then a gateway counts a payment as on its way and not as open
+    until = time.time() + 100  # then R16 says which were not
+    while time.time() < until and any(lab.HTTP.get(u + "/healthz").json()["payments"]["not_settled"] for u in lab.GW.values()):
+        time.sleep(0.5)
 
     def upstream(what: str) -> list[dict[str, Any]]:
         return lab.HTTP.get(f"{lab.ARRIVALS}/{what}").json()[what]

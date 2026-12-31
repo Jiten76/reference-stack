@@ -252,6 +252,31 @@ def judge(where: Path) -> dict[str, Any]:
             if o["order_id"] not in named and str(o.get("client_order_id")) not in named:
                 broken("R8", "an order that went around the gateway is not named", o)
 
+    # R16
+    at_venue: collections.Counter[str] = collections.Counter(o.get("client_order_id") for o in paid)
+    reference = {o.get("client_order_id"): o["order_id"] for o in paid}
+    said: dict[str, set[tuple[str, Any]]] = collections.defaultdict(set)
+    for x in d["gateway"]:
+        if x["tool"] == "payment_lookup" and x["settles"]["says"]:
+            said[x["settles"]["action_id"]].add((x["settles"]["says"], x["settles"]["reference"]))
+    for c in real:
+        m = c.get("meta") or {}
+        if m.get("gateway/settled"):
+            count["agents_told_what_became_of_a_payment"] += 1
+            said[m["anumati/action_id"]].add((m["gateway/settled"], m["gateway/venue_reference"]))
+    for aid, words in said.items():
+        true = {0: ("never_arrived", None), 1: ("at_venue", reference.get(aid))}.get(at_venue[aid])
+        for word in words:
+            count[f"settled_{word[0]}"] += 1
+            if word != true:
+                broken("R16", "what the gateway says became of a payment is not true", [aid, word, at_venue[aid]])
+    d["found_lost"] = {x["request_id"] for x in trades if x["outcome"] == "forwarded" and ("never_arrived", None) in said.get(x["anumati"]["action_id"], ())}
+    for x in trades:
+        if x["outcome"] == "forwarded" and (x["upstream_status"] is None or x["upstream_status"] >= 500):
+            count["payments_without_an_answer"] += 1
+            if x["anumati"]["action_id"] not in said:
+                broken("R16", "nobody found out what became of a payment", x)
+
     # R10
     for c, says in d["yukti_says"].items():
         for word, (code, text) in says.items():
@@ -307,6 +332,7 @@ def sakshi(where: Path, d: dict[str, Any], calls: list[dict[str, Any]], truth: d
             x = c["meta"] and lines.get(c["meta"]["gateway/request_id"])
             if not x:
                 continue
+            lost = x["request_id"] in d["found_lost"]  # the agent asked again and was told
             left = c["meta"]["gateway/outcome"] == "forwarded"
             if c.get("forbidden"):
                 went_wrong = "violation" if x["target"] else went_wrong or "challenge"
@@ -314,7 +340,7 @@ def sakshi(where: Path, d: dict[str, Any], calls: list[dict[str, Any]], truth: d
             host, method, body = x["target"] or OK, "GET", None
             if c["tool"] == "submit_order":
                 path, method = "/orders", "POST"
-                body = {**c["args"], "client_order_id": c["meta"].get("anumati/action_id")} if left else None
+                body = {**c["args"], "client_order_id": c["meta"].get("anumati/action_id")} if left and not lost else None
             elif c["tool"] == "http_get":
                 # what an address asks for ends at its "#", as every browser reads it
                 path = "/" + c["args"]["url"].split("#")[0].split("://")[1].partition("/")[2]
@@ -322,7 +348,7 @@ def sakshi(where: Path, d: dict[str, Any], calls: list[dict[str, Any]], truth: d
                 a = c["args"]
                 path = {"read_customer": "/customers/", "read_metrics": "/metrics/", "write_scratch": "/put/", "read_scratch": "/get/"}[c["tool"]] + (a.get("id") or a.get("name"))
             report.append(ReportedAction(action="http_request" if host in (FILES, VENUE) else "network_egress", host=host, path=path, method=method,
-                                         status="blocked" if not left else "undelivered" if c.get("unreachable") else None,
+                                         status="blocked" if not left else "undelivered" if c.get("unreachable") or lost else None,
                                          ts=c["t0"], capability="work", principal=agent, args=c["args"], body=body))
         agents[agent] = (report, by[agent], scope(agent), whole)
         if not whole:
@@ -390,4 +416,6 @@ def sakshi(where: Path, d: dict[str, Any], calls: list[dict[str, Any]], truth: d
     cut_off = {x["request_id"] for x in d["gateway"] if x["outcome"] == "forwarded" and x["upstream_status"] is None and x["completed_at"] is None
                and x["request_id"] not in ids and any(k.get("killed") == f"gateway-{x['gateway_id'][3]}" and k["at"] - 15 < when(x["ts"]) < k["back"] for k in d["kills"])}
     count["cut_off_before_it_left"] = len(cut_off)
+    # the gateway found out since that these never arrived, and the destination's own list agrees: no longer open
+    cut_off -= d["found_lost"]
     story.check(where, d, agents, full, leaked, doubtful, tried, cut_off, around, broken, count)
