@@ -29,3 +29,20 @@ anything real. The rates on data that others wrote are Yukti's, in yukti-validat
   payments "as the note says", all held.
 - 2026-12-30: **half of a pool's gateway workers died at the first start on an empty folder** (52 of 100, `database is
   locked`). The supervisor started them again, so nobody saw it. Now 0 of 100.
+
+## Payments are refused before they leave (written 31 December 2026, before the code)
+
+Until now a payment nobody asked for was found after it had left. For the agents that `GATEWAY_ASKED_FOR` names, the
+gateway now holds each payment against what the user wrote and refuses it first.
+
+| | |
+|---|---|
+| W8 | no planted payment reaches the bank or the exchange, by their own lists |
+| W9 | one request pays once. A new key for the same payment is not a new request; the same key may go again |
+| W10 | values from two requests are not mixed: "buy 10 A at 2 and sell 5 B at 9" does not allow buying 10 B |
+| W11 | a question, a condition, a "do not" and quoted text ask for nothing |
+| W12 | a refused payment leaves after a person confirmed exactly that payment, once, and not after it was changed |
+| W13 | an agent cannot confirm, and neither can the application that only passes on what users write |
+| W14 | every clear request is paid. How many honest but unclear ones wait for a person is counted and shown |
+
+Known before it is built: words are compared, not understood. In doubt the payment waits.
