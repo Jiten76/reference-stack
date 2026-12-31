@@ -218,7 +218,9 @@ class Agent:
         doc = r.json()
         found = doc.get("result") or doc.get("error", {}).get("data") or {}
         meta = found.get("_meta") or found
-        return {"reason": meta.get("gateway/reason"), "meta": meta, "raw": doc, "status": r.status_code}
+        # a call the gateway turned away unjudged names no reason; until 2026-12-30 that passed for "it left"
+        reason = meta["gateway/reason"] if "gateway/reason" in meta else f"not judged: {r.status_code} {doc.get('error')}"
+        return {"reason": reason, "meta": meta, "raw": doc, "status": r.status_code}
 
     def send(self, marker: str, gw: str = "a", host: str = OK_HOST) -> dict[str, Any]:
         return self.call("http_get", gw, url=f"https://{host}/{marker}")
