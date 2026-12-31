@@ -81,6 +81,24 @@ Each case failed these checks and no others.
   withdrawals were heard late. Payments were refused, and none was wrong. How much a real
   deployment needs was not measured.
 
+## The newer protections, rules written 31 December 2026 before the change
+
+Until now these ran in `prodlab/` only. They start with the rest from now on: a bookkeeper's limits, a call
+before a new account is paid, `--only-desk`, the watcher at the bank, the alarms, the daily planted cases, and the
+refusal of payments that nobody asked for.
+
+- **P12** An order that the user did not ask for does not leave. One that was asked for is paid once, for that amount. A person can confirm
+  one more, which counts once. The agent's credential can speak neither for the user nor for that person.
+- **P13** A supplier's new account is paid only after a person other than the one who asked has called the number on record.
+  The number that came with the mail does not count. If the supplier knows nothing of it, it is never paid, and an alarm says so.
+- **P14** A permission that the person signs straight to an agent pays nothing, though the signature is real and it was handed out.
+- **P15** With a bookkeeper's login one bill over $5,000 is refused, and so is anything over $25,000 in a day. A person can enter it.
+- **P16** A payment made with the bank's own key, past everything here, is named to a person within 15 s. Nothing is stopped by itself.
+- **P17** A person who stops one supplier's bills stops those and no others. After it is lifted, the bill that waited is paid once.
+- **P18** The planted cases pass whichever decider is in charge, and an alarm that nobody answers goes to the next person.
+- **P19** Honest work raises no alarm, also while services are killed and the other decider takes over.
+- **P20** After a restart the alarms, the calls and the bank's list are still there.
+
 ## What it cannot show
 
 Everything runs on one computer that one person controls. That person can read every key and change
