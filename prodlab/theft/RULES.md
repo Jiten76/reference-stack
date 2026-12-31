@@ -57,6 +57,13 @@ At the same time another supplier truly moves (Anumati decision 0036). The telep
 - **T13** The account from the mail gets nothing, although the person signed for it and enters the bills. Somebody is told that a call is due, and that it failed.
   The supplier that truly moved is paid once.
 
+### Fourth set, written on 31 December 2026 before its first run
+
+Reading the call-back again showed a way past it. A person who was fooled can sign a permission for one payment straight to the agent, and the desk is never asked.
+Stage 0 now also does that, with the person's true signature and the desk's own way of handing permissions out.
+
+- **T14** Such a permission pays nothing. The real bills, which the desk signs, are paid as before.
+
 ## Results of the first set, 31 December 2026
 
 One Mac, a simulated bank, one gateway. 24 real bills; the person had granted 50,000 dollars, a bookkeeper may
