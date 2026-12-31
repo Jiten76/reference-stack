@@ -12,6 +12,9 @@ and keys that anyone can derive. This is what it must do once `docker compose up
 | revocation authority | 1 | withdraws permissions, with a key of its own |
 | bills desk | 1 | signs one permission for each bill, with a key of its own |
 | notary | 3 | each signs what it saw of the logs, with a key of its own |
+| watcher | 1 | compares the bank's own list with what was allowed, every two seconds (since 31 December) |
+| alarms | 1 | keeps each alarm until a person answers it, and tells the next person if nobody does (since 31 December) |
+| daily test | 1 | one planted case for each rule, every day (since 31 December) |
 
 A one-time step makes the keys and signs the person's permissions. Each key goes to the one service
 that uses it. No key is in the repository, in `.env` or in an image.
@@ -98,6 +101,49 @@ refusal of payments that nobody asked for.
 - **P18** The planted cases pass whichever decider is in charge, and an alarm that nobody answers goes to the next person.
 - **P19** Honest work raises no alarm, also while services are killed and the other decider takes over.
 - **P20** After a restart the alarms, the calls and the bank's list are still there.
+- **P21** (added the same day, before its check) The daily test's own logins, which lie in a service that always runs, enter no bill, withdraw none
+  and use up nobody's permission. They file no alarm in another service's name. Whoever enters a bill with them is noticed.
+
+### Results, 31 December 2026
+
+One Mac, Docker with 8 GB. The smoke run passed: 111 checks, none failed, none pending.
+16 agents paid for 40 s while services were killed. After the run the audit matched 6,227 orders and transfers to 6,227 receipts, and every notary had seen
+all 6,623 decisions. The two payments made with the bank's own key were named to a person after 1.9 s. One last change to the check
+of P21, the order of two steps, was made after this run and tried by itself, with the protection on and off.
+
+Then the newer protections were switched off, one at a time. Each case failed these checks and no others.
+
+| Switched off | What failed | What was seen |
+|---|---|---|
+| the gateway asks whether the user wanted it | P12 | seven orders reached the venue where two were wanted |
+| somebody calls the supplier | P13, P18 | $494.82 went to the thief's new account |
+| a permission has to come from the bills desk | P14 | the payment that a person was talked into signing was made |
+| a bookkeeper's limits | P15, P18 | a bill over $5,000 was entered, and more than $25,000 in a day |
+| the watcher at the bank | P16, P18 | two payments made with the bank's own key, and nobody was told |
+| a second person for an alarm | P18 | the alarm was told to the first person only |
+| the daily test asks both deciders | P18 | it failed on the day the other decider was in charge |
+| the test's logins are known as such | P21 | a bill was entered with one, a real bill was withdrawn, and a real permission was used up, so the bill could not be paid |
+| the bank's list is on disk | P20 | the bank had forgotten its three transfers |
+
+The older cases in the table above were run again and failed the same checks.
+
+### What went wrong on the way
+
+In the parts themselves, all fixed, each with a test that fails without the fix:
+
+- **A thief could keep a theft from the people.** The daily test held the watcher's credential for alarms. With it, or with the desk's, somebody could file the alarm
+  about a theft before the watcher did, as a planted one. The watcher's own alarm then counted as known, and nobody was told.
+- **The daily test's logins could be used on real bills.** They could enter one, withdraw one, and use up a permission.
+- **The gateway answered HTTP 500 to a repeated payment.** One payment was sent 32 times at once. One of the repeats asked what had become of it at the moment
+  in which the first was answered. It was paid once, but that caller got no answer about it.
+- **The gateway read its certificate file once.** When the file was replaced every call failed until a restart. It now reads a new file, and keeps the old one if the new one cannot be read.
+- **The bills desk and the alarms did not start** in a directory that did not exist yet, and the daily test asked one decider only.
+
+In the checks, which had passed while they proved less than they said:
+
+- **"Payments are made again" looked at Anumati's yes, not at the venue.** After the restart nothing arrived there, because of the certificate, and it passed. It now counts the order at the venue.
+- **"Refused for the bookkeeper and the person" showed the person's result twice.** With the protection off the bookkeeper's bill for the thief went through and the check
+  did not say so. It failed for another reason, a crash. Every try now has a bill and a result of its own.
 
 ## What it cannot show
 

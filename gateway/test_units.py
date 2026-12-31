@@ -1154,6 +1154,21 @@ class PaymentLookups(unittest.TestCase):
             self.assertEqual(self.look.ask(rec, self.ARGS, "aa")["says"], "at_venue")
         self.assertEqual(len(self.asked), 2)
 
+    def test_a_repeat_that_overlaps_with_the_answer_to_the_first_gets_an_answer(self):
+        # seen in the stack on 2026-12-31: one payment sent 32 times at once, and one of them got HTTP 500
+        self.left()
+        self.answer = (200, {"orders": [self.order()]})
+        write, first = self.box._write, []
+
+        def answered_in_between(*statements):
+            write(*statements)
+            if not first:
+                first.append(1)
+                self.look.answered("aa")
+        with mock.patch.object(self.box, "_write", answered_in_between):
+            self.assertEqual(self.ask(), "at_venue")
+        self.assertEqual((first, len(self.asked)), ([1], 1))
+
     def test_a_gateway_that_was_killed_asks_by_itself_after_its_restart(self):
         self.left()
         self.look = gw.Lookups(gw.YuktiCopy(self.box.path))  # a new process, the same disk
@@ -2034,6 +2049,35 @@ class Egress(unittest.TestCase):
 
     def test_a_name_the_resolver_cannot_take_is_unresolved(self):
         self.assertEqual(gw.resolve_egress("a..example"), ("unresolved", None))
+
+    def test_a_new_certificate_file_is_trusted_without_a_restart(self):
+        # seen in the stack on 2026-12-31: the file was replaced, and every call failed until the gateway was restarted
+        path, built = os.path.join(tempfile.mkdtemp(), "ca.pem"), []
+
+        def put(text):
+            with open(path + ".new", "w") as f:
+                f.write(text)
+            os.replace(path + ".new", path)
+
+        def build(cafile):
+            with open(cafile) as f:
+                text = f.read()
+            if text == "broken":
+                raise gw.ssl.SSLError("no certificate in it")
+            built.append(text)
+            return text
+        with mock.patch.object(gw, "CA_FILE", path), mock.patch.object(gw, "_TLS", None), mock.patch.object(gw.ssl, "create_default_context", build):
+            put("one")
+            self.assertEqual([gw.tls_context() for _ in range(3)], ["one"] * 3)
+            put("two, and longer")
+            self.assertEqual([gw.tls_context() for _ in range(3)], ["two, and longer"] * 3)
+            put("broken")
+            self.assertEqual(gw.tls_context(), "two, and longer", "a file nobody can read takes no trust away and adds none")
+            os.unlink(path)
+            self.assertEqual(gw.tls_context(), "two, and longer")
+            put("three")
+            self.assertEqual(gw.tls_context(), "three")
+        self.assertEqual(built, ["one", "two, and longer", "three"])
 
     def test_tls_context_built_once(self):
         calls = []

@@ -1,7 +1,7 @@
 #!/bin/sh
 # Bring the stack up and run every smoke check and every gateway vector. Writes one report
 # to results/local/. Exit 1 if any check fails. PENDING checks do not fail the run, and are
-# never PASS. Takes about 12 minutes: the expired-token vector waits for a real expiry.
+# never PASS. Takes about 15 minutes: the expired-token vector waits for a real expiry.
 set -eu
 cd "$(dirname "$0")/.."
 [ -e .env ] || sh scripts/gen-env.sh
@@ -26,7 +26,11 @@ docker compose up --exit-code-from minio-init minio-init >/dev/null
 docker compose up --exit-code-from keys keys >/dev/null
 docker compose up -d --wait --no-deps authority keeper-1 keeper-2 keeper-3 notary-1 notary-2 notary-3 >/dev/null
 sh scripts/start-deciders.sh
-docker compose up -d --wait --no-deps bills >/dev/null
+# An alarm that nobody answers goes to the next person after 15 minutes. The checks wait for that, so here
+# it is 10 s; the last lines of this script put it back and start the daily planted cases.
+ANUMATI_ANSWER_WITHIN_S=10
+export ANUMATI_ANSWER_WITHIN_S
+docker compose up -d --wait --no-deps cases bills watch >/dev/null
 # First with the gateway's data flow check off: Yukti alone has to find a leak after it
 # happened and block the next one. Everything after that phase runs with the check on.
 GATEWAY_FLOW_GUARD=off docker compose up -d --wait --no-deps gateway >/dev/null
@@ -132,6 +136,9 @@ docker compose --profile smoke run --rm -T --no-deps vectors yukti-down 2>"$tmp/
 docker compose unpause yukti >/dev/null
 docker compose --profile smoke run --rm -T --no-deps vectors yukti-back 2>"$tmp/vectors-yback.err" > "$tmp/vectors-yback.json"
 docker compose --profile smoke run --rm -T --no-deps vectors expired 2>"$tmp/vectors-expired.err" > "$tmp/vectors-expired.json"
+unset ANUMATI_ANSWER_WITHIN_S
+docker compose up -d --wait --no-deps cases >/dev/null 2>&1
+docker compose up -d --no-deps drill >/dev/null 2>&1
 set -e
 
 set +e
@@ -164,7 +171,7 @@ d["checks"].append({"id": "CONTRACT-1", "proves": c1.get("about", "Anumati contr
 p1 = load("pool1.json")
 d["checks"].append({"id": "POOL-1", "proves": p1.get("about", "worker restart"), "result": p1.get("result", "FAIL"),
                     "detail": {k: p1[k] for k in ("checks", "observed", "error") if p1.get(k)}})
-for name in ("vectors-loop.json", "fault1.json", "yk1.json", "yk2.json", "leak-stop.json", "leak-paused.json", "leak-killed.json", "leak-lost.json", "leak-granted.json", "vectors-main.json", "pay-races.json", "pay-load.json", "pay-paused.json", "pay-silent.json", "pay-recovered.json", "pay-bills.json", "pay-stolen.json", "pay-keepers.json", "pay-keepersback.json", "pay-restarted.json", "prot-host.json", "pay-collect.json", "prot-outside.json", "vectors-ydown.json", "vectors-yback.json", "vectors-expired.json"):
+for name in ("vectors-loop.json", "fault1.json", "yk1.json", "yk2.json", "leak-stop.json", "leak-paused.json", "leak-killed.json", "leak-lost.json", "leak-granted.json", "vectors-main.json", "pay-races.json", "pay-load.json", "pay-paused.json", "pay-silent.json", "pay-recovered.json", "pay-bills.json", "pay-stolen.json", "pay-quiet.json", "pay-asked.json", "pay-account.json", "pay-direct.json", "pay-block.json", "pay-limits.json", "pay-testlogins.json", "pay-keepers.json", "pay-keepersback.json", "pay-before.json", "pay-restarted.json", "pay-after.json", "drill.json", "prot-host.json", "pay-collect.json", "prot-outside.json", "pay-around.json", "vectors-ydown.json", "vectors-yback.json", "vectors-expired.json"):
     v = load(name)
     if "results" not in v:
         d["checks"].append({"id": name, "proves": "the vector phase ran", "result": "FAIL", "detail": v.get("error")})
@@ -176,8 +183,9 @@ a = load("pay-audit.json")
 d["checks"].append({"id": "PAY-AUDIT", "proves": "every order at the venue has its own proven receipt for exactly that order, within the caps, and the gateway's log agrees",
                     "result": "PASS" if a.get("pass") is True and a.get("orders_matched", 0) > 100 else "FAIL", "detail": a})
 b = load("pay-life.json")
+owed = [x for x in b.get("bills", ()) if not x["withdrawn"]]
 d["checks"].append({"id": "PAY-LIFE", "proves": "every bill is paid in full and once by the bank's own list, or named",
-                    "result": "PASS" if b.get("pass") is True and len(b.get("bills", ())) == 2 else "FAIL", "detail": b})
+                    "result": "PASS" if b.get("pass") is True and len(owed) >= 5 and all(x["missing_minor"] == 0 for x in owed) else "FAIL", "detail": b})
 d["gateway_run"] = run
 d["gateway_processes"] = int(os.environ.get("GATEWAY_PROCESSES", "2"))
 d["summary"] = {s: sum(c["result"] == s for c in d["checks"]) for s in ("PASS", "FAIL", "PENDING")}

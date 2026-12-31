@@ -17,7 +17,7 @@ services:
   decider-1:
     <<: *anumati
     command: ["sh", "-c", "exec python -m anumati.decider --region r01 --data /data --grants /grants --policy /app/frozen/policy.json --authority http://authority:8096 $$DECIDER_MORE"]
-    environment: {DECIDER_MORE: "${DECIDER_MORE-}", ANUMATI_GATEWAY_TOKENS: "gw-r01=${ANUMATI_GATEWAY_TOKEN}", ANUMATI_DESK_TOKENS: "desk=${ANUMATI_DESK_TOKEN}"}
+    environment: {DECIDER_MORE: "${DECIDER_MORE-}", ANUMATI_GATEWAY_TOKENS: "gw-r01=${ANUMATI_GATEWAY_TOKEN},drill=${ANUMATI_DRILL_CHECK_TOKEN}", ANUMATI_DESK_TOKENS: "desk=${ANUMATI_DESK_TOKEN}"}
     volumes: ["${ANUMATI_SRC:?}:/app/src:ro", "./.run/theft/grants:/grants:ro", "decider:/data"]
     restart: on-failure
   bills:
@@ -54,10 +54,9 @@ services:
     command: ["python", "-m", "anumati.drill", "--region", "r01", "--grants", "/grants/drill.json", "--decider", "http://decider-1:8095", "--cases", "http://cases:8099",
               "--desk", "http://bills:8098", "--bank", "http://upstream:8081", "--planted", "/out/planted.json", "--wait-s", "15", "--clock-s", "25", "--call-back"]
     environment:
-      ANUMATI_GATEWAY_TOKEN: ${ANUMATI_GATEWAY_TOKEN}
+      ANUMATI_GATEWAY_TOKEN: ${ANUMATI_DRILL_CHECK_TOKEN}
       ANUMATI_DRILL_TOKEN: ${ANUMATI_DRILL_TOKEN}
       ANUMATI_DRILL_CLERK_TOKEN: ${ANUMATI_DRILL_CLERK_TOKEN}
-      ANUMATI_ALARM_TOKEN: ${ANUMATI_ALARM_TOKEN}
       ANUMATI_BANK_TOKEN: ${BANK_READ_TOKEN}
     networks: [control, edge]
     volumes: ["${ANUMATI_SRC:?}:/app/src:ro", "./.run/theft/grants:/grants:ro", "./.run/theft/out:/out"]

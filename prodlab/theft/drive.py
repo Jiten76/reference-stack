@@ -86,8 +86,8 @@ def settings(anumati: Path, gateway: Path, now_has: bool) -> tuple[str, str]:
     tools(protected=True)
     ENV.update(YUKTI_SRC=os.environ["YUKTI_SRC"], ANUMATI_DIR=os.environ["ANUMATI_DIR"], ANUMATI_SRC=str(anumati), GATEWAY_SRC=str(gateway),
                **{f"{n}_TOKEN": secrets.token_hex(24) for n in ("ANUMATI_GATEWAY", "ANUMATI_OPERATOR", "ANUMATI_DESK", "ANUMATI_CLERK", "ANUMATI_SECOND_CLERK", "ANUMATI_PERSON",
-                                                          "ANUMATI_OTHER_PERSON", "ANUMATI_DRILL_CLERK", "ANUMATI_DRILL", "ANUMATI_ALARM", "ANUMATI_DESK_ALARM", "BANK_READ")},
-               DECIDER_MORE=f"--only-desk {DESK}" if now_has else "",
+                                                          "ANUMATI_OTHER_PERSON", "ANUMATI_DRILL_CLERK", "ANUMATI_DRILL", "ANUMATI_DRILL_CHECK", "ANUMATI_ALARM", "ANUMATI_DESK_ALARM", "BANK_READ")},
+               DECIDER_MORE=f"--only-desk {DESK} --drill-login drill" if now_has else "",
                DESK_MORE=f"--clerk-alone-minor {ALONE} --clerk-bill-minor {ALONE_ONE} --cases http://cases:8099 --drill-login drill --deciders http://decider-1:8095 --bank http://upstream:8081 --payees /data/payees.jsonl --known /known/known.json"
                if now_has else "")
     return root, names["revoked"]

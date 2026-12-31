@@ -159,8 +159,12 @@ Reference stack, production-equivalent components, laboratory scale. Not product
   nothing around it, counts as the user's words.
 - **Somebody who is fooled can still ask.** If a caller with a cloned voice makes the user write "pay acct-7 500", that is
   what the user asked for. The list of payees that a person signed is what then stands in the way.
-- **The main stack runs none of the newer payment parts.** The refusal of payments nobody asked for (`GATEWAY_ASKED_FOR`), a bookkeeper's
-  limits, the call to a supplier, the watcher, the alarms and the daily planted cases run in `prodlab/` only.
+- **A payment made with the bank's own key is named, not stopped.** In the stack the watcher does that within 15 seconds, and only at the
+  bank. Nothing watches the venue's orders the same way.
+- **The people in the stack are stand-ins.** The checks answer the alarms, call the supplier and confirm payments. Nobody's phone rings
+  until `ANUMATI_TELL` and `ANUMATI_TELL_NEXT` name something that calls your people. An alarm that waits is told again until somebody answers it.
+- **The daily test vouches for itself.** Whoever controls its service can report a rule as working when it is not. They cannot pay with it or keep an alarm
+  of the watcher or the desk from the people (P21). It asks Anumati directly, so it does not test Yukti's rules or whether the gateway asks at all.
 - **A stolen bank key goes past all of it.** Nothing here is asked. What helps is set at the bank, for payments sent by API as
   well: a list of payees, limits for a payment and a day, and a second person to release. ACH Positive Pay is
   about money that others draw from the account, not about payments out of it.

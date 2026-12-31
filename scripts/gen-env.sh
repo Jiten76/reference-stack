@@ -49,6 +49,18 @@ add ANUMATI_DESK_TOKEN "$(r)"
 # At the bills desk: whoever enters bills, and the person who may have one paid again.
 add ANUMATI_CLERK_TOKEN "$(r)"
 add ANUMATI_PERSON_TOKEN "$(r)"
+# The second person: some things need two, and an alarm goes on to the next.
+add ANUMATI_OTHER_PERSON_TOKEN "$(r)"
+# Who may raise an alarm, and the daily planted cases: their own credentials, for nothing else.
+add ANUMATI_ALARM_TOKEN "$(r)"
+add ANUMATI_DESK_ALARM_TOKEN "$(r)"
+add ANUMATI_DRILL_TOKEN "$(r)"
+add ANUMATI_DRILL_CLERK_TOKEN "$(r)"
+add ANUMATI_DRILL_CHECK_TOKEN "$(r)"
+# At the gateway: the application that says what its user wrote, and who passes on a person's yes.
+# Never give an agent one of these.
+add GATEWAY_APP_TOKEN "$(r)"
+add GATEWAY_CONFIRM_TOKEN "$(r)"
 # At the notaries, one for each log.
 add ANUMATI_HERALD_TOKEN_R01 "$(r)"
 add ANUMATI_HERALD_TOKEN_WITHDRAWALS "$(r)"

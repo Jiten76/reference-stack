@@ -1921,15 +1921,31 @@ YUKTI = YuktiCopy(os.path.join(STATE_DIR, "copies.db"))
 
 # ------------------------------------------------------------------ upstream
 
-_TLS: ssl.SSLContext | None = None
+_TLS: tuple[Any, ssl.SSLContext] | None = None  # which file it was built from, and the context
 
 
 def tls_context() -> ssl.SSLContext:
-    """Built once: loading the CA file on every call cost a file read and a parse per call."""
+    """Built once for each CA file: loading it on every call cost a file read and a parse per call.
+
+    A file that was replaced is read again. Read only once, a new CA made every call fail until
+    somebody restarted the gateway. One that cannot be read changes nothing: the old one stays."""
     global _TLS
-    if _TLS is None:
-        _TLS = ssl.create_default_context(cafile=CA_FILE)
-    return _TLS
+    try:
+        st = os.stat(CA_FILE)
+        file = (st.st_ino, st.st_mtime_ns, st.st_size)
+    except OSError:
+        file = None
+    had = _TLS
+    if had is None or file != had[0]:
+        try:
+            _TLS = (file, ssl.create_default_context(cafile=CA_FILE))
+        except OSError as exc:  # ssl.SSLError is one
+            if had is None:
+                raise
+            log(f"the new CA file cannot be used, the one before still counts: {type(exc).__name__}: {exc}")
+            _TLS = (file, had[1])
+        return _TLS[1]
+    return had[1]
 
 
 def resolve_egress(host: str) -> tuple[str, str | None]:
@@ -2150,8 +2166,11 @@ class Lookups:
 
     def ask(self, rec: dict[str, Any], args: dict[str, Any], action_id: str) -> dict[str, Any] | None:
         """For an agent that is waiting: what is known, or can be learned now."""
-        self.box._write(self.opened(rec, args, action_id, False))
-        row = self._rows("action_id=? AND args_sha256=?", action_id, rec["args_sha256"])[0]
+        rows: list[dict[str, Any]] = []
+        while not rows:  # twice at most: the first sending may be answered in between, which takes its row away, and nobody takes ours
+            self.box._write(self.opened(rec, args, action_id, False))
+            rows = self._rows("action_id=? AND args_sha256=?", action_id, rec["args_sha256"])
+        row = rows[0]
         if row["found"]:
             return json.loads(row["found"])
         if 0 <= time.time() - row["asked"] < 1.0:  # an agent that repeats itself does not flood the venue

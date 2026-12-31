@@ -1,16 +1,18 @@
 #!/bin/sh
 # Payments through a running stack while its parts are killed, paused and stopped, then the
 # audits from separate records. Writes one report per phase into the directory given. About
-# five minutes. Needs GATEWAY_RUN, YUKTI_RUN and ANUMATI_RUN as smoke.sh sets them. The rules are
-# in docs/protected-payments.md. ONLY names the steps to run: races load faults bills keepers
-# restart audits. All of them if it is unset. The audits need races, which withdraws a permission.
+# seven minutes. Needs GATEWAY_RUN, YUKTI_RUN and ANUMATI_RUN as smoke.sh sets them. The rules are
+# in docs/protected-payments.md. ONLY names the steps to run: races load faults bills quiet asked
+# account direct block limits testlogins keepers restart drill audits around. All of them if it is unset. The
+# audits need races, which withdraws a permission. "around" comes last: after it money has moved that
+# no audit could pass.
 set -u
 cd "$(dirname "$0")/.."
 out=$1
 dc() { docker compose "$@" >/dev/null 2>&1; }
 phase() { name=$1; shift; docker compose --profile smoke run --rm -T --no-deps payments "$@" >"$out/pay-$name.json" 2>"$out/pay-$name.err"; }
 audit() { name=$1; shift; docker compose --profile smoke run --rm -T --no-deps audit "$@" >"$out/$name.json" 2>"$out/$name.err"; }
-anumati="keeper-1 keeper-2 keeper-3 notary-1 notary-2 notary-3 authority decider-1 decider-2 bills"
+anumati="keeper-1 keeper-2 keeper-3 notary-1 notary-2 notary-3 authority decider-1 decider-2 bills cases watch"
 # shellcheck disable=SC2086
 trap 'dc unpause decider-1; dc unpause decider-2; dc start $anumati' EXIT INT TERM
 
@@ -34,7 +36,7 @@ print(json.load(urllib.request.urlopen('http://127.0.0.1:8095/healthz', timeout=
 }
 public_keys() { docker compose exec -T decider-1 sh -c 'cat /public/keys/*.pub' 2>/dev/null; }
 
-want() { case " ${ONLY:-races load faults bills keepers restart audits} " in *" $1 "*) ;; *) return 1 ;; esac; }
+want() { case " ${ONLY:-races load faults bills quiet asked account direct block limits testlogins keepers restart drill audits around} " in *" $1 "*) ;; *) return 1 ;; esac; }
 
 if want races; then phase races races; fi
 
@@ -86,6 +88,20 @@ sleep 1
 phase stolen stolen "${forged:-none}"
 fi
 
+# So far everybody was honest, but for a stolen token that paid nothing (P19).
+if want quiet; then phase quiet quiet; fi
+# The user's words, a new account, a permission past the desk, one supplier stopped, a bookkeeper's limits (P12 to P15, P17).
+if want asked; then phase asked asked; fi
+if want account; then phase account account; fi
+if want direct; then
+handed=$(docker compose --profile smoke run --rm -T --no-deps thief direct 2>"$out/direct.err" | python3 -c "import json, sys; print(json.load(sys.stdin)['grant'])" 2>/dev/null)
+phase direct direct "${handed:-none}"
+fi
+if want block; then phase block block; fi
+if want limits; then phase limits limits; fi
+# A thief with everything that the daily test holds (P21).
+if want testlogins; then phase testlogins testlogins; fi
+
 # Two of three keepers lost (P8).
 if want keepers; then
 dc kill -s KILL keeper-1
@@ -97,19 +113,23 @@ phase keepersback recovered PROT-8b
 dc up -d --no-deps keeper-2
 fi
 
-# A second start (P11): the same keys and no decision lost; a lost key stops the start.
+# A second start (P11, P20): the same keys, no decision, alarm or call lost; a lost key stops the start.
 if want restart; then
+phase before before
 keys_before=$(public_keys)
 n_before=$(decisions "$(in_charge)")
 dc up --exit-code-from keys --no-deps keys
 again=$?
 # shellcheck disable=SC2086
-dc restart $anumati
+dc restart $anumati upstream
 n_after=$(decisions "$(in_charge)")
 keys_after=$(public_keys)
 mkdir -p "$out/empty"
 docker compose run --rm -T --no-deps -v "$(cd "$out/empty" && pwd):/v/desk" keys >"$out/lostkey.out" 2>&1
 lost=$?
+# shellcheck disable=SC2086
+dc up -d --wait --no-deps $anumati upstream
+phase after after  # before anything is paid again: the lists have to be the same ones
 phase restarted recovered PROT-11b
 # Who can read which key (P1), as Docker mounts them.
 # shellcheck disable=SC2046
@@ -141,7 +161,42 @@ print(json.dumps({"phase": "host", "results": results}, indent=2))
 PY
 fi
 
-want audits || exit 0
+# The daily planted cases, now, with whichever decider is in charge, and then with the other one (P18).
+if want drill; then
+dc up --no-deps --exit-code-from withdraw-planted withdraw-planted
+sleep 3
+for n in 1 2; do
+  docker compose run --rm -T --no-deps drill sh /work/drill.sh once >"$out/drill-$n.out" 2>&1
+  echo "$? $(in_charge)" >"$out/drill-$n.rc"
+  if [ "$n" = 1 ]; then
+    d=$(in_charge)
+    dc kill -s KILL "$d"
+    in_charge >/dev/null
+    dc up -d --no-deps "$d"
+    sleep 3
+  fi
+done
+told=$(docker compose exec -T upstream python -c "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:8081/told', timeout=5).read().decode())" 2>/dev/null)
+python3 - "$out" "$told" >"$out/drill.json" 2>"$out/drill.err" <<'PY'
+import json, os, re, sys
+out, told = sys.argv[1], json.loads(sys.argv[2])["told"]
+runs = []
+for n in "12":
+    rc, charge = open(os.path.join(out, f"drill-{n}.rc")).read().split()
+    text = open(os.path.join(out, f"drill-{n}.out")).read()
+    runs.append({"rc": rc, "in_charge": charge, "tried": len(re.findall(r"^(?:ok     |FAILED )", text, re.M)), "failed": re.findall(r"^FAILED .*", text, re.M)})
+clocks = [sorted({t["who"] for t in told if t["alarm"].get("alarm", t["alarm"]).get("kind") == "clock_test" and t["alarm"].get("id") == i})
+          for i in dict.fromkeys(t["alarm"].get("id") for t in told if t["alarm"].get("alarm", t["alarm"]).get("kind") == "clock_test")]
+checks = [("both runs passed", ["0", "0"], [r["rc"] for r in runs]), ("rules that let one pass", [], sum((r["failed"] for r in runs), [])),
+          ("rules tried each time: fewer would say nothing about the rest", [31, 31], [r["tried"] for r in runs]), ("another decider was in charge the second time", True, runs[0]["in_charge"] != runs[1]["in_charge"]),
+          ("an alarm that nobody answered reached the first person and the next", [["first", "next"]] * 2, clocks)]
+print(json.dumps({"phase": "drill", "results": [{"id": "PROT-18", "about": "the planted cases pass whichever decider is in charge, and an unanswered alarm goes to the next person",
+    "result": "PASS" if all(e == o for _, e, o in checks) else "FAIL", "checks": [{"what": w, "expected": e, "observed": o, "ok": e == o} for w, e, o in checks], "observed": {"runs": runs}}]}))
+PY
+fi
+
+around() { if want around; then phase around around; fi; }
+want audits || { around; exit 0; }
 
 # The last log lines are written before their answers, so collecting now misses none.
 phase collect collect
@@ -155,3 +210,6 @@ audit pay-audit -m anumati.payment_audit --log "$log" --grants "/public/$ANUMATI
   --orders /state/orders.json --gateway /state/gateway.jsonl --explained-gaps "$gaps" --may-send-again
 audit pay-life -m anumati.life --log "$log" --bills "/bills/$ANUMATI_RUN/bills.jsonl" --transfers /state/transfers.json
 audit prot-outside /work/check_outside.py "$ANUMATI_RUN" "$d"
+
+# Last, somebody with the bank's own key (P16).
+around

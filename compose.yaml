@@ -136,7 +136,8 @@ services:
   upstream:
     build: {context: ./gateway/upstream, args: {PYTHON_IMAGE: *python_image}}
     image: refstack-upstream:local
-    volumes: ["labca:/certs"]
+    # A bank does not forget: what the venue and the bank executed is on disk, for each run.
+    volumes: ["labca:/certs", "bankdata:/bank"]
     sysctls: {net.ipv4.ip_unprivileged_port_start: "0"}
     # The stand-in for the outside world sits on the edge network only: it cannot reach
     # the identity provider, the log bucket, Yukti or the database.
@@ -155,6 +156,7 @@ services:
       MALLOC_ARENA_MAX: "2"
       # who may read the simulated bank's list: the bills desk and the checks
       BANK_READ_TOKEN: ${BANK_READ_TOKEN:?set in .env}
+      BANK_DATA: /bank/${ANUMATI_RUN:-default}
     mem_limit: 128m
 
   # Anumati, the first line for money (docs/protected-payments.md). On the control network
@@ -165,9 +167,9 @@ services:
   # has more than one of these key volumes, and none has the person's.
   keys:
     build: &anumati_build
-      context: ${ANUMATI_CONTEXT:-https://github.com/Jiten76/anumati.git#7d5ff258214f90308c4f0d8933145db16ffad4ff}
+      context: ${ANUMATI_CONTEXT:-https://github.com/Jiten76/anumati.git#320f8f0b7e2fab2f7a5fd1aa861bef23dbd81631}
       args: {PYTHON_IMAGE: *python_image}
-    image: &anumati_image refstack-anumati:7d5ff258214f
+    image: &anumati_image refstack-anumati:320f8f0b7e2f
     user: "0:0"  # to hand each key to the user the services run as
     command: ["python", "/work/first_start.py", "/work/test-vectors.json", "${ANUMATI_RUN:-default}"]
     volumes:
@@ -180,6 +182,7 @@ services:
       - notary-1:/v/notary-1
       - notary-2:/v/notary-2
       - notary-3:/v/notary-3
+      - planted:/v/planted
     network_mode: none
     restart: "no"
 
@@ -262,8 +265,9 @@ services:
         exec python -m anumati.decider --region r01 --data /data/${ANUMATI_RUN:-default}
         --grants /public/${ANUMATI_RUN:-default}/grants --policy /app/frozen/policy.json --authority http://authority:8096
         --authority-key "$$(cat /public/keys/authority.pub)" --keepers http://keeper-1:8097,http://keeper-2:8097,http://keeper-3:8097
+        --only-desk platform:payables --drill-login drill
     environment:
-      ANUMATI_GATEWAY_TOKENS: gw-r01=${ANUMATI_GATEWAY_TOKEN:?set in .env}
+      ANUMATI_GATEWAY_TOKENS: gw-r01=${ANUMATI_GATEWAY_TOKEN:?set in .env},drill=${ANUMATI_DRILL_CHECK_TOKEN:?set in .env}
       ANUMATI_KEEPER_TOKEN: ${ANUMATI_KEEPER_TOKEN}-${ANUMATI_RUN:-default}
       ANUMATI_DESK_TOKENS: desk=${ANUMATI_DESK_TOKEN}
       ANUMATI_NOTARIES: *notaries
@@ -288,15 +292,21 @@ services:
 
   # Signs one permission for each bill, so an agent pays only what is owed. It reads the
   # bank's own list on the edge network, with a credential that no agent and no gateway has.
+  # A bookkeeper alone may enter $5,000 for one bill and $25,000 in a day. A supplier's new
+  # account is paid only after somebody has called the supplier.
   bills:
     image: *anumati_image
     command: ["python", "-m", "anumati.bills", "--root", "/public/${ANUMATI_RUN:-default}/desk/root.json", "--agent", "agent:bill-payer", "--region", "r01",
               "--file", "/data/${ANUMATI_RUN:-default}/bills.jsonl", "--authority", "http://authority:8096", "--key", "/keys/desk.key",
-              "--deciders", "http://decider-1:8095,http://decider-2:8095", "--bank", "http://upstream:8081"]
+              "--deciders", "http://decider-1:8095,http://decider-2:8095", "--bank", "http://upstream:8081",
+              "--clerk-bill-minor", "500000", "--clerk-alone-minor", "2500000",
+              "--payees", "/data/${ANUMATI_RUN:-default}/payees.jsonl", "--known", "/public/${ANUMATI_RUN:-default}/desk/known.json",
+              "--cases", "http://cases:8099", "--drill-login", "drill"]
     environment:
       ANUMATI_DESK_TOKEN: ${ANUMATI_DESK_TOKEN}
-      ANUMATI_CLERK_TOKENS: lab-clerk=${ANUMATI_CLERK_TOKEN:?set in .env}
-      ANUMATI_PERSON_TOKENS: lab-person=${ANUMATI_PERSON_TOKEN:?set in .env}
+      ANUMATI_CLERK_TOKENS: lab-clerk=${ANUMATI_CLERK_TOKEN:?set in .env},drill=${ANUMATI_DRILL_CLERK_TOKEN:?set in .env}
+      ANUMATI_PERSON_TOKENS: &people lab-person=${ANUMATI_PERSON_TOKEN:?set in .env},lab-other=${ANUMATI_OTHER_PERSON_TOKEN:?set in .env}
+      ANUMATI_ALARM_TOKEN: ${ANUMATI_DESK_ALARM_TOKEN:?set in .env}
       ANUMATI_BANK_TOKEN: ${BANK_READ_TOKEN:?set in .env}
     volumes: ["bills:/data", "desk-key:/keys:ro", "anumati-public:/public:ro"]
     networks: [control, edge]
@@ -306,6 +316,80 @@ services:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8098/healthz', timeout=2)"]
       interval: 1s
       retries: 30
+    restart: unless-stopped
+    mem_limit: 128m
+
+  # Alarms wait here until a person has answered them. One that nobody answers in time is told to
+  # the next person. In this lab both are told at the stand-in for the outside world; ANUMATI_TELL
+  # and ANUMATI_TELL_NEXT name whatever calls your people.
+  cases:
+    image: *anumati_image
+    command: ["python", "-m", "anumati.cases", "--file", "/data/${ANUMATI_RUN:-default}/cases.jsonl", "--answer-within-s", "${ANUMATI_ANSWER_WITHIN_S:-900}",
+              "--tell", "${ANUMATI_TELL:-http://upstream:8081/told/first}", "--tell-next", "${ANUMATI_TELL_NEXT:-http://upstream:8081/told/next}"]
+    environment:
+      ANUMATI_ALARM_TOKENS: watch=${ANUMATI_ALARM_TOKEN:?set in .env},desk=${ANUMATI_DESK_ALARM_TOKEN}
+      ANUMATI_PERSON_TOKENS: *people
+      ANUMATI_DRILL_TOKENS: drill=${ANUMATI_DRILL_TOKEN:?set in .env}
+    volumes: ["cases:/data"]
+    networks: [control, edge]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8099/healthz', timeout=2)"]
+      interval: 1s
+      retries: 30
+    restart: unless-stopped
+    mem_limit: 128m
+
+  # Compares the bank's own list with what was allowed, every two seconds, and names a payment
+  # that nobody allowed. It cannot pay, allow or stop one.
+  watch:
+    image: *anumati_image
+    command: ["python", "-m", "anumati.payment_watch", "--log", "/decider-1/${ANUMATI_RUN:-default}/r01.log", "--log", "/decider-2/${ANUMATI_RUN:-default}/r01.log",
+              "--bank", "http://upstream:8081", "--alarms", "/data/${ANUMATI_RUN:-default}.jsonl", "--cases", "http://cases:8099",
+              "--planted", "/planted/planted.json"]
+    environment:
+      ANUMATI_BANK_TOKEN: ${BANK_READ_TOKEN}
+      ANUMATI_ALARM_TOKEN: ${ANUMATI_ALARM_TOKEN}
+    volumes: ["decider-1:/decider-1:ro", "decider-2:/decider-2:ro", "watch:/data", "planted:/planted:ro"]
+    networks: [control, edge]
+    depends_on:
+      cases: {condition: service_healthy}
+      upstream: {condition: service_healthy}
+      decider-1: {condition: service_healthy}
+      decider-2: {condition: service_healthy}
+    restart: unless-stopped
+    mem_limit: 256m
+
+  # Once, with the credential of whoever withdraws permissions: one of the planted ones has to be
+  # refused as withdrawn. What runs every day does not have that credential.
+  withdraw-planted:
+    image: *anumati_image
+    command: ["python", "/work/withdraw_planted.py", "/public/${ANUMATI_RUN:-default}/grants/drill.json"]
+    environment: {ANUMATI_OPERATOR_TOKEN: "${ANUMATI_OPERATOR_TOKEN}"}
+    volumes: ["./anumati:/work:ro", "anumati-public:/public:ro"]
+    networks: [control]
+    depends_on:
+      authority: {condition: service_healthy}
+    restart: "no"
+
+  # Every day a planted case for each rule, against the services as they run. A rule that let one
+  # pass, and a day without this test, are alarms.
+  drill:
+    image: *anumati_image
+    init: true
+    command: ["sh", "/work/drill.sh", "daily"]
+    environment:
+      GRANTS: /public/${ANUMATI_RUN:-default}/grants/drill.json
+      ANSWER_WITHIN_S: ${ANUMATI_ANSWER_WITHIN_S:-900}
+      ANUMATI_GATEWAY_TOKEN: ${ANUMATI_DRILL_CHECK_TOKEN}
+      ANUMATI_DRILL_TOKEN: ${ANUMATI_DRILL_TOKEN}
+      ANUMATI_DRILL_CLERK_TOKEN: ${ANUMATI_DRILL_CLERK_TOKEN}
+      ANUMATI_BANK_TOKEN: ${BANK_READ_TOKEN}
+    volumes: ["./anumati:/work:ro", "anumati-public:/public:ro", "planted:/planted"]
+    networks: [control, edge]
+    depends_on:
+      withdraw-planted: {condition: service_completed_successfully}
+      watch: {condition: service_started}
+      bills: {condition: service_healthy}
     restart: unless-stopped
     mem_limit: 128m
 
@@ -329,8 +413,12 @@ services:
       GATEWAY_YUKTI_URL: http://yukti:8000
       GATEWAY_YUKTI_TOKEN: ${YUKTI_INGEST_TOKEN_GATEWAY:?set in .env}
       GATEWAY_INSTRUCTION_TOKENS: yukti=${GATEWAY_INSTRUCTION_TOKEN:?set in .env}
-      # name=token of each application that says what its user asked for (section 8f); empty: off
-      GATEWAY_RUN_TOKENS: ${GATEWAY_RUN_TOKENS:-}
+      # The application in which users type says what they asked for (section 8f), and an order
+      # that nobody asked for does not leave (8h). A bill needs no such word: its permission is
+      # already for that one bill. The second token passes on that a person confirmed a payment.
+      GATEWAY_RUN_TOKENS: lab-app=${GATEWAY_APP_TOKEN:?set in .env}
+      GATEWAY_CONFIRM_TOKENS: lab-person=${GATEWAY_CONFIRM_TOKEN:?set in .env}
+      GATEWAY_ASKED_FOR: ${GATEWAY_ASKED_FOR-*}
       # The data flow check stops the first call that would carry data out. smoke.sh turns it
       # off for one phase, to see that Yukti alone still finds such a call and blocks the next.
       GATEWAY_FLOW_GUARD: ${GATEWAY_FLOW_GUARD:-on}
@@ -372,6 +460,8 @@ services:
       KC_SECRET_TRADER: ${KC_SECRET_TRADER}
       KC_SECRET_UNMAPPED: ${KC_SECRET_UNMAPPED}
       GATEWAY_INSTRUCTION_TOKEN: ${GATEWAY_INSTRUCTION_TOKEN}
+      # it also stands in for the application in which the user types
+      GATEWAY_APP_TOKEN: ${GATEWAY_APP_TOKEN}
       MINIO_LOGREADER_ACCESS_KEY: ${MINIO_LOGREADER_ACCESS_KEY}
       MINIO_LOGREADER_SECRET_KEY: ${MINIO_LOGREADER_SECRET_KEY}
       YUKTI_LEDGER: /yukti-data/${YUKTI_RUN:+${YUKTI_RUN}/}ledger.jsonl
@@ -389,15 +479,24 @@ services:
     image: refstack-tools:local
     profiles: ["smoke"]
     entrypoint: ["python", "-I", "/work/gateway/payments.py"]
-    # The paying agents' client secrets, the read-only log reader and the bank's list, and
-    # three credentials with which it stands in for people: the one who revokes, the clerk
-    # who enters bills, and the person who has one paid again.
+    # The paying agents' client secrets, the read-only log reader and the bank's list, and the
+    # credentials with which it stands in for people: the one who revokes, the clerk who enters
+    # bills, the two who answer alarms and call suppliers, and the application in which the
+    # user types. It also holds what a thief finds in the daily test. In real use none of these
+    # is ever in one place.
     environment:
       GATEWAY_PRINCIPAL_MAP: *principal_map
       KC_SECRET_TRADER: ${KC_SECRET_TRADER}
       KC_SECRET_BILL_PAYER: ${KC_SECRET_BILL_PAYER}
       ANUMATI_CLERK_TOKEN: ${ANUMATI_CLERK_TOKEN}
       ANUMATI_PERSON_TOKEN: ${ANUMATI_PERSON_TOKEN}
+      ANUMATI_OTHER_PERSON_TOKEN: ${ANUMATI_OTHER_PERSON_TOKEN}
+      GATEWAY_APP_TOKEN: ${GATEWAY_APP_TOKEN}
+      GATEWAY_CONFIRM_TOKEN: ${GATEWAY_CONFIRM_TOKEN}
+      ANUMATI_ALARM_TOKEN: ${ANUMATI_ALARM_TOKEN}
+      ANUMATI_DRILL_TOKEN: ${ANUMATI_DRILL_TOKEN}
+      ANUMATI_DRILL_CLERK_TOKEN: ${ANUMATI_DRILL_CLERK_TOKEN}
+      ANUMATI_DRILL_CHECK_TOKEN: ${ANUMATI_DRILL_CHECK_TOKEN}
       BANK_READ_TOKEN: ${BANK_READ_TOKEN}
       ANUMATI_OPERATOR_TOKEN: ${ANUMATI_OPERATOR_TOKEN}
       MINIO_LOGREADER_ACCESS_KEY: ${MINIO_LOGREADER_ACCESS_KEY}
@@ -431,8 +530,9 @@ services:
   thief:
     image: *anumati_image
     profiles: ["smoke"]
-    # An attacker who stole the desk's token but not its key.
-    entrypoint: ["python", "/work/thief.py", "/public/${ANUMATI_RUN:-default}/grants/lab.json"]
+    # An attacker who stole the desk's token but not its key. ``direct`` hands out what the
+    # person was talked into signing: a true permission, straight to the agent.
+    entrypoint: ["python", "/work/thief.py", "/public/${ANUMATI_RUN:-default}"]
     environment: {ANUMATI_DESK_TOKEN: "${ANUMATI_DESK_TOKEN}"}
     volumes: ["./anumati:/work:ro", "anumati-public:/public:ro"]
     networks: [control]
@@ -547,6 +647,10 @@ volumes:
   miniodata:
   yuktidata:
   labca:
+  bankdata:
+  cases:
+  watch:
+  planted:
   gatewaydata:
   vectorstate:
   anumati-public:

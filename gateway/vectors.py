@@ -77,7 +77,15 @@ def token(client: str, scopes: list[str]) -> dict[str, Any]:
     got = sorted(s for s in claims.get("scope", "").split() if s.startswith("cap:"))
     if got != sorted(scopes):
         raise AssertionError(f"Keycloak issued {got} for {client}, the vector needs {sorted(scopes)}")
-    return {"raw": doc["access_token"], "exp": claims["exp"], "client": client}
+    return {"raw": doc["access_token"], "exp": claims["exp"], "client": client, "jti": claims["jti"]}
+
+
+def user_says(run: str, tok: dict[str, Any], said: str) -> None:
+    """The application in which the user types binds the agent's token to the user's words (interface section 8f)."""
+    status, doc = http("POST", f"{GATEWAY}/v1/runs", {"run": run, "token_jti": tok["jti"], "agent": tok["client"], "said": said},
+                       {"Authorization": f"Bearer {ENV['GATEWAY_APP_TOKEN']}"})
+    if status != 200:
+        raise AssertionError(f"the user's words were not taken: HTTP {status} {doc}")
 
 
 def mcp_call(raw_token: str | None, tool: str, args: dict[str, Any], meta: dict[str, Any] | None = None) -> tuple[int, dict[str, Any]]:
@@ -338,7 +346,9 @@ def payment(vid: str) -> None:
     if "anumati/grant" in meta:
         meta["anumati/grant"] = json.load(open(ENV["LAB_GRANTS"]))["names"]["vectors"]
     want = v.v["expect"].pop("anumati")
-    line = v.run_call(token(v.v["token"]["client"], v.v["token"]["scopes"]))
+    tok, a = token(v.v["token"]["client"], v.v["token"]["scopes"]), v.v["call"]["arguments"]
+    user_says(meta["anumati/idempotency-key"], tok, f"Please {a['side']} {a['qty']} {a['market']} at ${a['price_minor'] / 100:.2f}.")
+    line = v.run_call(tok)
     got = line["anumati"] or {}
     v.expect("log.anumati", {k: x for k, x in want.items() if k != "receipt_id"}, {k: got.get(k) for k in want if k != "receipt_id"})
     v.expect("log.anumati.receipt_id is a leaf hash", True, len(got.get("receipt_id") or "") == 64)

@@ -17,7 +17,9 @@ GET :8081/orders is the venue's own record.
 The bank (bank.sandbox.internal, POST /transfers) takes two transfers with one
 client_order_id as one, as banks with an idempotency key do. It sends back the first transfer
 of each amount to the payee acct-returned. GET :8081/transfers (with ?client_order_id=) is its
-own record, for whoever has BANK_READ_TOKEN.
+own record, for whoever has BANK_READ_TOKEN. With BANK_DATA (a directory) both records are on disk
+and are there after a restart. POST :8081/told/NAME stands in for whatever calls a person; GET
+:8081/told is the list of those calls.
 """
 import json
 import os
@@ -33,7 +35,28 @@ PATHS = open("/tmp/arrivals", "a+", buffering=1)  # noqa: SIM115 - open as long 
 LOCK = threading.Lock()
 ORDERS: list[dict] = []
 TRANSFERS: list[dict] = []
+TOLD: list[dict] = []
 BANK_READ_TOKEN = os.environ.get("BANK_READ_TOKEN", "")
+BANK_DATA = os.environ.get("BANK_DATA", "")
+
+
+def kept(name: str, rows: list[dict]):
+    """What was executed before, read into ``rows``; returns how to write down one more. Call it under LOCK."""
+    if not BANK_DATA:
+        return lambda row: None
+    os.makedirs(BANK_DATA, exist_ok=True)
+    path = os.path.join(BANK_DATA, name)
+    if os.path.exists(path):
+        with open(path) as f:
+            text = f.read()
+        whole = text[:text.rfind("\n") + 1]  # a line cut off by a kill was never answered
+        rows.extend(map(json.loads, whole.splitlines()))
+        os.truncate(path, len(whole.encode()))
+    f = open(path, "a", buffering=1)  # noqa: SIM115 - open as long as this runs
+    return lambda row: f.write(json.dumps(row) + "\n")
+
+
+keep_order, keep_transfer = kept("orders.jsonl", ORDERS), kept("transfers.jsonl", TRANSFERS)
 
 
 def transfer(t: dict) -> dict:
@@ -46,6 +69,7 @@ def transfer(t: dict) -> dict:
         TRANSFERS.append({"transfer_id": f"B{len(TRANSFERS) + 1}", "client_order_id": t["client_order_id"], "payee": t["payee"],
                           "direction": "credit", "currency": "USD", "paid_minor": t["amount_minor"],
                           "returned_minor": t["amount_minor"] if back else 0, "final": True, "at": time.time()})
+        keep_transfer(TRANSFERS[-1])
         return TRANSFERS[-1]
 
 
@@ -77,6 +101,7 @@ class Upstream(BaseHTTPRequestHandler):
             with LOCK:
                 order = {**order, "order_id": f"V{len(ORDERS) + 1}", "cost_minor": order["qty"] * order["price_minor"], "at": time.time()}
                 ORDERS.append(order)
+                keep_order(order)
             if order["market"] == "SYNTH-LOST":
                 self.close_connection = True
                 return
@@ -131,17 +156,25 @@ class Control(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             return
-        if self.path not in ("/arrivals", "/orders"):
+        if self.path not in ("/arrivals", "/orders", "/told"):
             self.send_response(404)
             self.end_headers()
             return
         with LOCK:
-            body = json.dumps({"orders": ORDERS} if self.path == "/orders" else {"arrivals": list(ARRIVALS)}).encode()
+            body = json.dumps({"orders": ORDERS} if self.path == "/orders" else {"told": TOLD} if self.path == "/told" else {"arrivals": list(ARRIVALS)}).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
+
+    def do_POST(self):
+        doc = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
+        with LOCK:
+            TOLD.append({"who": self.path.removeprefix("/told/"), "at": time.time(), "alarm": doc})
+        self.send_response(204)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
 
 
 class Server(ThreadingHTTPServer):
