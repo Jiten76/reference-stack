@@ -18,7 +18,8 @@ What was found afterwards, on one laptop:
 - One log line the store never takes could stop a gateway for good.
 - A new decider in Anumati read the whole log before it took over.
 
-All are changed since. With the changes the kinds of failure pass on one laptop, seven containers standing in for the
+All are changed since, but on 31 December 2026 the change in Yukti is not released: 0.8.0 still has the first fault.
+With the changes the kinds of failure pass on one laptop, seven containers standing in for the
 machines; `clock_moved` needs real machines. None of it has been repeated on Google. The script now keeps every
 service's log and stops on a lab that is already broken.
 

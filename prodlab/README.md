@@ -34,6 +34,10 @@ export PYTHONPATH=<sakshi>/src:<anumati>/src:<yukti>/src:.
 It needs Sakshi 0.5.0 and a Yukti image for the packages: `refstack-yukti:0.8.0`, which the stack
 builds, or the one named in `YUKTI_IMAGE`. The Yukti under test comes from `YUKTI_SRC`.
 
+On 31 December 2026 Sakshi 0.5.0 is not released, and neither are the versions of Yukti and Pramana
+that the newest results in [whole/RULES.md](whole/RULES.md) were made with. Until they are, those results
+cannot be repeated from public code alone. The stack itself needs none of them.
+
 ## Yukti on separate hosts
 
 ```bash
