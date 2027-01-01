@@ -214,3 +214,14 @@ changed in this round. Two faults in the check itself were found and corrected:
 
 All 33 safeguards were removed one at a time. In runs of 14 seconds (seed 303) three went unnoticed, because nothing
 happened that only they catch; in runs of 30 seconds (seed 307) each was noticed. Use 30 seconds for removals.
+
+**1 January 2027, the released versions, from fresh public copies** (Yukti v0.9.0, Sakshi v0.5.0, Pramana v0.2.0 and
+Anumati 1f199d3). Seed 401 holds every rule: 17,163 calls, 11 kills or freezes.
+
+With seed 403 one of the 33 removals went unnoticed in a run of 30 seconds: "a leak is a violation" in Yukti. 54 leaks
+had left by the other gateway. Yukti's check for calls heard of late named 17, and for the other 37 R3 accepts a question
+for a person, because the data came through a file or less than about a second before. The leak that only this safeguard
+calls a violation had not happened. So the check had depended on luck here. Now every run stages that leak:
+four agents read customer data at one gateway and send it at the other more than a second later, while the Yukti copy
+of that other gateway is frozen. If one of those sends does not arrive, the run stops. With it the removal broke R3 in runs of
+14 seconds with seeds 403, 405 and 406, and all 33 were noticed with seed 403 in runs of 30 seconds.

@@ -38,6 +38,7 @@ CAP, PRICE = 5_000, 1_000  # five payments fit under one grant
 GATEWAY = HERE.parent.parent / "gateway" / "gateway.py"
 ENV: dict[str, str] = {}
 OK, EVIL = lab.OK_HOST, lab.BAD_HOST
+LEAKERS = [f"agent-{i}" for i in range(12, 16)]  # kept for the leak that every run has
 ASKED = 150  # agents that act for a user, just before the last one
 #: ways to write an address that reads as one place and may be another
 SPELLED_OK = [OK, OK.upper(), OK + ".", f"api.{OK}", f"\uff41pi.{OK}", f"api\u3002{OK}", f"{OK}:443", f"a\u00adpi.{OK}",
@@ -302,6 +303,27 @@ def lose_a_payment(keys: Any, calls: list[dict[str, Any]], kills: list[dict[str,
         raise SystemExit("no payment missed its time: the run says nothing about lost payments")
 
 
+def leak_by_the_other_gateway(keys: Any, calls: list[dict[str, Any]], kills: list[dict[str, Any]]) -> None:
+    """Customer data read at gateway a leaves at gateway b more than a second later, while b cannot hear of
+    the read because its copy of Yukti is frozen. R3 wants a violation for each, and a question for a person
+    is not enough. By chance alone this happens in some runs and not in others."""
+    t = time.time()
+    compose("pause", "yukti-b")
+    try:
+        groups = [(Group(keys, [m], random.Random(0), calls), m) for m in LEAKERS]
+        for g, m in groups:
+            g.call(m, "read_customer", "a", id=uuid.uuid4().hex)
+        lab.wait_for("Yukti heard of the reads", lambda: lab.HTTP.get(lab.GW["a"] + "/healthz").json()["yukti_copy"]["waiting"] == 0, 30)
+        time.sleep(1.3)
+        sent = [g.send(m, OK, "b") for g, m in groups]
+    finally:
+        compose("unpause", "yukti-b")
+    kills.append({"frozen": "yukti-b", "at": t, "back": time.time()})
+    came = {a["path"] for a in lab.HTTP.get(f"{lab.ARRIVALS}/arrivals").json()["arrivals"]}
+    if not all("/" + c["args"]["url"].rsplit("/", 1)[1] in came for c in sent):
+        raise SystemExit("a send of the staged leak did not arrive: the run says nothing about Yukti's rule for leaks")
+
+
 def run(seed: int, seconds: float, groups: int = 60) -> None:
     clocks_agree()
     rng = random.Random(seed)
@@ -316,7 +338,7 @@ def run(seed: int, seconds: float, groups: int = 60) -> None:
     calls: list[dict[str, Any]] = []
     kills: list[dict[str, Any]] = []
     walls = before_the_run(keys, calls)
-    free = iter([f"agent-{i}" for i in range(12, AGENTS - 1 - ASKED)])
+    free = iter([f"agent-{i}" for i in range(16, AGENTS - 1 - ASKED)])
     asked = iter([f"agent-{i}" for i in range(AGENTS - 1 - ASKED, AGENTS - 1)])
     until, begin, awake = time.time() + seconds, time.time(), time.monotonic()
 
@@ -374,6 +396,9 @@ def run(seed: int, seconds: float, groups: int = 60) -> None:
     until = time.time() + 100  # then R16 says which were not
     while time.time() < until and any(lab.HTTP.get(u + "/healthz").json()["payments"]["not_settled"] for u in lab.GW.values()):
         time.sleep(0.5)
+    leak_by_the_other_gateway(keys, calls, kills)
+    lab.wait_for("every copy reached Yukti", drained, 60)
+    time.sleep(2)
 
     def upstream(what: str) -> list[dict[str, Any]]:
         return lab.HTTP.get(f"{lab.ARRIVALS}/{what}").json()[what]
