@@ -18,7 +18,7 @@ What was found afterwards, on one laptop:
 - One log line the store never takes could stop a gateway for good.
 - A new decider in Anumati read the whole log before it took over.
 
-All are changed since, but on 31 December 2026 the change in Yukti is not released: 0.8.0 still has the first fault.
+All are changed since, and the change in Yukti is released in 0.9.0. The test above ran 0.8.0; the script now takes 0.9.0.
 With the changes the kinds of failure pass on one laptop, seven containers standing in for the
 machines; `clock_moved` needs real machines. None of it has been repeated on Google. The script now keeps every
 service's log and stops on a lab that is already broken.
@@ -30,7 +30,7 @@ The one called `load` stays up to two hours longer, because it holds the results
 
 1. **Anumati:** how many answers a second, and how fast, when a yes needs two of three keepers on separate
    machines; and what a killed decider costs. The rule is in Anumati's `docs/speed-between-machines.md`.
-2. **Yukti 0.8.0:** the highest rate that passes on separate machines, with 500 calls a second among the rates.
+2. **Yukti 0.9.0:** the highest rate that passes on separate machines, with 500 calls a second among the rates.
    The limits are those of [the larger plan](../../docs/cloud-test-plan.md). Each rate runs three times, for 60
    seconds and not 180.
 3. **Each failure of that plan once,** if time is left. A part that cannot end in time is not started, and

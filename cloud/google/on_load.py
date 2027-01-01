@@ -17,7 +17,7 @@ HERE = Path(__file__).resolve().parent
 STACK, TEST = HERE.parents[1], Path("/test")
 OUT, END = TEST / "results", float(os.environ.get("TEST_END", "0"))
 TOLD = OUT / "machines.json"
-YUKTI = "8c7e0ef55482d5487b43ecd55e8b98f7a8e571e0"  # the public release 0.8.0
+YUKTI = "2a86e6b38448d603f513e8919ab6437ef428c8d0"  # the public release 0.9.0
 PIP = "python3 -m venv /opt/venv && /opt/venv/bin/pip install -q cryptography==45.0.4"
 BASE = {"LAB_MACHINES": "1", "LAB_AGENTS": "40000", "YUKTI_SRC": f"{TEST}/yukti/src"}
 # Yukti's rates and times, shorter than docs/cloud-test-plan.md; its limits are the same

@@ -1,6 +1,6 @@
 # The dependencies come from the released stack image; the engine under test is mounted
 # from a working tree. openssh-client provides ssh-keygen, which checks approvals.
-ARG YUKTI_IMAGE=refstack-yukti:0.8.0
+ARG YUKTI_IMAGE=refstack-yukti:0.9.0
 FROM ${YUKTI_IMAGE}
 USER root
 RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends openssh-client && rm -rf /var/lib/apt/lists/* \

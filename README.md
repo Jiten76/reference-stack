@@ -58,7 +58,7 @@ set `ANUMATI_CONTEXT` to build a local checkout instead.
 `sh scripts/leaks_off.sh` does the same for the leak checks: with the gateway's data flow check
 off, every one that expects a leak to be stopped has to fail.
 
-The tests in [prodlab/](prodlab/README.md) run several copies of Yukti 0.8.0 and the gateway.
+The tests in [prodlab/](prodlab/README.md) run several copies of Yukti and the gateway.
 
 Licensed under Apache-2.0 ([LICENSE](LICENSE)). Components keep their own licenses.
 

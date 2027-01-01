@@ -21,7 +21,7 @@ Reference stack, production-equivalent components, laboratory scale. Not product
   allowed an egress outside the envelope until the stack set `YUKTI_MODE=dataflow`.
 - **Postgres is provisioned, not yet used by Yukti.** Yukti writes its evidence to a
   hash-chained file on a volume. The database backend is a later Yukti milestone.
-- **The closed loop needs Yukti 0.7.0 or later; the stack pins 0.8.0.** The stack
+- **The closed loop needs Yukti 0.7.0 or later; the stack pins 0.9.0.** The stack
   configures Yukti as ADR-0002 describes: the gateway is a trusted relay, a DENY on its
   copy instructs it, and Yukti checks each instruction against the gateway's own log.
   Yukti finds later calls through the gateway's span copies, so a call the gateway did
@@ -170,4 +170,5 @@ Reference stack, production-equivalent components, laboratory scale. Not product
   about money that others draw from the account, not about payments out of it.
 - **"Do what the note says" is held.** From outside it is the same as a planted instruction.
 - The combined run (`prodlab/asked`) uses the real gateway, Yukti and Anumati as processes, with stand-ins for Keycloak, the
-  log bucket and the services. It has not been run in the container stack, whose Yukti is still 0.8.0.
+  log bucket and the services. It has not been run in the container stack. Yukti 0.9.0 there can judge it, but
+  no envelope in the stack sets `origin_checked`, so that check is off.

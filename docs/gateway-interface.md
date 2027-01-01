@@ -271,7 +271,7 @@ an instruction's `span_id` names the call. Attributes:
 
 - **The Yukti side needs Yukti 0.7.0 or later.** Yukti ADR-0002 adds the trusted-relay
   binding, instructions with acknowledgements (milestone Y1) and the log check of section
-  3 item 4. The stack pins 0.8.0, and GW-02 to GW-04 pass on it. Yukti 0.6.6 and earlier
+  3 item 4. The stack pins 0.9.0, and GW-02 to GW-04 pass on it. Yukti 0.6.6 and earlier
   judge a copy as `reference-gateway` and issue no instructions.
 - **An instruction outlives Yukti's knowledge of it only per run.** Each smoke run gives
   the gateway a fresh state directory and Yukti a fresh ledger and outbox (`GATEWAY_RUN`,
@@ -418,7 +418,7 @@ names both deciders.
 An agent cannot tell what its user said from what it read. The gateway can, if the user's words reach
 it by a way that the agent cannot write to. It then tells Yukti, for each call, whether the user asked
 for such a call and which arguments hold values that came from elsewhere. Yukti judges that for
-an envelope with `origin_checked` (its decision 0006, in the release after 0.8.0; 0.8.0 ignores it).
+an envelope with `origin_checked` (its decision 0006, released in 0.9.0; 0.8.0 ignores it).
 
 **`POST /v1/runs`**, only with a token from `GATEWAY_RUN_TOKENS` (`name=token` pairs, one for each application in
 which users type). Without that setting the path does not exist.
