@@ -12,18 +12,28 @@ Reference stack, production-equivalent components, laboratory scale. Not product
 - **Keycloak runs in development mode** (`start-dev`, plain HTTP inside the stack
   network, host port bound to 127.0.0.1). Tokens are real RS256 tokens with a 5-minute
   lifetime, and the smoke test verifies their signatures against the realm's keys.
-- **A stolen token works until it expires**, at most 5 minutes, from any place that reaches the gateway,
-  for its agent's own capability. Switching the agent off in Keycloak stops new tokens, not that one (ID-4). Taking
-  out the realm's signing key stops it within about 30 s, and every other token signed with that key too (ID-3).
-- **Keycloak does not lock an agent's login after wrong secrets.** Its lock is for people's passwords, and is
-  on (ID-2). A secret from `gen-env.sh` has 192 random bits; each wrong guess is in Keycloak's log, and nothing raises an
-  alarm for it (ID-1). Whoever reaches Keycloak can lock the admin out for up to 15 minutes by guessing.
-- **The limit for one agent counts calls with a good token.** Whoever holds a stolen one uses up that agent's share.
-  Calls with a bad token are held only by the limit for each worker. A call over the limit is counted,
-  not logged one by one, and Yukti does not hear of it. Agents outside the principal map are spread over 4096
+- **A stolen token is useless without the agent's key; a stolen secret is not.** Every token is tied to a key that the
+  agent holds (RFC 9449), and each call proves it (ID-4). Whoever steals an agent's client secret, or the key with the
+  token, is that agent until it is switched off. The proof names the address and the token, not the tool or its
+  arguments. The traffic inside the stack is plain HTTP, so somebody in between could stop a call and use its proof
+  once, within 30 s, for another call of the same agent.
+- **Switching an agent off takes up to about 7 s** (ID-8 allows 8). Each worker asks Keycloak again every 5 s. While
+  Keycloak does not answer, tokens known to be good go on for 30 s; then every call is refused.
+- **A used proof is remembered by one pool.** A second pool that answers to the same address would take it once more.
+- **Keycloak does not lock an agent's login after wrong secrets.** Its lock is for people's passwords (ID-2). A secret from
+  `gen-env.sh` has 192 random bits. Ten failed logins for one agent or person in 5 minutes, or fifty in one realm, are an alarm
+  (ID-1, ID-2). Slower guessing is not.
+- **The admin can still be locked out by guessing, for up to 15 minutes.** The owner takes the lock off at once with
+  `docker compose run --rm login-setup unlock` (ID-7). That login, `lab-owner`, is an admin too, and its secret lies in
+  `.env` beside the admin's password: whoever reads that file has both. In real use it belongs somewhere else.
+- **Calls over an agent's limit are in the log as a number, not one by one**: one line for each agent and worker every 10 s, in the
+  locked log and at Yukti (ID-5). A worker that is killed outright loses its last 10 s of them; `/healthz` still
+  counts them. Calls with a bad token are held only by the limit for each worker. Agents outside the principal map are spread over 4096
   shares by name, so two of them may have one together.
-- **Certificates are not checked for having been revoked.** Expired, not yet valid, for another host, from
-  an unknown authority or self-signed: refused (UNIT-1). One that its authority took back counts until it expires.
+- **Revoked certificates are found in the CA's list, and somebody has to bring that list.** The gateway reads
+  `GATEWAY_UPSTREAM_CRL` (CERT-1) and refuses every server once the list has run out. It does not fetch a list itself and does not
+  ask the CA about one certificate (OCSP). Whoever can replace the file can put back an older list that has not run out.
+  The lab's server makes its CA, certificate and list at each start, for 2 days.
 - **Yukti authenticates ingest with static bearer tokens**, one per agent, forwarded by
   the collector. Yukti does not yet validate Keycloak tokens itself; in the planned
   design the gateway validates them. A span with no credential binds no agent and is

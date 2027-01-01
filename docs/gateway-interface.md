@@ -49,6 +49,16 @@ never leaves.
    finite numbers. The realm's keys are read again every `GATEWAY_KEYS_FRESH_S` (30 s), so a key
    taken out of the realm stops counting. While the realm does not answer, the keys known go on
    counting for `GATEWAY_KEYS_LAST_S` (600 s), and then every token is refused.
+   **Tied to a key (gateway 0.9.0).** An agent makes an RSA key of 2048 to 4096 bits and never gives it away. It asks Keycloak for a token
+   with a proof of that key, and proves it again with every call (RFC 9449, DPoP): `Authorization: DPoP <token>` and a header
+   `DPoP` with a proof signed RS256. The proof names `POST`, the gateway's address (`GATEWAY_URL` + `/mcp`), the token's hash and
+   a new `jti`, is at most 30 s old, and counts once in the whole pool. So a call that is repeated, after a 429 too, needs
+   a new one. Agents named in `GATEWAY_BOUND_TOKENS` (`*` is all, as in this stack) get nowhere with a token that is tied to no key, and a
+   token that is tied to one needs its proof from anybody. `gateway/proof.py` shows the agent's side.
+   **Still counted (gateway 0.9.0).** With `GATEWAY_INTROSPECT_URL` and `GATEWAY_INTROSPECT_SECRET`, each worker asks the login
+   server whether it still counts the token, and again every `GATEWAY_TOKEN_FRESH_S` (5 s). So an agent that is switched off, and a token
+   that is taken back, stop within seconds. Without an answer a token known to be good goes on for `GATEWAY_TOKEN_LASTS_S` (30 s).
+   Everything in this step fails as `token_invalid` with HTTP 401; the gateway's output says why.
    **Tool and arguments.** The tool must be in the tool table (else `unknown_tool`) and
    its arguments must match the table's patterns, including an https URL on port 443
    with no user info for by-argument tools (else `invalid_arguments`).
@@ -96,9 +106,17 @@ while the pool as a whole has room.
 HTTP 429 with `Retry-After`. Its share is `GATEWAY_AGENT_CALLS_PER_MIN` calls a minute over the whole
 pool (6000, a tenth of them at once), and three quarters of `GATEWAY_MAX_INFLIGHT` under way at one
 worker (`GATEWAY_AGENT_MAX_INFLIGHT`). `GATEWAY_AGENT_LIMITS` gives single agents another number:
-`{"agent-x": 120}`. Nothing else is done for such a call: no check, no payment key used, no log object,
-no copy to Yukti. `/healthz` counts it as `refused_agent_limit`, and the worker's output names the agent
-once a minute. The same call may be made again.
+`{"agent-x": 120}`. Nothing else is done for such a call: no check, no payment key used. `/healthz` counts it as
+`refused_agent_limit`. The same call may be made again, with a new proof.
+
+From gateway 0.9.0 the log and Yukti hear of these calls too, many in one line: every 10 s, and when a worker is stopped, each
+worker writes one line for each agent it refused, with `gateway_reason` `agent_limit`, no tool, and `refused`: `calls`, `first_at`,
+`last_at`, `why`. The last token's `jti` is in it. Yukti's copy carries the same as `gateway.refused_calls` and so on. A line that
+cannot be written waits and is added to the next.
+
+**The server's certificate (gateway 0.9.0).** With `GATEWAY_UPSTREAM_CRL`, a PEM file with the current list (CRL) of every CA on the way,
+a certificate that its CA took back gets no request, and neither does any server once a list has run out. The file is read again when
+it changes, and no connection from before the change is used again.
 
 ## 2. Building Anumati's action (note A)
 

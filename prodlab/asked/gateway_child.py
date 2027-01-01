@@ -12,11 +12,12 @@ spec.loader.exec_module(gw)
 
 
 class ToTheLab(http.client.HTTPConnection):
-    def __init__(self, host, address, **kw):
+    def __init__(self, host, address, context=None, **kw):
         super().__init__("127.0.0.1", int(os.environ["LAB_PORT"]), **kw)
 
 
 gw.resolve_egress = lambda host: ("ok", "127.0.0.1")
 gw.PinnedHTTPSConnection = ToTheLab
+gw.tls_context = lambda: None
 gw.LOOPBACK_SLOTS = 64  # every caller here is on this machine
 gw.worker_main()

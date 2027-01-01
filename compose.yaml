@@ -43,6 +43,7 @@ services:
       KC_SECRET_BILL_PAYER: ${KC_SECRET_BILL_PAYER:?set in .env}
       KC_SECRET_SUPPORT: ${KC_SECRET_SUPPORT:?set in .env}
       KC_SECRET_PUBLISHER: ${KC_SECRET_PUBLISHER:?set in .env}
+      KC_SECRET_GATEWAY: ${KC_SECRET_GATEWAY:?set in .env}
     volumes:
       - ./keycloak/realm-reference.json:/opt/keycloak/data/import/realm-reference.json:ro
     ports: ["127.0.0.1:18080:8080"]
@@ -54,6 +55,49 @@ services:
       interval: 3s
       retries: 80
     mem_limit: 1g
+
+  # After every start: what the realm file cannot say, and what an older realm lacks (keycloak/setup.py).
+  # It has the admin's password and the owner's second login. Nothing that keeps running has either.
+  login-setup:
+    image: *python_image
+    user: "10004:10004"
+    entrypoint: ["python", "-I", "/work/setup.py"]
+    environment:
+      KEYCLOAK_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD}
+      KC_SECRET_OWNER: ${KC_SECRET_OWNER:?set in .env}
+      KC_SECRET_LOGIN_WATCH: ${KC_SECRET_LOGIN_WATCH:?set in .env}
+      KC_SECRET_GATEWAY: ${KC_SECRET_GATEWAY}
+      KC_SECRET_DOCS_HELPER: ${KC_SECRET_DOCS_HELPER}
+      KC_SECRET_NOTES_READER: ${KC_SECRET_NOTES_READER}
+      KC_SECRET_TRADER: ${KC_SECRET_TRADER}
+      KC_SECRET_UNMAPPED: ${KC_SECRET_UNMAPPED}
+      KC_SECRET_BILL_PAYER: ${KC_SECRET_BILL_PAYER}
+      KC_SECRET_SUPPORT: ${KC_SECRET_SUPPORT}
+      KC_SECRET_PUBLISHER: ${KC_SECRET_PUBLISHER}
+    volumes: ["./keycloak:/work:ro"]
+    networks: [control]
+    depends_on:
+      keycloak: {condition: service_healthy}
+    restart: "no"
+    mem_limit: 64m
+
+  # Raises an alarm when somebody is guessing passwords or agents' secrets. It may read the
+  # failed logins and nothing else.
+  login-watch:
+    image: *python_image
+    user: "10004:10004"
+    init: true
+    command: ["python", "-I", "/work/login_watch.py"]
+    environment:
+      KC_SECRET_LOGIN_WATCH: ${KC_SECRET_LOGIN_WATCH}
+      LOGIN_ALARM_TOKEN: ${LOGIN_ALARM_TOKEN:?set in .env}
+    volumes: ["./keycloak:/work:ro"]
+    networks: [control]
+    depends_on:
+      login-setup: {condition: service_completed_successfully}
+      cases: {condition: service_healthy}
+    restart: unless-stopped
+    mem_limit: 64m
 
   minio:
     image: cgr.dev/chainguard/minio@sha256:d55f7d1f66811a6c43e045dcbda56809e1d7517af3e873db801970799a4a30b1
@@ -327,7 +371,7 @@ services:
     command: ["python", "-m", "anumati.cases", "--file", "/data/${ANUMATI_RUN:-default}/cases.jsonl", "--answer-within-s", "${ANUMATI_ANSWER_WITHIN_S:-900}",
               "--tell", "${ANUMATI_TELL:-http://upstream:8081/told/first}", "--tell-next", "${ANUMATI_TELL_NEXT:-http://upstream:8081/told/next}"]
     environment:
-      ANUMATI_ALARM_TOKENS: watch=${ANUMATI_ALARM_TOKEN:?set in .env},desk=${ANUMATI_DESK_ALARM_TOKEN}
+      ANUMATI_ALARM_TOKENS: watch=${ANUMATI_ALARM_TOKEN:?set in .env},desk=${ANUMATI_DESK_ALARM_TOKEN},logins=${LOGIN_ALARM_TOKEN}
       ANUMATI_PERSON_TOKENS: *people
       ANUMATI_DRILL_TOKENS: drill=${ANUMATI_DRILL_TOKEN:?set in .env}
     volumes: ["cases:/data"]
@@ -395,7 +439,7 @@ services:
 
   gateway:
     build: {context: ./gateway, args: {PYTHON_IMAGE: *python_image}}
-    image: refstack-gateway:0.8.0
+    image: refstack-gateway:0.9.0
     environment:
       # One pool: a supervisor and GATEWAY_PROCESSES workers sharing port 8090, with ids
       # gw-r01-a, gw-r01-b, ... The smoke run uses 2 so every check runs against a pool.
@@ -405,6 +449,14 @@ services:
       GATEWAY_ISSUER: http://keycloak:8080/realms/reference
       GATEWAY_JWKS_URL: http://keycloak:8080/realms/reference/protocol/openid-connect/certs
       GATEWAY_AUDIENCE: reference-gateway
+      # A token works only together with a proof that the caller holds the agent's key, made for
+      # this address. Whether the login server still counts the token is asked again every 5 s.
+      GATEWAY_URL: http://gateway:8090
+      GATEWAY_BOUND_TOKENS: "*"
+      GATEWAY_INTROSPECT_URL: http://keycloak:8080/realms/reference/protocol/openid-connect/token/introspect
+      GATEWAY_INTROSPECT_SECRET: ${KC_SECRET_GATEWAY}
+      # the CA's list of certificates it took back; without a current one no server counts
+      GATEWAY_UPSTREAM_CRL: /certs/crl.pem
       GATEWAY_PRINCIPAL_MAP: *principal_map
       # Payments: Anumati's deciders for this region, and whose money each agent spends.
       GATEWAY_ANUMATI_URL: http://decider-1:8095,http://decider-2:8095
@@ -439,6 +491,7 @@ services:
     networks: [control, edge]
     depends_on:
       keycloak: {condition: service_healthy}
+      login-setup: {condition: service_completed_successfully}
       upstream: {condition: service_healthy}
       minio-init: {condition: service_completed_successfully}
       decider-1: {condition: service_healthy}
@@ -630,6 +683,7 @@ services:
     networks: [control]
     volumes:
       - ./smoke:/work/smoke:ro
+      - ./gateway:/work/gateway:ro
       - yuktidata:/yukti-data:ro
     depends_on:
       keycloak: {condition: service_healthy}

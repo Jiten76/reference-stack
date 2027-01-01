@@ -12,6 +12,7 @@ import json
 import os
 import random
 import re
+import shutil
 import socket
 import ssl
 import subprocess
@@ -38,6 +39,8 @@ os.environ.update({
 spec = importlib.util.spec_from_file_location("gateway", os.path.join(HERE, "gateway.py"))
 gw = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(gw)
+sys.path.insert(0, HERE)
+import proof  # noqa: E402
 
 
 class ToolLists(unittest.TestCase):
@@ -2420,7 +2423,16 @@ class Certificates(unittest.TestCase):
                 "-startdate", start, "-enddate", end, "-extfile", ext, "-in", req, "-out", out)
         return out
 
-    def call(self, cert, version=None):
+    def taken_back(self, *certs, ca="ca", hours=48):
+        """The CA's list of what it took back, good for so many hours from now (or until so many ago)."""
+        for cert in certs:
+            openssl("ca", "-config", self.at(ca + ".cnf"), "-cert", self.at(ca + ".pem"), "-keyfile", self.at(ca + ".key"), "-revoke", cert)
+        out = self.at(f"{ca}-{time.monotonic_ns()}.crl")
+        begin, end = (time.strftime("%y%m%d%H%M%SZ", time.gmtime(time.time() + h * 3600)) for h in (-99, hours))
+        openssl("ca", "-config", self.at(ca + ".cnf"), "-cert", self.at(ca + ".pem"), "-keyfile", self.at(ca + ".key"), "-gencrl", "-crl_lastupdate", begin, "-crl_nextupdate", end, "-out", out)
+        return out
+
+    def call(self, cert, version=None, crl=""):
         """One call of the gateway to a server with this certificate: answer, what the server read, OpenSSL's reason."""
         ctx, read = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER), []
         ctx.load_cert_chain(cert, self.at("leaf.key"))
@@ -2430,11 +2442,12 @@ class Certificates(unittest.TestCase):
                 ctx.minimum_version = ctx.maximum_version = version
             ctx.set_ciphers("ALL:@SECLEVEL=0")
         listening = socket.create_server(("127.0.0.1", 0))
+        listening.settimeout(2)
 
         def serve():
-            raw, _ = listening.accept()
-            raw.settimeout(5)
             try:
+                raw, _ = listening.accept()
+                raw.settimeout(5)
                 with ctx.wrap_socket(raw, server_side=True) as s:
                     read.append(s.recv(4096))
                     s.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
@@ -2450,7 +2463,7 @@ class Certificates(unittest.TestCase):
             except ssl.SSLCertVerificationError as exc:
                 why.append(exc.verify_code)
                 raise
-        with mock.patch.object(gw.PinnedHTTPSConnection, "connect", connecting), mock.patch.object(gw, "CA_FILE", self.at("ca.pem")), mock.patch.object(gw, "_TLS", None), \
+        with mock.patch.object(gw.PinnedHTTPSConnection, "connect", connecting), mock.patch.object(gw, "CA_FILE", self.at("ca.pem")), mock.patch.object(gw, "CRL_FILE", crl), mock.patch.object(gw, "_TLS", None), \
                 mock.patch.object(gw.socket, "create_connection", lambda addr, *a, **k: real(("127.0.0.1", listening.getsockname()[1]), 5)):
             out = gw.forward({"request": {"method": "GET", "url_argument": "url"}}, {"url": f"https://{self.HOST}/secret"}, self.HOST, "203.0.113.7", "rid")
         t.join(5)
@@ -2472,6 +2485,287 @@ class Certificates(unittest.TestCase):
     def test_an_old_protocol_is_not_spoken(self):
         for version in (ssl.TLSVersion.TLSv1, ssl.TLSVersion.TLSv1_1):
             self.assertEqual(self.call(self.certificate(), version)[1], b"")
+
+
+    def test_one_that_its_ca_took_back(self):
+        # until 2027-01-01 nobody looked, and such a certificate counted until it expired
+        bad = self.at("bad.pem")
+        os.replace(self.certificate(), bad)
+        good = self.certificate()
+        self.assertEqual(self.call(bad)[0], (200, b"ok"), "without a list nobody can know")
+        now = self.taken_back(bad)
+        self.assertEqual(self.call(bad, crl=now), ((None, b""), b"", [23]))
+        self.assertEqual(self.call(good, crl=now)[0], (200, b"ok"))
+
+    def test_a_list_that_does_not_count_lets_nothing_pass(self):
+        good = self.certificate()
+        for what, crl, why in (("run out", self.taken_back(hours=-1), [12]), ("another CA's with the same name", self.taken_back(ca="thief"), [8])):
+            with self.subTest(what):
+                self.assertEqual(self.call(good, crl=crl), ((None, b""), b"", why))
+        with open(self.at("empty.crl"), "w"):
+            pass
+        for crl in ("empty.crl", "nowhere.crl"):
+            self.assertEqual(self.call(good, crl=self.at(crl)), ((None, b""), b"", []))
+
+    def test_a_kept_connection_ends_with_the_list_it_was_opened_under(self):
+        path = self.at("current.crl")
+        shutil.copy(self.taken_back(), path)
+        with mock.patch.object(gw, "CA_FILE", self.at("ca.pem")), mock.patch.object(gw, "CRL_FILE", path), mock.patch.object(gw, "_TLS", None), \
+                mock.patch.object(gw.CONNS, "take", side_effect=OSError) as take:
+            def asked_for():
+                with self.assertRaises(OSError):
+                    gw.forward({"request": {"method": "GET", "url_argument": "url"}}, {"url": f"https://{self.HOST}/"}, self.HOST, "203.0.113.7", "rid")
+                return take.call_args[0][0]
+            one, same = asked_for(), asked_for()
+            shutil.copy(self.taken_back(), path)
+            self.assertEqual(one, same)
+            self.assertNotEqual(one, asked_for())
+
+
+class Proof(unittest.TestCase):
+    """A token tied to a key, in the hands of somebody without the key."""
+
+    URL = "http://gw.example/mcp"
+
+    @classmethod
+    def setUpClass(cls):
+        cls.realm, cls.agent, cls.thief = SigningKey("k1"), proof.Key(), proof.Key()
+
+    def setUp(self):
+        keys = gw.Jwks()
+        keys.keys, keys.fetched = {"k1": (self.realm.n, 65537)}, time.monotonic()
+        self.table = gw.Proofs(None)
+        gw.Proofs.HEAD.pack_into(self.table.mm, 0, time.time() - 100)
+        for name, value in (("JWKS", keys), ("OWN_URL", "http://gw.example"), ("BOUND_TOKENS", {"*"}), ("PROOFS", self.table), ("LIVE", None)):
+            p = mock.patch.object(gw, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+        self.raw = self.realm.token(typ="DPoP", cnf={"jkt": self.agent.thumbprint})
+
+    def refused(self, why, proofs, raw=None, scheme="DPoP"):
+        with self.assertRaises(gw.TokenError) as got:
+            gw.caller_of(f"{scheme} {raw or self.raw}", proofs)
+        self.assertIn(why, str(got.exception))
+
+    def test_the_agent_itself(self):
+        for _ in range(3):
+            self.assertEqual(gw.caller_of(f"DPoP {self.raw}", [self.agent.proof(self.URL, self.raw)])["azp"], "a")
+
+    def test_a_stolen_token_alone(self):
+        self.refused("no proof", [])
+        self.refused("no proof", [], scheme="Bearer")
+        self.refused("no proof", [self.agent.proof(self.URL, self.raw)], scheme="Bearer")
+        self.refused("another key", [self.thief.proof(self.URL, self.raw)])
+        # the thief signs, and says the key is the agent's
+        self.refused("does not verify", [self.thief.proof(self.URL, self.raw, head={"jwk": self.agent.jwk})])
+        self.refused("no proof", [self.agent.proof(self.URL, self.raw)] * 2)
+
+    def test_a_proof_that_was_overheard(self):
+        one = self.agent.proof(self.URL, self.raw)
+        gw.caller_of(f"DPoP {self.raw}", [one])
+        self.refused("used before", [one])
+        head, body, sig = one.split(".")
+        other = b64(json.dumps({**json.loads(gw.b64url(body)), "jti": "new"}).encode())
+        self.refused("does not verify", [f"{head}.{other}.{sig}"])
+
+    def test_a_proof_meant_for_something_else(self):
+        now = int(time.time())
+        for why, change in (("another address", {"htu": "http://login.example/mcp"}), ("another address", {"htu": self.URL + "/x"}), ("another address", {"htm": "GET"}),
+                            ("another token", {"ath": b64(bytes(32))}),
+                            ("not of now", {"iat": now - 40}), ("not of now", {"iat": now + 40}), ("not of now", {"iat": float("nan")}), ("not of now", {"iat": float("inf")}),
+                            ("not of now", {"iat": str(now)}), ("not of now", {"iat": True})):
+            self.refused(why, [self.agent.proof(self.URL, self.raw, **change)])
+        self.refused("malformed", [self.agent.proof(self.URL)])  # names no token
+
+    def test_proofs_that_are_none(self):
+        for head in ({"alg": "none"}, {"alg": "HS256"}, {"typ": "JWT"}, {"jwk": {**self.agent.jwk, "e": "AQ"}}, {"jwk": {**self.agent.jwk, "d": "AQ"}}, {"jwk": {**self.agent.jwk, "n": "AQAB"}},
+                     {"jwk": None}, {"jwk": {"kty": "oct", "k": "AQ"}}):
+            self.refused("malformed", [self.agent.proof(self.URL, self.raw, head=head)])
+        for text in ("", "a.b", "a.b.c", "....", b64(b"[]") + "." + b64(b"[]") + ".AA", "\ud800.x.y"):
+            self.refused("malformed", [text])
+
+    def test_a_token_that_is_tied_to_nothing(self):
+        plain = self.realm.token()
+        self.refused("must be tied", [], raw=plain, scheme="Bearer")
+        with mock.patch.object(gw, "BOUND_TOKENS", {"b"}):
+            self.assertEqual(gw.caller_of(f"Bearer {plain}", [])["azp"], "a")
+            self.refused("must be tied", [], raw=self.realm.token(azp="b"), scheme="Bearer")
+            self.refused("no proof", [], scheme="Bearer")  # tied, so it needs its proof from anybody
+            self.refused("bearer token", [], raw=self.realm.token(typ="DPoP"))
+            self.refused("not checked here", [], raw=self.realm.token(cnf={"x5t#S256": "x"}), scheme="Bearer")
+            self.refused("not checked here", [], raw=self.realm.token(cnf={}), scheme="Bearer")
+
+    def test_every_worker_knows_a_used_proof(self):
+        path = os.path.join(tempfile.mkdtemp(dir=STATE), "stats.proofs")
+        gw.Proofs(path, create=True)
+        workers = [gw.Proofs(path) for _ in range(4)]
+        claims, one = {"azp": "a", "cnf": {"jkt": self.agent.thumbprint}}, self.agent.proof(self.URL, self.raw, iat=time.time() + 1)
+
+        def use(i):
+            try:
+                workers[i % 4].check(claims, "DPoP", self.raw, [one], "/mcp")
+                return 1
+            except gw.TokenError:
+                return 0
+        with ThreadPoolExecutor(8) as pool:
+            self.assertEqual(sum(pool.map(use, range(40))), 1)
+        gw.Proofs(path, create=True)  # the pool starts again and remembers nothing
+        with mock.patch.object(gw, "time", mock.Mock(wraps=time, time=lambda: time.time() + 2)):
+            gw.Proofs(path, create=True)
+        self.assertEqual(use(0), 0)
+
+    def test_a_full_place_refuses_and_forgets_nothing(self):
+        now = time.time()
+        with mock.patch.object(gw.Proofs, "SETS", 1):
+            names = [bytes([i]) * 16 for i in range(17)]
+            for name in names[:16]:
+                self.table._once(name, now, now)
+            for name, why in ((names[16], "too many"), (names[0], "used before")):
+                with self.assertRaises(gw.TokenError) as got:
+                    self.table._once(name, now, now)
+                self.assertIn(why, str(got.exception))
+            self.table._once(names[16], now + 31, now + 31)  # the old ones can no longer be used at all
+
+
+class Login(http.server.BaseHTTPRequestHandler):
+    """The login server's answer about a token. active None: it does not say."""
+
+    active, asked, slow = True, 0, 0.0
+    protocol_version = "HTTP/1.1"
+
+    def do_POST(self):
+        Login.asked += 1
+        Login.seen = (self.headers["Authorization"], self.rfile.read(int(self.headers["Content-Length"])))
+        time.sleep(Login.slow)
+        body = json.dumps({} if Login.active is None else {"active": Login.active}).encode()
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *a):
+        pass
+
+
+class StillCounts(unittest.TestCase):
+    """An agent that was switched off, while its token has not run out."""
+
+    def setUp(self):
+        Login.active, Login.asked, Login.slow, self.now = True, 0, 0.0, 1000.0
+        srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Login)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+        for name, value in (("INTROSPECT_URL", f"http://127.0.0.1:{srv.server_port}/introspect"), ("INTROSPECT_SECRET", "s"),
+                            ("CONNS", gw.ConnPool()), ("time", mock.Mock(wraps=time, monotonic=lambda: self.now))):
+            p = mock.patch.object(gw, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+        self.live = gw.LiveTokens()
+
+    def counts(self, raw="t"):
+        try:
+            self.live.check(raw, {"exp": time.time() + 99})
+            return True
+        except gw.TokenError:
+            return False
+
+    def test_switched_off(self):
+        self.assertEqual([self.counts() for _ in range(50)], [True] * 50)
+        self.assertEqual((Login.asked, Login.seen), (1, ("Basic " + gw.base64.b64encode(b"reference-gateway:s").decode(), b"token=t")))
+        Login.active = False
+        self.now += gw.TOKEN_FRESH_S + 0.01
+        self.assertFalse(self.counts())
+        self.assertFalse(self.counts("another token of the same agent"))
+
+    def test_switched_off_after_a_long_silence(self):
+        self.counts()
+        Login.active, Login.slow = False, 0.2
+        self.now += 20  # the answer could still count if the server were away, but nobody goes on with it while another asks
+        with ThreadPoolExecutor(8) as pool:
+            self.assertEqual(list(pool.map(lambda _: self.counts(), range(8))), [False] * 8)
+        self.assertEqual(Login.asked, 2)
+
+    def test_a_login_server_that_does_not_say(self):
+        self.counts()
+        Login.active = None
+        self.now += gw.TOKEN_LASTS_S - 1
+        self.assertTrue(self.counts())
+        self.assertFalse(self.counts("never seen before"))
+        self.now += 2
+        self.assertFalse(self.counts())
+        asked = Login.asked
+        self.assertEqual([self.counts() for _ in range(50)], [False] * 50)
+        self.assertLessEqual(Login.asked - asked, 1)  # it is left alone for a second
+        Login.active = True
+        self.now += 2
+        self.assertTrue(self.counts())
+
+    def test_one_question_at_a_time(self):
+        self.counts()
+        Login.slow = 0.5
+        self.now += gw.TOKEN_FRESH_S + 0.01
+        t = threading.Thread(target=self.counts)
+        t.start()
+        begun = time.monotonic()
+        while Login.asked < 2 and time.monotonic() - begun < 5:
+            time.sleep(0.005)
+        begun = time.monotonic()
+        self.assertTrue(self.counts())
+        self.assertLess(time.monotonic() - begun, 0.3)
+        t.join(5)
+        self.assertEqual(Login.asked, 2)
+
+
+class RefusedCalls(unittest.TestCase):
+    """What a flood leaves behind: few lines, and no call missing from them."""
+
+    def setUp(self):
+        self.lines, self.copies, self.fails = [], [], False
+
+        def write(rec):
+            if self.fails:
+                raise OSError("full")
+            self.lines.append(json.loads(json.dumps(rec)))
+            return "key"
+        for p in (mock.patch.object(gw.GLOG, "write", write), mock.patch.object(gw.GLOG, "healthy", True), mock.patch.object(gw.YUKTI, "send", lambda body, rec=None: self.copies.append(json.loads(body)) or True)):
+            p.start()
+            self.addCleanup(p.stop)
+        self.r = gw.Refusals()
+
+    def test_one_line_for_many(self):
+        with ThreadPoolExecutor(8) as pool:
+            list(pool.map(lambda i: self.r.add("busy" if i % 10 else "other", f"j{i}", "more than 60 calls a minute"), range(1000)))
+        self.assertEqual(self.r.write(), 2)
+        self.assertEqual({x["principal"]: x["refused"]["calls"] for x in self.lines}, {"busy": 900, "other": 100})
+        self.assertEqual({(x["outcome"], x["gateway_reason"]) for x in self.lines}, {("blocked", "agent_limit")})
+        said = [{a["key"]: a["value"]["stringValue"] for a in c["resourceSpans"][0]["scopeSpans"][0]["spans"][0]["attributes"] if "stringValue" in a["value"]} for c in self.copies]
+        self.assertEqual({(x["authenticated_principal"], x["gateway.reason"], x["gateway.refused_calls"]) for x in said}, {("busy", "agent_limit", "900"), ("other", "agent_limit", "100")})
+        self.assertEqual({x["request_id"] for x in self.lines}, {x["gateway.request_id"] for x in said})
+        self.assertEqual(self.r.write(), 0)
+
+    def test_nothing_is_lost_while_the_store_is_away(self):
+        self.r.add("busy", "j", "x")
+        self.fails = True
+        self.assertEqual(self.r.write(), 0)
+        self.r.add("busy", "j", "x", 4)
+        self.assertEqual((self.r.write(), self.copies), (0, []))
+        self.fails = False
+        self.assertEqual(self.r.write(), 1)
+        self.assertEqual(self.lines[0]["refused"]["calls"], 5)
+        self.assertLessEqual(self.lines[0]["refused"]["first_at"], self.lines[0]["refused"]["last_at"])
+
+    def test_a_worker_that_is_stopped_writes_them_first(self):
+        code = ("import importlib.util, os, signal, sys, threading, time\n"
+                "s = importlib.util.spec_from_file_location('gateway', sys.argv[1]); gw = importlib.util.module_from_spec(s); s.loader.exec_module(gw)\n"
+                "gw.GLOG.write = lambda rec: print('LINE', rec.get('refused', {}).get('calls'), flush=True) or 'key'\n"
+                "gw.REFUSALS.add('busy', 'j', 'x', 7)\n"
+                "threading.Timer(1, lambda: os.kill(os.getpid(), signal.SIGTERM)).start()\n"
+                "gw.worker_main()\n")
+        done = subprocess.run([sys.executable, "-c", code, os.path.join(HERE, "gateway.py")], capture_output=True, text=True, timeout=30,
+                              env={**os.environ, "GATEWAY_PORT": "0", "GATEWAY_STATE_DIR": tempfile.mkdtemp(dir=STATE)})
+        self.assertIn("LINE 7", done.stdout, done.stderr[-500:])
+        self.assertEqual(done.returncode, 0)
 
 
 class Shares(unittest.TestCase):
@@ -2583,11 +2877,14 @@ class Shares(unittest.TestCase):
         got = [call("calm") for _ in range(10)]
         self.assertEqual(got, [(200, None)] * 6 + [(429, "1")] * 4)
         self.assertEqual([len(written), len(seen), gw.POOL.get(gw.SLOT, "refused_agent_limit") - before], [6, 6, 4])
+        gw.REFUSALS.write()
+        self.assertEqual([(x["principal"], x["refused"]["calls"]) for x in written[6:]], [("calm", 4)])
         self.assertEqual(call("busy")[0], 200)
 
     def test_a_limit_that_cannot_be_right_stops_the_start(self):
         for name, value in (("GATEWAY_AGENT_LIMITS", '{"a":"5"}'), ("GATEWAY_AGENT_LIMITS", '{"a":0}'), ("GATEWAY_AGENT_LIMITS", '{"a":true}'), ("GATEWAY_AGENT_LIMITS", "[]"),
-                            ("GATEWAY_AGENT_CALLS_PER_MIN", "0"), ("GATEWAY_KEYS_FRESH_S", "0"), ("GATEWAY_KEYS_LAST_S", "nan"), ("GATEWAY_KEYS_LAST_S", "inf")):
+                            ("GATEWAY_AGENT_CALLS_PER_MIN", "0"), ("GATEWAY_KEYS_FRESH_S", "0"), ("GATEWAY_KEYS_LAST_S", "nan"), ("GATEWAY_KEYS_LAST_S", "inf"),
+                            ("GATEWAY_BOUND_TOKENS", "*"), ("GATEWAY_INTROSPECT_URL", "http://x/y"), ("GATEWAY_TOKEN_FRESH_S", "0"), ("GATEWAY_TOKEN_LASTS_S", "inf")):
             out = subprocess.run([sys.executable, "-I", os.path.join(HERE, "gateway.py")], env={**os.environ, name: value}, capture_output=True, text=True, timeout=30)
             self.assertNotEqual(out.returncode, 0, (name, value))
             self.assertIn("GATEWAY_", out.stderr.splitlines()[-1], (name, value))

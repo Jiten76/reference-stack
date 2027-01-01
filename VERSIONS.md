@@ -15,7 +15,7 @@ rerunning `scripts/smoke.sh`.
 | Yukti | built from github.com/Jiten76/yukti | commit 2a86e6b38448d603f513e8919ab6437ef428c8d0 (signed tag v0.9.0) | 0.9.0 | 2027-01-01 |
 | Anumati | built from github.com/Jiten76/anumati | commit 320f8f0b7e2fab2f7a5fd1aa861bef23dbd81631 | unreleased | 2026-12-31 |
 
-Built in this repo, not pulled: the gateway (`refstack-gateway:0.8.0`, from `gateway/`,
+Built in this repo, not pulled: the gateway (`refstack-gateway:0.9.0`, from `gateway/`,
 interface v0.6) and the recording upstream (`refstack-upstream:local`, from
 `gateway/upstream/`), both on the Python base above.
 

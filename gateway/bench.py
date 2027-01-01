@@ -45,7 +45,11 @@ import urllib.request
 import uuid
 from typing import Any
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import proof  # noqa: E402
+
 ENV = os.environ
+KEY = proof.Key()
 GATEWAY = "http://gateway:8090"
 UPSTREAM = "http://upstream:8081"
 TOKEN_URL = "http://keycloak:8080/realms/reference/protocol/openid-connect/token"
@@ -54,7 +58,7 @@ TOKEN_URL = "http://keycloak:8080/realms/reference/protocol/openid-connect/token
 def token(scope: str) -> tuple[str, float]:
     form = urllib.parse.urlencode({"grant_type": "client_credentials", "client_id": "agent-docs-helper",
                                    "client_secret": ENV["KC_SECRET_DOCS_HELPER"], "scope": scope}).encode()
-    with urllib.request.urlopen(urllib.request.Request(TOKEN_URL, data=form), timeout=15) as r:
+    with urllib.request.urlopen(urllib.request.Request(TOKEN_URL, data=form, headers={"DPoP": KEY.proof(TOKEN_URL)}), timeout=15) as r:
         raw = json.load(r)["access_token"]
     exp = json.loads(base64.urlsafe_b64decode(raw.split(".")[1] + "=="))["exp"]
     return raw, exp
@@ -93,9 +97,10 @@ def client(job: tuple[list[int], dict[str, Any], dict[str, str]]) -> dict[str, A
         c = httpclient.HTTPConnection("gateway", 8090, timeout=30)
         for _ in range(n):
             body = json.dumps({**body_tmpl, "id": uuid.uuid4().hex}).encode()
+            signed = {**hdrs, **KEY.headers(hdrs["Authorization"][5:], f"{GATEWAY}/mcp")}
             t0 = time.perf_counter()
             try:
-                c.request("POST", "/mcp", body, hdrs)
+                c.request("POST", "/mcp", body, signed)
                 r = c.getresponse()
                 data = r.read()
                 dt_s = time.perf_counter() - t0
@@ -133,7 +138,7 @@ def run(name: str, tool: str, args: dict[str, Any], scope: str, calls: int, conc
     if exp - time.time() < 240:
         raise SystemExit("token lifetime too short for a run; Keycloak lifetime changed?")
     body_tmpl = {"jsonrpc": "2.0", "method": "tools/call", "params": {"name": tool, "arguments": args}}
-    hdrs = {"Authorization": f"Bearer {raw}", "Content-Type": "application/json"}
+    hdrs = {"Authorization": f"DPoP {raw}", "Content-Type": "application/json"}
     per_conn = [calls // conc + (1 if i < calls % conc else 0) for i in range(conc)]
     jobs = [(per_conn[k::procs], body_tmpl, hdrs) for k in range(procs)]
 

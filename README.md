@@ -15,12 +15,14 @@ what it proves:
 | Check | Proves |
 |---|---|
 | PG-1, PG-2 | each service has its own database role, and one cannot open the other's database |
-| KC-1 to KC-4 | an agent's token carries exactly the capability it asked for and was granted, signed by the realm key; no grant, no capability; wrong secret, no token |
+| KC-1 to KC-5 | an agent's token carries exactly the capability it asked for and was granted, signed by the realm key and tied to the agent's own key; no grant, no capability; wrong secret, or no proof of a key, no token |
 | S3-1 to S3-4 | logs go to a compliance-locked bucket that neither the log writer nor root can delete from, and the agent identity cannot write to it at all |
 | OT-1 to OT-5 | a span sent through the OpenTelemetry collector reaches Yukti, which judges it against the agent's registered envelope; identity comes from the credential, not the span |
 | S3-5 | the read-only log reader can read logs, their retention and the bucket's lock setting, and cannot write or delete |
-| UNIT-1 | gateway unit tests: the instruction file shared by workers (including a real second process), instruction expiry and lift, the log key layout, log-object rules, shared counters, connection reuse, egress address rules, TLS context reuse, the queue of copies for Yukti, the data flow check, forged, expired and never-ending tokens, a replaced signing key, bad certificates, one agent's share |
-| ID-1 to ID-6 | attacks on identity: 200 guesses at an agent's secret, guessed passwords, a signing key taken out of the realm, a stolen token, one agent flooding the gateway while another works |
+| UNIT-1 | gateway unit tests: the instruction file shared by workers (including a real second process), instruction expiry and lift, the log key layout, log-object rules, shared counters, connection reuse, egress address rules, TLS context reuse, the queue of copies for Yukti, the data flow check, forged, expired and never-ending tokens, a replaced signing key, tokens tied to a key in the hands of a thief, an agent that was switched off, bad and revoked certificates, one agent's share |
+| UNIT-2 | what counts as guessing at logins, and that a watch which cannot look says so |
+| ID-1 to ID-8 | attacks on identity: 200 guesses at an agent's secret, guessed passwords, a signing key taken out of the realm, a stolen token without the agent's key and with a proof that was overheard, one agent flooding the gateway while another works, the admin locked out by guessing, an agent that is switched off |
+| CERT-1 | a server whose certificate its CA has taken back gets no request |
 | POOL-1 | a killed gateway worker is restarted and the pool is whole again |
 | CONTRACT-1 | Anumati's gateway contract matches the pinned hash, and its action_id vectors reproduce with an independent implementation (PENDING if the Anumati checkout is absent) |
 | NET-1 | the stand-in for the outside world cannot reach the control plane; the gateway can |
@@ -48,7 +50,7 @@ switches off one at a time on a stack that the smoke run has started, and exactl
 have to fail each time. It replaces the running Anumati services and removes its own when it is done; run the smoke
 script again to have them back.
 
-If your `.env` is older than 31 December 2026, run `sh scripts/gen-env.sh` once. It adds the new
+If your `.env` is older than 1 January 2027, run `sh scripts/gen-env.sh` once. It adds the new
 secrets and changes none that are there.
 
 CONTRACT-1 reads Anumati's contract from a checkout of Anumati next to this one

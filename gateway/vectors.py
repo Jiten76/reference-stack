@@ -35,6 +35,8 @@ from typing import Any
 
 ENV = os.environ
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import proof  # noqa: E402
 VECTORS = json.load(open(os.path.join(HERE, "test-vectors.json")))
 TOOLS = json.load(open(os.path.join(HERE, "tools.json")))
 GATEWAY = "http://gateway:8090"
@@ -49,6 +51,7 @@ SECRETS = {"agent-docs-helper": "KC_SECRET_DOCS_HELPER", "agent-notes-reader": "
 GATEWAY_FIELDS = ("outcome", "gateway_reason", "anumati", "upstream_status", "completed_at", "yukti_copy")
 
 RESULTS: list[dict[str, Any]] = []
+KEY = proof.Key()  # the agents' key: every token is tied to it, and every call proves it
 WAITED = [0]  # calls refused by the limit for one agent and made again
 
 
@@ -71,7 +74,7 @@ def http(method: str, url: str, body: Any = None, headers: dict[str, str] | None
 def token(client: str, scopes: list[str]) -> dict[str, Any]:
     form = urllib.parse.urlencode({"grant_type": "client_credentials", "client_id": client,
                                    "client_secret": ENV[SECRETS[client]], "scope": " ".join(scopes)}).encode()
-    req = urllib.request.Request(TOKEN_URL, data=form, headers={"Content-Type": "application/x-www-form-urlencoded"})
+    req = urllib.request.Request(TOKEN_URL, data=form, headers={"Content-Type": "application/x-www-form-urlencoded", "DPoP": KEY.proof(TOKEN_URL)})
     with urllib.request.urlopen(req, timeout=15) as r:
         doc = json.load(r)
     claims = json.loads(base64.urlsafe_b64decode(doc["access_token"].split(".")[1] + "=="))
@@ -79,6 +82,11 @@ def token(client: str, scopes: list[str]) -> dict[str, Any]:
     if got != sorted(scopes):
         raise AssertionError(f"Keycloak issued {got} for {client}, the vector needs {sorted(scopes)}")
     return {"raw": doc["access_token"], "exp": claims["exp"], "client": client, "jti": claims["jti"]}
+
+
+def signed(raw_token: str) -> dict[str, str]:
+    """The headers of one call: the token, and a proof that is good for this call only."""
+    return KEY.headers(raw_token, f"{GATEWAY}/mcp")
 
 
 def user_says(run: str, tok: dict[str, Any], said: str) -> None:
@@ -93,10 +101,9 @@ def mcp_call(raw_token: str | None, tool: str, args: dict[str, Any], meta: dict[
     params: dict[str, Any] = {"name": tool, "arguments": args}
     if meta:
         params["_meta"] = meta
-    headers = {"Authorization": f"Bearer {raw_token}"} if raw_token else {}
     for attempt in range(60):
         status, doc = http("POST", f"{GATEWAY}/mcp", {"jsonrpc": "2.0", "id": uuid.uuid4().hex, "method": "tools/call",
-                                                     "params": params}, headers)
+                                                     "params": params}, signed(raw_token) if raw_token else {})
         if status != 429:
             break
         WAITED[0] += 1  # this agent's share is used up: nothing was done, so the same call is made again
@@ -245,7 +252,7 @@ def gw01_and_gw07_setup() -> None:
     status, result = mcp_call(t["raw"], "read_note", {"note_id": "shared-a"})
     accepted = result["_meta"]["gateway/outcome"]
     with open(STATE, "w") as f:
-        json.dump({**t, "accepted_while_valid": accepted, "minted_at": time.time()}, f)
+        json.dump({**t, "key": KEY.pem.decode(), "accepted_while_valid": accepted, "minted_at": time.time()}, f)
 
 
 def yukti_records(key: str, iid: str) -> list[dict[str, Any]]:
@@ -445,13 +452,15 @@ def egress_addresses() -> None:
 def transport() -> None:
     host, port = gw_hostport()
     raw = token("agent-docs-helper", ["cap:file_read"])["raw"]
-    hdrs = {"Authorization": f"Bearer {raw}", "Content-Type": "application/json"}
+
+    def hdrs() -> dict[str, str]:
+        return {**signed(raw), "Content-Type": "application/json"}
 
     # keep-alive: two calls on one connection
     conn = httpclient.HTTPConnection(host, port, timeout=15)
-    conn.request("POST", "/mcp", rpc_body("read_note", {"note_id": "shared-a"}), hdrs)
+    conn.request("POST", "/mcp", rpc_body("read_note", {"note_id": "shared-a"}), hdrs())
     r1 = conn.getresponse(); r1.read(); sock1 = conn.sock
-    conn.request("POST", "/mcp", rpc_body("read_note", {"note_id": "shared-a"}), hdrs)
+    conn.request("POST", "/mcp", rpc_body("read_note", {"note_id": "shared-a"}), hdrs())
     r2 = conn.getresponse(); r2.read(); sock2 = conn.sock
     conn.close()
     record("GW-X12", "an agent's calls reuse one connection (HTTP/1.1 keep-alive)", [
@@ -575,7 +584,7 @@ def host_malformed() -> None:
         line, mode = read_log(res["_meta"]["gateway/log_object"])
         got[h] = [res["_meta"]["gateway/reason"], line["gateway_reason"], mode]
     s_text, _ = http("POST", f"{GATEWAY}/mcp", {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
-        "name": "http_get", "arguments": {"url": "https://api.sanctioned.internal/\ud800"}}}, {"Authorization": f"Bearer {raw}"})
+        "name": "http_get", "arguments": {"url": "https://api.sanctioned.internal/\ud800"}}}, signed(raw))
     time.sleep(0.3)
     record("GW-X24", "an address without a usable host is refused and logged; text that is no character is refused", [
         chk("each is refused, and its line is locked", {h: ["invalid_arguments", "invalid_arguments", "COMPLIANCE"] for h in got}, got),
@@ -873,11 +882,11 @@ def keepalive_latency() -> None:
     """Answers on a kept-alive connection are not held back by Nagle's algorithm."""
     host, port = gw_hostport()
     raw = token("agent-docs-helper", ["cap:file_read"])["raw"]
-    hdrs = {"Authorization": f"Bearer {raw}", "Content-Type": "application/json"}
     conn = httpclient.HTTPConnection(host, port, timeout=15)
     times: list[float] = []
     reasons: list[str] = []
     for i in range(21):
+        hdrs = {**signed(raw), "Content-Type": "application/json"}
         t0 = time.perf_counter()
         conn.request("POST", "/mcp", rpc_body("no_such_tool", {}), hdrs)  # blocked at the tool step: no upstream
         r = conn.getresponse()
@@ -900,8 +909,8 @@ def capacity() -> None:
     host, port = gw_hostport()
     limit = healthz()["max_inflight"]
     n = limit + 16
-    hdrs = [{"Authorization": f"Bearer {token(a, ['cap:file_read'])['raw']}", "Content-Type": "application/json"}
-            for a in ("agent-docs-helper", "agent-notes-reader")]
+    raws = [token(a, ["cap:file_read"])["raw"] for a in ("agent-docs-helper", "agent-notes-reader")]
+    hdrs = [{**signed(raws[i % 2]), "Content-Type": "application/json"} for i in range(n)]
     both = ("refused_capacity", "refused_agent_limit")
     hz = healthz()
     before_arr, before_ref = arrivals(), [hz[k] for k in both]
@@ -912,7 +921,7 @@ def capacity() -> None:
     def one(i: int) -> None:
         c = httpclient.HTTPConnection(host, port, timeout=30)
         try:
-            c.request("POST", "/mcp", rpc_body("read_note", {"note_id": f"slow-{i}"}), hdrs[i % 2])
+            c.request("POST", "/mcp", rpc_body("read_note", {"note_id": f"slow-{i}"}), hdrs[i])
             r = c.getresponse(); body = r.read()
             res = json.loads(body).get("result") if r.status == 200 else None
             with lock:
@@ -1037,7 +1046,9 @@ def yukti_back() -> None:
 
 @guarded
 def gw07_expired() -> None:
+    global KEY
     st = json.load(open(STATE))
+    KEY = proof.Key(st["key"].encode())  # the key that this token is tied to: only its age is wrong
     wait = st["exp"] + 2 - time.time()
     if wait > 0:
         time.sleep(wait)

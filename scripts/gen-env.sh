@@ -24,6 +24,12 @@ add KC_SECRET_UNMAPPED "$(r)"
 add KC_SECRET_BILL_PAYER "$(r)"
 add KC_SECRET_SUPPORT "$(r)"
 add KC_SECRET_PUBLISHER "$(r)"
+# The gateway's own login, to ask whether a token still counts; the owner's second way in at
+# Keycloak, which no wrong password can lock; and what reads the failed logins and raises the alarm.
+add KC_SECRET_GATEWAY "$(r)"
+add KC_SECRET_OWNER "$(r)"
+add KC_SECRET_LOGIN_WATCH "$(r)"
+add LOGIN_ALARM_TOKEN "$(r)"
 add MINIO_ROOT_USER "root-$(r | cut -c1-8)"
 add MINIO_ROOT_PASSWORD "$(r)"
 add MINIO_LOGWRITER_ACCESS_KEY logwriter

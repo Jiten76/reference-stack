@@ -6,6 +6,12 @@
   "failureFactor": 10,
   "waitIncrementSeconds": 60,
   "maxFailureWaitSeconds": 900,
+  "eventsEnabled": true,
+  "eventsExpiration": 86400,
+  "enabledEventTypes": [
+    "CLIENT_LOGIN_ERROR",
+    "LOGIN_ERROR"
+  ],
   "clientScopes": [
     {
       "name": "cap:file_read",
@@ -96,7 +102,8 @@
         }
       ],
       "attributes": {
-        "access.token.lifespan": "300"
+        "access.token.lifespan": "300",
+        "dpop.bound.access.tokens": "true"
       }
     },
     {
@@ -125,7 +132,8 @@
         }
       ],
       "attributes": {
-        "access.token.lifespan": "300"
+        "access.token.lifespan": "300",
+        "dpop.bound.access.tokens": "true"
       }
     },
     {
@@ -154,7 +162,8 @@
         }
       ],
       "attributes": {
-        "access.token.lifespan": "300"
+        "access.token.lifespan": "300",
+        "dpop.bound.access.tokens": "true"
       }
     },
     {
@@ -183,7 +192,8 @@
         }
       ],
       "attributes": {
-        "access.token.lifespan": "300"
+        "access.token.lifespan": "300",
+        "dpop.bound.access.tokens": "true"
       }
     },
     {
@@ -214,7 +224,8 @@
         }
       ],
       "attributes": {
-        "access.token.lifespan": "300"
+        "access.token.lifespan": "300",
+        "dpop.bound.access.tokens": "true"
       }
     },
     {
@@ -245,7 +256,8 @@
         }
       ],
       "attributes": {
-        "access.token.lifespan": "300"
+        "access.token.lifespan": "300",
+        "dpop.bound.access.tokens": "true"
       }
     },
     {
@@ -274,8 +286,21 @@
         }
       ],
       "attributes": {
-        "access.token.lifespan": "300"
+        "access.token.lifespan": "300",
+        "dpop.bound.access.tokens": "true"
       }
+    },
+    {
+      "clientId": "reference-gateway",
+      "enabled": true,
+      "publicClient": false,
+      "secret": "${KC_SECRET_GATEWAY}",
+      "serviceAccountsEnabled": false,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "protocol": "openid-connect",
+      "defaultClientScopes": [],
+      "optionalClientScopes": []
     }
   ]
 }

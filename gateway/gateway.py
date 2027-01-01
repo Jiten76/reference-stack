@@ -92,6 +92,9 @@ POLICY_VERSION = ENV.get("GATEWAY_ANUMATI_POLICY", "p1")
 with open(ENV.get("GATEWAY_TOOLS", "/app/tools.json")) as _f:
     TOOLS: dict[str, dict[str, Any]] = json.load(_f)
 CA_FILE = ENV.get("GATEWAY_UPSTREAM_CA", "/certs/ca.pem")
+# What the CAs took back: one current list (CRL, PEM) of every CA on the way to a server. Without a
+# list that counts, no server does. Unset, nobody looks.
+CRL_FILE = ENV.get("GATEWAY_UPSTREAM_CRL", "")
 STATE_DIR = ENV.get("GATEWAY_STATE_DIR", "/data")
 YUKTI_URL = ENV["GATEWAY_YUKTI_URL"].rstrip("/")
 YUKTI_TOKEN = ENV["GATEWAY_YUKTI_TOKEN"]
@@ -142,6 +145,19 @@ AGENT_MAX_INFLIGHT = int(ENV.get("GATEWAY_AGENT_MAX_INFLIGHT") or max(1, MAX_INF
 KEYS_FRESH_S = float(ENV.get("GATEWAY_KEYS_FRESH_S", "30"))
 KEYS_LAST_S = float(ENV.get("GATEWAY_KEYS_LAST_S", "600"))
 KEYS_RETRY_S = 5.0
+# Agents whose tokens must be tied to a key that the agent holds (RFC 9449, DPoP): * is every agent.
+# A token that names a key needs its proof from anybody. OWN_URL is what agents call this gateway;
+# a proof made for another address does not count here.
+BOUND_TOKENS = {a.strip() for a in ENV.get("GATEWAY_BOUND_TOKENS", "").split(",") if a.strip()}
+OWN_URL = ENV.get("GATEWAY_URL", "").rstrip("/")
+PROOF_S = 30.0  # how old a proof may be; PROOF_AHEAD_S: how far the agent's clock may be ahead
+PROOF_AHEAD_S = 5.0
+# Whether the login server still counts a token is asked again after TOKEN_FRESH_S. While it does not
+# answer, a token known to be good goes on for TOKEN_LASTS_S and no longer. Without a URL nobody asks.
+INTROSPECT_URL = ENV.get("GATEWAY_INTROSPECT_URL", "")
+INTROSPECT_SECRET = ENV.get("GATEWAY_INTROSPECT_SECRET", "")
+TOKEN_FRESH_S = float(ENV.get("GATEWAY_TOKEN_FRESH_S", "5"))
+TOKEN_LASTS_S = float(ENV.get("GATEWAY_TOKEN_LASTS_S", "30"))
 # After a failed copy, Yukti is not tried again for this long, so a slow or absent Yukti
 # costs one timeout per window instead of one per call.
 YUKTI_BACKOFF_S = float(ENV.get("GATEWAY_YUKTI_BACKOFF_S", "5"))
@@ -182,6 +198,12 @@ if not isinstance(AGENT_LIMITS, dict) or any(type(n) is not int or n < 1 for n i
     raise SystemExit("GATEWAY_AGENT_LIMITS: agents, each with whole calls per minute, at least 1")
 if not 0 < KEYS_FRESH_S <= KEYS_LAST_S < math.inf:
     raise SystemExit("GATEWAY_KEYS_FRESH_S must be above 0 and at most GATEWAY_KEYS_LAST_S")
+if BOUND_TOKENS and not OWN_URL:
+    raise SystemExit("GATEWAY_BOUND_TOKENS needs GATEWAY_URL: a proof names the address it is for")
+if INTROSPECT_URL and not INTROSPECT_SECRET:
+    raise SystemExit("GATEWAY_INTROSPECT_SECRET is needed with GATEWAY_INTROSPECT_URL")
+if not 0 < TOKEN_FRESH_S <= TOKEN_LASTS_S < math.inf:
+    raise SystemExit("GATEWAY_TOKEN_FRESH_S must be above 0 and at most GATEWAY_TOKEN_LASTS_S")
 if FLOW_GUARD not in ("on", "off"):
     raise SystemExit(f"GATEWAY_FLOW_GUARD {FLOW_GUARD!r} must be on or off")
 for _name, _t in TOOLS.items():
@@ -427,6 +449,7 @@ class ConnPool:
         self.idle: dict[Any, list[tuple[http.client.HTTPConnection, float]]] = {}
         self.opened = 0
         self.reused = 0
+        self.swept = time.monotonic()
 
     @staticmethod
     def usable(conn: http.client.HTTPConnection) -> bool:
@@ -443,6 +466,14 @@ class ConnPool:
 
     def take(self, key: Any, make: Any) -> tuple[http.client.HTTPConnection, bool]:
         now = time.monotonic()
+        old: list[http.client.HTTPConnection] = []
+        with self.lock:  # a destination that nobody asks for again keeps nothing open
+            if now - self.swept > 30:
+                self.swept = now
+                for k in [k for k, stack in self.idle.items() if all(now - since >= POOL_IDLE_S for _, since in stack)]:
+                    old += [c for c, _ in self.idle.pop(k)]
+        for c in old:
+            c.close()
         while True:
             with self.lock:
                 stack = self.idle.get(key)
@@ -530,6 +561,16 @@ JWKS = Jwks()
 SHA256_DIGEST_INFO = bytes.fromhex("3031300d060960864801650304020105000420")
 
 
+def check_rs256(n: int, e: int, text: str, sig: bytes) -> None:
+    k = (n.bit_length() + 7) // 8
+    if len(sig) != k:
+        raise TokenError("signature length")
+    em = pow(int.from_bytes(sig, "big"), e, n).to_bytes(k, "big")
+    digest = SHA256_DIGEST_INFO + hashlib.sha256(text.encode()).digest()
+    if not hmac.compare_digest(em, b"\x00\x01" + b"\xff" * (k - 3 - len(digest)) + b"\x00" + digest):
+        raise TokenError("signature does not verify")
+
+
 def verify_token(raw: str) -> dict[str, Any]:
     """RS256 (RSASSA-PKCS1-v1_5, SHA-256) against the realm keys, then iss, aud, exp, nbf, typ."""
     try:
@@ -541,15 +582,7 @@ def verify_token(raw: str) -> dict[str, Any]:
         raise TokenError(f"malformed token: {type(exc).__name__}") from None
     if head.get("alg") != "RS256":
         raise TokenError(f"alg {head.get('alg')!r} not accepted")
-    n, e = JWKS.key(str(head.get("kid")))
-    k = (n.bit_length() + 7) // 8
-    if len(sig) != k:
-        raise TokenError("signature length")
-    em = pow(int.from_bytes(sig, "big"), e, n).to_bytes(k, "big")
-    digest = SHA256_DIGEST_INFO + hashlib.sha256(f"{head_b64}.{claims_b64}".encode()).digest()
-    expected = b"\x00\x01" + b"\xff" * (k - 3 - len(digest)) + b"\x00" + digest
-    if not hmac.compare_digest(em, expected):
-        raise TokenError("signature does not verify")
+    check_rs256(*JWKS.key(str(head.get("kid"))), f"{head_b64}.{claims_b64}", sig)
     now = time.time()
     if claims.get("iss") != ISSUER:
         raise TokenError("issuer")
@@ -564,10 +597,178 @@ def verify_token(raw: str) -> dict[str, Any]:
         raise TokenError("expired")
     if claims.get("nbf", 0) > now:
         raise TokenError("not yet valid")
-    if claims.get("typ") not in (None, "Bearer"):
+    if claims.get("typ") not in (None, "Bearer", "DPoP"):
         raise TokenError(f"token type {claims.get('typ')!r}")
     if not claims.get("azp"):
         raise TokenError("no azp")
+    return claims
+
+
+class Proofs:
+    """The agent's proof, with every call, that it holds the key its token is tied to (RFC 9449).
+
+    A token alone is then worth nothing to a thief. A proof is good for one call: its id is kept in
+    a small file that every worker maps, for as long as the proof could be used. The file has room for
+    WAYS proofs in each of SETS places; where a place is full, the proof is refused, never forgotten.
+    A fresh file remembers nothing, so proofs made before it do not count.
+    """
+
+    SETS, WAYS, ENTRY, HEAD = 16384, 16, struct.Struct("16sd"), struct.Struct("d")
+
+    def __init__(self, path: str | None, create: bool = False) -> None:
+        size = self.HEAD.size + self.SETS * self.WAYS * self.ENTRY.size
+        self.fd = None
+        if path is None:
+            self.mm = mmap.mmap(-1, size)
+        else:
+            self.fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+            if create:
+                os.ftruncate(self.fd, 0)
+            os.ftruncate(self.fd, size)
+            self.mm = mmap.mmap(self.fd, size)
+        if path is None or create:
+            self.HEAD.pack_into(self.mm, 0, time.time())
+        self.lock = threading.Lock()
+
+    def check(self, claims: dict[str, Any], scheme: str, raw: str, proofs: list[str], path: str) -> None:
+        """Raises TokenError unless whoever calls may use this token."""
+        cnf = claims.get("cnf")
+        if cnf is None:
+            if "*" in BOUND_TOKENS or claims["azp"] in BOUND_TOKENS:
+                raise TokenError("this agent's tokens must be tied to a key")
+            if scheme != "Bearer" or claims.get("typ") == "DPoP":
+                raise TokenError("a token without a key is a bearer token")
+            return
+        # a token that is tied to something this gateway cannot check is not a token for everybody
+        if not isinstance(cnf, dict) or set(cnf) != {"jkt"} or not isinstance(cnf["jkt"], str) or not OWN_URL:
+            raise TokenError("tied to something that is not checked here")
+        if scheme != "DPoP" or len(proofs) != 1:
+            raise TokenError("no proof of the key")
+        try:
+            head_b64, body_b64, sig_b64 = proofs[0].split(".")
+            head, body, sig = json.loads(b64url(head_b64)), json.loads(b64url(body_b64)), b64url(sig_b64)
+            jwk = head["jwk"]
+            if head["typ"] != "dpop+jwt" or head["alg"] != "RS256" or jwk["kty"] != "RSA" or jwk["e"] != "AQAB" or set(jwk) & {"d", "p", "q", "k"}:
+                raise ValueError("not a proof this gateway reads")
+            n = int.from_bytes(b64url(jwk["n"]), "big")
+            if not 2048 <= n.bit_length() <= 4096:
+                raise ValueError("key length")
+            jti, made, ath = str(body["jti"]), body["iat"], body["ath"]
+            for_this = body["htm"] == "POST" and body["htu"] == OWN_URL + path
+        except Exception as exc:
+            raise TokenError(f"malformed proof: {type(exc).__name__}: {str(exc)[:80]}") from None
+        thumb = hashlib.sha256(json.dumps({"e": jwk["e"], "kty": "RSA", "n": jwk["n"]}, separators=(",", ":")).encode()).digest()
+        if not hmac.compare_digest(base64.urlsafe_b64encode(thumb).rstrip(b"="), cnf["jkt"].encode()):
+            raise TokenError("the proof is of another key")
+        check_rs256(n, 65537, f"{head_b64}.{body_b64}", sig)
+        if not for_this:
+            raise TokenError("the proof is for another address")
+        if ath != base64.urlsafe_b64encode(hashlib.sha256(raw.encode()).digest()).rstrip(b"=").decode():
+            raise TokenError("the proof is for another token")
+        now = time.time()
+        if type(made) not in (int, float) or not now - PROOF_S <= made <= now + PROOF_AHEAD_S:
+            raise TokenError("the proof is not of now")
+        self._once(hashlib.sha256(thumb + jti.encode("utf-8", "surrogatepass")).digest()[:16], made, now)
+
+    def _once(self, name: bytes, made: float, now: float) -> None:
+        at = self.HEAD.size + int.from_bytes(name[:4], "big") % self.SETS * self.WAYS * self.ENTRY.size
+        with self.lock:
+            if self.fd is not None:
+                fcntl.flock(self.fd, fcntl.LOCK_EX)
+            try:
+                if made <= self.HEAD.unpack_from(self.mm, 0)[0]:
+                    raise TokenError("the proof is from before this gateway started")
+                free = None
+                for i in range(self.WAYS):
+                    had, until = self.ENTRY.unpack_from(self.mm, at + i * self.ENTRY.size)
+                    if until < now:
+                        free = i
+                    elif had == name:
+                        raise TokenError("the proof was used before")
+                if free is None:
+                    raise TokenError("too many proofs at once")
+                self.ENTRY.pack_into(self.mm, at + free * self.ENTRY.size, name, made + PROOF_S)
+            finally:
+                if self.fd is not None:
+                    fcntl.flock(self.fd, fcntl.LOCK_UN)
+
+
+PROOFS = Proofs(POOL_STATS_PATH + ".proofs" if WORKER is not None else None)
+
+
+class LiveTokens:
+    """Whether the login server still counts a token: an agent that was switched off, and a token that
+    was taken back, stop within TOKEN_FRESH_S and the time of one question. Until 2027-01-01 such a
+    token went on until it expired, up to 5 minutes."""
+
+    def __init__(self) -> None:
+        self.known: dict[bytes, list[Any]] = {}  # asked when (monotonic), the answer, expiry, its lock
+        self.lock = threading.Lock()
+        self.away_until = -math.inf
+        u = urllib.parse.urlsplit(INTROSPECT_URL)
+        self.host, self.port, self.path = u.hostname, u.port or 80, u.path
+        self.login = "Basic " + base64.b64encode(f"{AUDIENCE}:{INTROSPECT_SECRET}".encode()).decode()
+
+    def check(self, raw: str, claims: dict[str, Any]) -> None:
+        name = hashlib.sha256(raw.encode()).digest()
+        with self.lock:
+            e = self.known.get(name)
+            if e is None:
+                if len(self.known) >= 10_000:  # expired ones are refused before they get here
+                    now = time.time()
+                    self.known = {k: v for k, v in self.known.items() if v[2] > now}
+                e = self.known[name] = [-math.inf, False, claims.get("exp", 0), threading.Lock()]
+        age = time.monotonic() - e[0]
+        if age > TOKEN_FRESH_S:
+            # one call asks. The others wait for it, unless the last answer was good and not long ago
+            if e[3].acquire(blocking=not (e[1] and age <= 2 * TOKEN_FRESH_S)):
+                try:
+                    if time.monotonic() - e[0] > TOKEN_FRESH_S:
+                        self._ask(raw, e)
+                finally:
+                    e[3].release()
+        if time.monotonic() - e[0] > TOKEN_LASTS_S:
+            raise TokenError("the login server does not say whether this token still counts")
+        if not e[1]:
+            raise TokenError("the login server does not count this token any more")
+
+    def _ask(self, raw: str, e: list[Any]) -> None:
+        begun = time.monotonic()
+        if begun < self.away_until:
+            return
+        conn, _ = CONNS.take(("login", self.host, self.port), lambda: http.client.HTTPConnection(self.host or "", self.port, timeout=2))
+        resp = None
+        try:
+            conn.request("POST", self.path, body=urllib.parse.urlencode({"token": raw}), headers={
+                "Authorization": self.login, "Content-Type": "application/x-www-form-urlencoded", "Accept": "application/json"})
+            resp = conn.getresponse()
+            doc = json.loads(resp.read())
+            if resp.status != 200 or type(doc.get("active")) is not bool:
+                raise ValueError(f"HTTP {resp.status}")
+            e[1], e[0] = doc["active"], begun
+        except Exception as exc:  # the last answer goes on counting, for TOKEN_LASTS_S
+            conn.close()
+            resp = None
+            self.away_until = time.monotonic() + 1
+            log(f"the login server was not asked about a token: {type(exc).__name__}: {exc}")
+        finally:
+            if resp is not None:
+                CONNS.give(("login", self.host, self.port), conn, resp)
+
+
+LIVE = LiveTokens() if INTROSPECT_URL else None
+
+
+def caller_of(auth: str | None, proofs: list[str], path: str = "/mcp") -> dict[str, Any]:
+    """Whose call this is: a token of the realm, used by whoever may use it, that still counts."""
+    scheme, _, raw = (auth or "").partition(" ")
+    raw = raw.strip()
+    if scheme not in ("Bearer", "DPoP") or not raw:
+        raise TokenError("no token")
+    claims = verify_token(raw)
+    PROOFS.check(claims, scheme, raw, proofs, path)
+    if LIVE is not None:
+        LIVE.check(raw, claims)
     return claims
 
 
@@ -753,6 +954,70 @@ class GatewayLog:
 
 
 GLOG = GatewayLog()
+
+
+def blank_record(ts: str, rid: str) -> dict[str, Any]:
+    """A log line with nothing in it yet: a call is blocked until something says otherwise."""
+    return {
+        "v": V, "ts": ts, "request_id": rid, "gateway_id": GATEWAY_ID,
+        "principal": None, "token_jti": None, "capability": None, "tool": None, "target": None, "args_sha256": None,
+        "outcome": "blocked", "gateway_reason": None, "anumati": None, "instruction_id": None,
+        "upstream_status": None, "upstream_address": None, "completed_at": None, "yukti_copy": False,
+        "data_labels": [], "resource": None, "access": None, "held_classes": [], "release_id": None,
+        "resource_labels": [], "origin": {}, "asked": None,
+    }
+
+
+class Refusals:
+    """Calls refused because their agent had used up its share, for the log and for Yukti.
+
+    One line for each agent and worker every EVERY_S, with how many there were: a line for each
+    would hand a flood a way to fill the log store. A line that cannot be written stays here
+    and is tried again with what came after."""
+
+    EVERY_S = 10.0
+
+    def __init__(self) -> None:
+        self.lock = threading.Lock()
+        self.by: dict[str, dict[str, Any]] = {}
+
+    def add(self, agent: str, jti: Any, why: str, calls: int = 1, first: str | None = None, last: str | None = None) -> None:
+        now = now_rfc3339()
+        with self.lock:
+            r = self.by.setdefault(agent, {"calls": 0, "first_at": first or now, "last_at": last or now, "jti": jti, "why": why})
+            r["calls"] += calls
+            r["first_at"], r["last_at"] = min(r["first_at"], first or now), max(r["last_at"], last or now)
+
+    def write(self) -> int:
+        """How many lines were written."""
+        with self.lock:
+            waiting, self.by = self.by, {}
+        done = 0
+        for agent, r in waiting.items():
+            rec = {**blank_record(now_rfc3339(), uuid.uuid4().hex), "principal": agent, "token_jti": r["jti"], "gateway_reason": "agent_limit",
+                   "refused": {k: r[k] for k in ("calls", "first_at", "last_at", "why")}}
+            try:
+                if not GLOG.healthy:
+                    raise OSError("the log store takes nothing")
+                key = GLOG.write({**rec, "yukti_copy": True})
+            except OSError:
+                self.add(agent, r["jti"], r["why"], r["calls"], r["first_at"], r["last_at"])
+                continue
+            if not span_copy(rec, "tool_call"):
+                log(f"{key} says that Yukti has a copy, and it could not be queued")
+            done += 1
+        return done
+
+    def loop(self) -> None:
+        while True:
+            time.sleep(self.EVERY_S)
+            try:
+                self.write()
+            except Exception as exc:
+                log(f"refused calls are not written down yet: {type(exc).__name__}: {exc}")
+
+
+REFUSALS = Refusals()
 
 
 # ------------------------------------------------------------------ Yukti instructions (section 3)
@@ -1784,6 +2049,7 @@ def span_copy(rec: dict[str, Any], action: str, at_ns: int | None = None) -> boo
         "gateway.reason": rec["gateway_reason"],
         "anumati.receipt_id": (rec["anumati"] or {}).get("receipt_id"),
         "gateway.args_sha256": rec.get("args_sha256"),
+        **({f"gateway.refused_{k}": v for k, v in rec["refused"].items()} if rec.get("refused") else {}),
         **rec.get("origin", {}),
     }
     if rec["outcome"] == "forwarded":  # a call that never left brought nothing in
@@ -2055,25 +2321,34 @@ YUKTI = YuktiCopy(os.path.join(STATE_DIR, "copies.db"))
 _TLS: tuple[Any, ssl.SSLContext] | None = None  # which file it was built from, and the context
 
 
+def stamp(path: str) -> tuple[int, int, int] | None:
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    return st.st_ino, st.st_mtime_ns, st.st_size
+
+
 def tls_context() -> ssl.SSLContext:
     """Built once for each CA file: loading it on every call cost a file read and a parse per call.
 
     A file that was replaced is read again. Read only once, a new CA made every call fail until
-    somebody restarted the gateway. One that cannot be read changes nothing: the old one stays."""
+    somebody restarted the gateway. One that cannot be read changes nothing: the old one stays. An old
+    list of what the CA took back ends by itself, at its own next-update time; then no server counts."""
     global _TLS
-    try:
-        st = os.stat(CA_FILE)
-        file = (st.st_ino, st.st_mtime_ns, st.st_size)
-    except OSError:
-        file = None
+    file = tuple(stamp(f) for f in (CA_FILE, CRL_FILE) if f)
     had = _TLS
     if had is None or file != had[0]:
         try:
-            _TLS = (file, ssl.create_default_context(cafile=CA_FILE))
+            ctx = ssl.create_default_context(cafile=CA_FILE)
+            if CRL_FILE:
+                ctx.load_verify_locations(cafile=CRL_FILE)
+                ctx.verify_flags |= ssl.VerifyFlags.VERIFY_CRL_CHECK_CHAIN
+            _TLS = (file, ctx)
         except OSError as exc:  # ssl.SSLError is one
             if had is None:
                 raise
-            log(f"the new CA file cannot be used, the one before still counts: {type(exc).__name__}: {exc}")
+            log(f"the new CA or CRL file cannot be used, the one before still counts: {type(exc).__name__}: {exc}")
             _TLS = (file, had[1])
         return _TLS[1]
     return had[1]
@@ -2105,8 +2380,8 @@ class PinnedHTTPSConnection(http.client.HTTPSConnection):
     http.client follows no redirects: a redirect would reach a host the checks never saw.
     """
 
-    def __init__(self, host: str, address: str, **kw: Any) -> None:
-        super().__init__(host, 443, context=tls_context(), **kw)
+    def __init__(self, host: str, address: str, context: ssl.SSLContext | None = None, **kw: Any) -> None:
+        super().__init__(host, 443, context=context or tls_context(), **kw)
         self._address = address
 
     def connect(self) -> None:
@@ -2128,9 +2403,15 @@ def forward(spec: dict[str, Any], args: dict[str, Any], host: str, address: str,
     # A connection is reused only for the same name AND the same checked address, so
     # reuse never skips the egress check: this call's address was approved just now.
     # No retry: an upstream call that failed may already have had its effect.
-    key = ("upstream", host, address)
+    # Nor is one kept from before the CA file or its list of what it took back changed.
+    try:
+        ctx = tls_context()
+    except OSError as exc:
+        log(f"upstream {host}: the CA or CRL file cannot be used: {type(exc).__name__}: {exc}")
+        return None, b""
+    key = ("upstream", host, address, ctx)
     def fresh() -> http.client.HTTPConnection:
-        return PinnedHTTPSConnection(host, address, timeout=UPSTREAM_TIMEOUT_S)
+        return PinnedHTTPSConnection(host, address, context=ctx, timeout=UPSTREAM_TIMEOUT_S)
     # A payment never uses a kept connection: one the venue has just closed would fail
     # with nobody able to say whether the payment arrived.
     conn = fresh() if action_id is not None else CONNS.take(key, fresh)[0]
@@ -2531,29 +2812,24 @@ for _name, _t in TOOLS.items():  # here, because the forms are read by the code 
         raise SystemExit(f"tool {_name!r} moves money: payment.asked_as must list the sentences that ask for it")
 
 
-def tools_call(auth: str | None, params: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+def tools_call(auth: str | None, params: dict[str, Any], proofs: list[str] | None = None) -> tuple[int, dict[str, Any]]:
     try:
-        return one_call(auth, params)
+        return one_call(auth, params, proofs or [])
     finally:
         SHARES.leave()
 
 
-def one_call(auth: str | None, params: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+def one_call(auth: str | None, params: dict[str, Any], proofs: list[str]) -> tuple[int, dict[str, Any]]:
     received = now_rfc3339()
     rid = uuid.uuid4().hex
     tool = params.get("name") if isinstance(params.get("name"), str) else None
     args = params.get("arguments", {})
     spec = TOOLS.get(tool) if tool else None
     rec: dict[str, Any] = {
-        "v": V, "ts": received, "request_id": rid, "gateway_id": GATEWAY_ID,
-        "principal": None, "token_jti": None, "capability": None,
+        **blank_record(received, rid),
         "tool": tool, "target": target_of(spec, args) if spec and isinstance(args, dict) else None,
         "args_sha256": hashlib.sha256(json.dumps(args, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()).hexdigest(),
-        "outcome": "blocked", "gateway_reason": None, "anumati": None, "instruction_id": None,
-        "upstream_status": None, "upstream_address": None, "completed_at": None, "yukti_copy": False,
-        "data_labels": list(spec.get("data_labels", ())) if spec else [], "resource": None,
-        "access": spec.get("access") if spec else None, "held_classes": [], "release_id": None,
-        "resource_labels": [], "origin": {}, "asked": None,
+        "data_labels": list(spec.get("data_labels", ())) if spec else [], "access": spec.get("access") if spec else None,
     }
     http_status, upstream_body = 200, b""
     action_id: str | None = None  # set only by Anumati's allow
@@ -2565,9 +2841,7 @@ def one_call(auth: str | None, params: dict[str, Any]) -> tuple[int, dict[str, A
     claims: dict[str, Any] | None = None
     # 1. token
     try:
-        if not auth or not auth.startswith("Bearer "):
-            raise TokenError("no bearer token")
-        claims = verify_token(auth[7:].strip())
+        claims = caller_of(auth, proofs)
         rec["principal"], rec["token_jti"] = claims["azp"], claims.get("jti")
     except TokenError as exc:
         block("token_invalid")
@@ -2577,8 +2851,12 @@ def one_call(auth: str | None, params: dict[str, Any]) -> tuple[int, dict[str, A
         block("token_invalid")
         http_status = 401
         log(f"{rid} token_invalid (could not verify): {type(exc).__name__}: {exc}")
-    if claims is not None:  # over its share nothing more is done: no check, no log line, no copy
-        SHARES.enter(claims["azp"])
+    if claims is not None:  # over its share nothing more is done: no check, and one line for many (Refusals)
+        try:
+            SHARES.enter(claims["azp"])
+        except TooMany as exc:
+            REFUSALS.add(claims["azp"], claims.get("jti"), str(exc))
+            raise
 
     caps: list[str] = []
     if claims is not None:
@@ -2916,7 +3194,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(503, {"jsonrpc": "2.0", "id": rpc_id,
                                         "error": {"code": -32000, "message": "gateway at capacity; retry"}})
             try:
-                status, result = tools_call(self.headers.get("Authorization"), params)
+                status, result = tools_call(self.headers.get("Authorization"), params, self.headers.get_all("DPoP"))
             except TooMany as exc:
                 count("refused_agent_limit")
                 return self._send(429, {"jsonrpc": "2.0", "id": rpc_id, "error": {"code": -32000, "message": f"{exc}; retry"}},
@@ -2930,9 +3208,8 @@ class Handler(BaseHTTPRequestHandler):
                 INFLIGHT.release()
             return self._send(status, {"jsonrpc": "2.0", "id": rpc_id, "result": result})
         # every other method needs a valid token too, but is not a tool call and is not logged
-        auth = self.headers.get("Authorization", "")
         try:
-            verify_token(auth[7:].strip() if auth.startswith("Bearer ") else "")
+            caller_of(self.headers.get("Authorization"), self.headers.get_all("DPoP") or [])
         except Exception:
             return self._send(401, {"jsonrpc": "2.0", "id": rpc_id, "error": {"code": -32001, "message": "token_invalid"}})
         if method == "initialize":
@@ -3042,6 +3319,7 @@ def worker_main() -> None:
     threading.Thread(target=ack_loop, daemon=True, name="ack-loop").start()
     threading.Thread(target=probe_loop, daemon=True, name="log-probe").start()
     threading.Thread(target=YUKTI.loop, daemon=True, name="yukti-copies").start()
+    threading.Thread(target=REFUSALS.loop, daemon=True, name="refused-calls").start()
     if any(LOOKUPS.of(t) for t in TOOLS.values()):
         threading.Thread(target=LOOKUPS.loop, daemon=True, name="payment-lookups").start()
     if RUNS is not None:
@@ -3055,7 +3333,16 @@ def worker_main() -> None:
         f"egress denied to {[str(n) for n in EGRESS_DENY]}; per process max {MAX_INFLIGHT} calls in flight, "
         f"{MAX_CONNECTIONS} connections; "
         + (f"payments decided by {ANUMATI_URL}" if ANUMATI_URL else "no Anumati decider configured, every payment is blocked"))
-    server.serve_forever()
+
+    def stop(signum: int, _frame: Any) -> None:
+        raise SystemExit  # out of serve_forever; what was refused last is still written down
+    signal.signal(signal.SIGTERM, stop)
+    try:
+        server.serve_forever()
+    finally:
+        server.server_close()
+        REFUSALS.write()
+        os._exit(0)  # as before, nothing waits for calls under way: they are finished after the next start
 
 
 def supervise() -> None:
@@ -3068,6 +3355,7 @@ def supervise() -> None:
     os.makedirs(STATE_DIR, exist_ok=True)
     pool = PoolStats(POOL_STATS_PATH, PROCESSES, create=True)
     AgentShares(POOL_STATS_PATH + ".agents", create=True)
+    Proofs(POOL_STATS_PATH + ".proofs", create=True)
     procs: dict[int, tuple[subprocess.Popen[bytes], float]] = {}
     stopping = False
 

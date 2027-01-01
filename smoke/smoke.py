@@ -12,6 +12,7 @@ import hashlib
 import json
 import os
 import subprocess
+import sys
 import time
 import urllib.error
 import urllib.parse
@@ -19,6 +20,10 @@ import urllib.request
 import uuid
 from typing import Any
 
+sys.path.insert(0, "/work/gateway")
+import proof  # noqa: E402
+
+KEY = proof.Key()
 KC = "http://keycloak:8080"
 REALM = f"{KC}/realms/reference"
 TOKEN_URL = f"{REALM}/protocol/openid-connect/token"
@@ -54,12 +59,12 @@ def b64url(s: str) -> bytes:
     return base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))
 
 
-def token(client: str, secret: str, scope: str | None) -> tuple[int, dict[str, Any]]:
+def token(client: str, secret: str, scope: str | None, proved: bool = True) -> tuple[int, dict[str, Any]]:
     form = {"grant_type": "client_credentials", "client_id": client, "client_secret": secret}
     if scope is not None:
         form["scope"] = scope
     status, body = http("POST", TOKEN_URL, urllib.parse.urlencode(form).encode(),
-                        {"Content-Type": "application/x-www-form-urlencoded"})
+                        {"Content-Type": "application/x-www-form-urlencoded", **({"DPoP": KEY.proof(TOKEN_URL)} if proved else {})})
     return status, json.loads(body or b"{}")
 
 
@@ -96,7 +101,8 @@ def _():
     aud = c["aud"] if isinstance(c["aud"], list) else [c["aud"]]
     assert "reference-gateway" in aud, aud
     assert c["exp"] > time.time() and c["exp"] - c["iat"] <= 300, (c["iat"], c["exp"])
-    return {"azp": c["azp"], "cap": caps, "lifetime_s": c["exp"] - c["iat"], "signature": "verified against the realm JWKS"}
+    assert c.get("cnf") == {"jkt": KEY.thumbprint}, c.get("cnf")
+    return {"azp": c["azp"], "tied_to_the_agents_key": True, "cap": caps, "lifetime_s": c["exp"] - c["iat"], "signature": "verified against the realm JWKS"}
 
 
 @check("KC-2", "a token request with no capability carries no capability")
@@ -125,6 +131,13 @@ def _():
     status, body = token("agent-docs-helper", "not-the-secret", "cap:file_read")
     assert status == 401 and "access_token" not in body, f"HTTP {status} {body}"
     return {"status": status, "error": body.get("error")}
+
+
+@check("KC-5", "the right secret without a proof of a key gets no token, so no agent can have one that works for everybody")
+def _():
+    status, body = token("agent-docs-helper", ENV["KC_SECRET_DOCS_HELPER"], "cap:file_read", proved=False)
+    assert status == 400 and "access_token" not in body, f"HTTP {status}"
+    return {"status": status, "error": body.get("error_description")}
 
 
 # ---------------------------------------------------------------- MinIO

@@ -26,6 +26,7 @@ export ANUMATI_RUN
 # so compose recreates it. In one step, Compose 5.8.1 recreated the gateway alongside the
 # one-shot setup and left it Created, never started (seen 2026-12-21).
 docker compose up -d --wait postgres keycloak minio yukti collector upstream >/dev/null
+docker compose up --exit-code-from login-setup login-setup >/dev/null
 docker compose up --exit-code-from minio-init minio-init >/dev/null
 docker compose up --exit-code-from keys keys >/dev/null
 docker compose up -d --wait --no-deps authority keeper-1 keeper-2 keeper-3 notary-1 notary-2 notary-3 >/dev/null
@@ -34,13 +35,12 @@ sh scripts/start-deciders.sh
 # it is 10 s; the last lines of this script put it back and start the daily planted cases.
 ANUMATI_ANSWER_WITHIN_S=10
 export ANUMATI_ANSWER_WITHIN_S
-docker compose up -d --wait --no-deps cases bills watch >/dev/null
+docker compose up -d --wait --no-deps cases bills watch login-watch >/dev/null
 # First with the gateway's data flow check off: Yukti alone has to find a leak after it
 # happened and block the next one. Everything after that phase runs with the check on.
 GATEWAY_FLOW_GUARD=off docker compose up -d --wait --no-deps gateway >/dev/null
 GATEWAY_ADDR=$(docker compose port gateway 8090)
 export GATEWAY_ADDR
-sh scripts/kc-add-missing-clients.sh >/dev/null
 mkdir -p results/local
 out="results/local/smoke-$GATEWAY_RUN.json"
 tmp="$out.d"
@@ -73,12 +73,15 @@ if [ -z "$NET_UP" ] && [ "$NET_GW" = "postgres,keycloak,minio,yukti" ]; then net
 # second process), log-object rules, shared counters, connection reuse, egress address
 # rules, TLS context reuse, the queue of copies for Yukti, the data flow check.
 if python3 -I gateway/test_units.py >/dev/null 2>"$tmp/units.err"; then unit1=PASS; else unit1=FAIL; fi
+# What calls an attack on logins an attack, and what it does when it cannot look.
+if python3 -I keycloak/test_login_watch.py >/dev/null 2>"$tmp/units2.err"; then unit2=PASS; else unit2=FAIL; fi
+UNIT2=$(grep -E "^(Ran|OK|FAILED)" "$tmp/units2.err" | tr '\n' ' ')
 # CONTRACT-1: Anumati's gateway contract is the pinned one (read from the Anumati checkout).
 python3 -I scripts/check_contract.py > "$tmp/contract1.json" 2>"$tmp/contract1.err" || true
 UNIT1=$(grep -E "^(Ran|OK|FAILED)" "$tmp/units.err" | tr '\n' ' ')
 
 set +e
-docker compose --profile smoke run --rm -T --no-deps smoke 2>/dev/null > "$tmp/smoke.json"
+docker compose --profile smoke run --rm -T --no-deps smoke 2>"$tmp/smoke.err" > "$tmp/smoke.json"
 docker compose --profile smoke run --rm -T --no-deps vectors loop 2>"$tmp/vectors-loop.err" > "$tmp/vectors-loop.json"
 # FAULT-1: a forwarded call on Yukti's live block that never reached Yukti as a copy.
 docker compose --profile smoke run --rm -T --no-deps fault 2>"$tmp/fault1.err" > "$tmp/fault1.json"
@@ -92,8 +95,8 @@ docker compose up -d --wait --no-deps yukti >/dev/null 2>&1
 docker compose up -d --wait --no-deps gateway >/dev/null 2>&1
 sh scripts/leaks.sh "$tmp"
 docker compose --profile smoke run --rm -T --no-deps vectors main 2>"$tmp/vectors-main.err" > "$tmp/vectors-main.json"
-# Attacks on logins, tokens, signing keys and one agent's share of the gateway.
-export KC_SECRET_DOCS_HELPER KC_SECRET_NOTES_READER
+# Attacks on logins, tokens, keys, certificates and one agent's share of the gateway.
+export KC_SECRET_DOCS_HELPER KC_SECRET_NOTES_READER KEYCLOAK_ADMIN_PASSWORD
 python3 -I scripts/identity.py 2>"$tmp/identity.err" > "$tmp/identity.json"
 # POOL-1: kill one worker outright; the supervisor must start a new one and the pool must
 # be whole again, with that worker's counters kept and the other workers untouched. The
@@ -149,9 +152,9 @@ docker compose up -d --no-deps drill >/dev/null 2>&1
 set -e
 
 set +e
-python3 - "$tmp" "$out" "$pg1" "$PG1" "$pg2" "$PG2" "$net1" "$NET_UP" "$NET_GW" "$GATEWAY_RUN" "$unit1" "$UNIT1" <<'PY'
+python3 - "$tmp" "$out" "$pg1" "$PG1" "$pg2" "$PG2" "$net1" "$NET_UP" "$NET_GW" "$GATEWAY_RUN" "$unit1" "$UNIT1" "$unit2" "$UNIT2" <<'PY'
 import json, os, platform, subprocess, sys
-tmp, dst, pg1, pg1d, pg2, pg2d, net1, net_up, net_gw, run, unit1, unit1d = sys.argv[1:]
+tmp, dst, pg1, pg1d, pg2, pg2d, net1, net_up, net_gw, run, unit1, unit1d, unit2, unit2d = sys.argv[1:]
 
 def load(name):
     path = os.path.join(tmp, name)
@@ -171,6 +174,8 @@ d["checks"][0:0] = [
      "result": net1, "detail": {"upstream_resolves": net_up or "none", "gateway_resolves": net_gw}},
     {"id": "UNIT-1", "proves": "gateway unit tests: instruction store shared by workers (incl. a real second process), log-object rules, shared counters, connection reuse, egress rules, TLS context reuse, the queue of copies for Yukti, the data flow check",
      "result": unit1, "detail": unit1d.strip()},
+    {"id": "UNIT-2", "proves": "the watch over failed logins: who is being guessed at, one person's typing errors, names that do not exist, a list that is switched off or cannot be read",
+     "result": unit2, "detail": unit2d.strip()},
 ]
 c1 = load("contract1.json")
 d["checks"].append({"id": "CONTRACT-1", "proves": c1.get("about", "Anumati contract pin"), "result": c1.get("result", "FAIL"),
