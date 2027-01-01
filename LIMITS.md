@@ -26,6 +26,11 @@ Reference stack, production-equivalent components, laboratory scale. Not product
   copy instructs it, and Yukti checks each instruction against the gateway's own log.
   Yukti finds later calls through the gateway's span copies, so a call the gateway did
   not copy to Yukti is not checked against an instruction.
+- **A payment that reaches the decider more than 0.5 s late is refused, and its key is used up.** It happens when the
+  deciders change or the machine stalls. Nothing is paid. On 1 January 2027 it left one of 15 bills unpaid in a full
+  check, because the test's bill payer kept sending the used key. That run's decision log was not kept, so the cause
+  was shown by freezing the deciders on purpose: the old test payer got stuck in the same way, the corrected one paid
+  all 14 bills once, five of them after such a refusal.
 - **Payments go to a simulated venue and a simulated bank.** Anumati's decider judges every payment and the tests
   kill and pause its parts, but no real bank, exchange or sandbox account is behind them.
   The venue executes every order it gets, twice if asked twice, so a double payment shows. The

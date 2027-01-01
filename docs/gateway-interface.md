@@ -403,6 +403,11 @@ an instruction's `span_id` names the call. Attributes:
   `check_unavailable`, `replayed`, a venue that gave no answer, or a 408 or 5xx from it, the
   answer carries `gateway/outcome_unknown: true`. The agent sends the same key again, or
   looks the `action_id` up at the venue. A new key is a new payment.
+  A refusal by Anumati stays with its key: after `clock_skew` (the request reached the decider more than
+  0.5 s late) or `stale_revocation_view` nothing was sent, and the same key only answers `replayed`. A bill is
+  then paid with a new key: its permission pays once, whatever the key. An order that a user asked for takes a
+  new key after `stale_revocation_view`, if the old one was not sent again. After `clock_skew` or `replayed`
+  the request counts as used, and a person confirms the order (below, `asked_and_paid`).
 
 ### Added on 28 December 2026 (gateway 0.6.0)
 

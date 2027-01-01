@@ -244,8 +244,9 @@ def load(seconds: float) -> None:
                     said = answer(pay_bill(grant, "acct-paper", amount, key))
                 except Exception:
                     said = "no answer"
-                if said in ("missing_delegation", "revoked"):
-                    key = uuid.uuid4().hex  # not known yet: that refusal stays with its key
+                if said in ("missing_delegation", "revoked", "clock_skew", "stale_revocation_view"):
+                    # not known yet, or it came while the deciders changed: nothing left, and the refusal stays with its key
+                    key = uuid.uuid4().hex
                 if said == "ok" or said == "replayed" and any(t["paid_minor"] == amount and t["payee"] == "acct-paper" for t in transfers()):
                     break
                 time.sleep(0.25)
