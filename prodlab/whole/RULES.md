@@ -225,3 +225,7 @@ calls a violation had not happened. So the check had depended on luck here. Now 
 four agents read customer data at one gateway and send it at the other more than a second later, while the Yukti copy
 of that other gateway is frozen. If one of those sends does not arrive, the run stops. With it the removal broke R3 in runs of
 14 seconds with seeds 403, 405 and 406, and all 33 were noticed with seed 403 in runs of 30 seconds.
+
+**1 January 2027, later, with Sakshi 0.5.1** (the other versions as above, all from fresh public copies). Sakshi 0.5.1 installs
+Yukti 0.9.0; how it judges did not change. Seed 408, 45 seconds: every rule held, over 11,276 calls with 16 kills or
+freezes. The removals were not repeated.

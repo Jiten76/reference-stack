@@ -31,12 +31,11 @@ export PYTHONPATH=<sakshi>/src:<anumati>/src:<yukti>/src:.
 <yukti>/.venv/bin/python -m whole.drive remove --seed 3 --seconds 30   # one safeguard at a time
 ```
 
-It needs Sakshi 0.5.0 and a Yukti image for the packages: `refstack-yukti:0.9.0`, which the stack
+It needs Sakshi 0.5.0 or later and a Yukti image for the packages: `refstack-yukti:0.9.0`, which the stack
 builds, or the one named in `YUKTI_IMAGE`. The Yukti under test comes from `YUKTI_SRC`.
 
 The newest results in [whole/RULES.md](whole/RULES.md) can be repeated from public code alone: Yukti
-v0.9.0, Sakshi v0.5.0, Pramana v0.2.0 and Anumati 1f199d3. Sakshi installs Yukti 0.8.0 by itself;
-the `PYTHONPATH` above puts 0.9.0 in front of it. The stack itself needs neither Sakshi nor Pramana.
+v0.9.0, Sakshi v0.5.1, Pramana v0.2.0 and Anumati 1f199d3. The stack itself needs neither Sakshi nor Pramana.
 
 ## Yukti on separate hosts
 
