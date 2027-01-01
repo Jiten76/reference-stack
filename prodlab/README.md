@@ -28,7 +28,7 @@ cd prodlab
 export YUKTI_SRC=<yukti>/src ANUMATI_DIR=<anumati> PRAMANA_DIR=<pramana>
 export PYTHONPATH=<sakshi>/src:<anumati>/src:<yukti>/src:.
 <yukti>/.venv/bin/python -m whole.drive run --seed 1 --seconds 30
-<yukti>/.venv/bin/python -m whole.drive remove --seed 3 --seconds 14   # one safeguard at a time
+<yukti>/.venv/bin/python -m whole.drive remove --seed 3 --seconds 30   # one safeguard at a time
 ```
 
 It needs Sakshi 0.5.0 and a Yukti image for the packages: `refstack-yukti:0.8.0`, which the stack

@@ -202,3 +202,15 @@ answer, all settled and none wrongly. Each of the 16 safeguards in Sakshi and Pr
 that run, and the two new ones in the gateway in runs of their own (seed 209). In two short runs (seeds 203 and 207)
 the removal of "what Yukti found out later" broke R14 and not R13. The other gateway, Yukti and Anumati
 removals were last run on the code before the lookup.
+
+**1 January 2027, the versions prepared for release** (Yukti 0.9.0, Sakshi 0.5.0, Pramana 0.2.0, with Anumati 1f199d3
+and the gateway of ea934b9). Seed 301 holds every rule: 11,693 calls, 8 kills or freezes. No code of the tools was
+changed in this round. Two faults in the check itself were found and corrected:
+
+- It crashed on a payment that was made twice, because the gateway then names a list of references. That only
+  happens with a safeguard of Anumati removed, and nobody had removed those since the lookup was added.
+- It wanted Pramana to name a question about a payment that a killed gateway never sent (seed 305). Such a
+  question claims nothing, and since seed 206 Pramana rightly does not name it. The gateway asked again and found the payment.
+
+All 33 safeguards were removed one at a time. In runs of 14 seconds (seed 303) three went unnoticed, because nothing
+happened that only they catch; in runs of 30 seconds (seed 307) each was noticed. Use 30 seconds for removals.

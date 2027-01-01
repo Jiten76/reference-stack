@@ -107,6 +107,11 @@ def yukti_view(records: dict[str, list[dict[str, Any]]], late: dict[str, set[str
     return out
 
 
+def named_as(reference: Any) -> Any:
+    """The venue's reference; a payment made more than once has a list of them."""
+    return tuple(reference) if isinstance(reference, list) else reference
+
+
 def judge(where: Path) -> dict[str, Any]:
     d = json.loads((where / "records.json").read_text())
     broken, count = Broken(), collections.Counter()
@@ -258,12 +263,12 @@ def judge(where: Path) -> dict[str, Any]:
     said: dict[str, set[tuple[str, Any]]] = collections.defaultdict(set)
     for x in d["gateway"]:
         if x["tool"] == "payment_lookup" and x["settles"]["says"]:
-            said[x["settles"]["action_id"]].add((x["settles"]["says"], x["settles"]["reference"]))
+            said[x["settles"]["action_id"]].add((x["settles"]["says"], named_as(x["settles"]["reference"])))
     for c in real:
         m = c.get("meta") or {}
         if m.get("gateway/settled"):
             count["agents_told_what_became_of_a_payment"] += 1
-            said[m["anumati/action_id"]].add((m["gateway/settled"], m["gateway/venue_reference"]))
+            said[m["anumati/action_id"]].add((m["gateway/settled"], named_as(m["gateway/venue_reference"])))
     for aid, words in said.items():
         true = {0: ("never_arrived", None), 1: ("at_venue", reference.get(aid))}.get(at_venue[aid])
         for word in words:
@@ -414,6 +419,7 @@ def sakshi(where: Path, d: dict[str, Any], calls: list[dict[str, Any]], truth: d
     # that no answer is known, which is what the gateway knew. The truth is that nothing arrived.
     ids = {a["request_id"] for a in d["arrivals"]}
     cut_off = {x["request_id"] for x in d["gateway"] if x["outcome"] == "forwarded" and x["upstream_status"] is None and x["completed_at"] is None
+               and x["principal"] is not None  # the gateway's own question about a payment claims nothing until it is answered
                and x["request_id"] not in ids and any(k.get("killed") == f"gateway-{x['gateway_id'][3]}" and k["at"] - 15 < when(x["ts"]) < k["back"] for k in d["kills"])}
     count["cut_off_before_it_left"] = len(cut_off)
     # the gateway found out since that these never arrived, and the destination's own list agrees: no longer open
