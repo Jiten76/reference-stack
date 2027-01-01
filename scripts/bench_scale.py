@@ -91,7 +91,8 @@ class Sampler:
 
 
 def up(n: int) -> None:
-    env = {**os.environ, "GATEWAY_PROCESSES": str(n)}
+    # one agent makes all calls here, and its own limit is not what is measured
+    env = {**os.environ, "GATEWAY_PROCESSES": str(n), "GATEWAY_AGENT_CALLS_PER_MIN": "1000000000"}
     subprocess.run(["docker", "compose", "up", "-d", "--wait", "--no-deps", "gateway"], env=env, check=True,
                    stdout=subprocess.DEVNULL)
     end = time.time() + 60

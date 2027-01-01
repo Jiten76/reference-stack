@@ -36,6 +36,7 @@ import hmac
 import http.client
 import ipaddress
 import json
+import math
 import mmap
 import os
 import random
@@ -130,6 +131,17 @@ MAX_RESULT = 64 << 10
 # clients cannot hold threads.
 MAX_INFLIGHT = int(ENV.get("GATEWAY_MAX_INFLIGHT", "64"))
 SOCKET_TIMEOUT_S = float(ENV.get("GATEWAY_SOCKET_TIMEOUT_S", "15"))
+# What one agent may take of that, so that a busy or hijacked one leaves room for the others:
+# calls per minute over the whole pool (a tenth of them at once), and calls under way at one
+# worker. GATEWAY_AGENT_LIMITS gives single agents another number: {"agent-x": 120}.
+AGENT_CALLS_PER_MIN = int(ENV.get("GATEWAY_AGENT_CALLS_PER_MIN", "6000"))
+AGENT_LIMITS: dict[str, int] = json.loads(ENV.get("GATEWAY_AGENT_LIMITS") or "{}")
+AGENT_MAX_INFLIGHT = int(ENV.get("GATEWAY_AGENT_MAX_INFLIGHT") or max(1, MAX_INFLIGHT * 3 // 4))
+# The realm's signing keys are read again after this long, so a key that the realm no longer
+# has stops counting. If they cannot be read, the ones known count for KEYS_LAST_S and no longer.
+KEYS_FRESH_S = float(ENV.get("GATEWAY_KEYS_FRESH_S", "30"))
+KEYS_LAST_S = float(ENV.get("GATEWAY_KEYS_LAST_S", "600"))
+KEYS_RETRY_S = 5.0
 # After a failed copy, Yukti is not tried again for this long, so a slow or absent Yukti
 # costs one timeout per window instead of one per call.
 YUKTI_BACKOFF_S = float(ENV.get("GATEWAY_YUKTI_BACKOFF_S", "5"))
@@ -164,6 +176,12 @@ if WORKER is not None and not 0 <= WORKER < PROCESSES:
     raise SystemExit(f"GATEWAY_WORKER {WORKER} outside 0 to {PROCESSES - 1}")
 if not re.fullmatch(r"r(0[1-9]|1[0-2])", REGION):
     raise SystemExit(f"GATEWAY_REGION {REGION!r} is not one of r01 to r12")
+if AGENT_CALLS_PER_MIN < 1 or AGENT_MAX_INFLIGHT < 1:
+    raise SystemExit("GATEWAY_AGENT_CALLS_PER_MIN and GATEWAY_AGENT_MAX_INFLIGHT must be at least 1")
+if not isinstance(AGENT_LIMITS, dict) or any(type(n) is not int or n < 1 for n in AGENT_LIMITS.values()):
+    raise SystemExit("GATEWAY_AGENT_LIMITS: agents, each with whole calls per minute, at least 1")
+if not 0 < KEYS_FRESH_S <= KEYS_LAST_S < math.inf:
+    raise SystemExit("GATEWAY_KEYS_FRESH_S must be above 0 and at most GATEWAY_KEYS_LAST_S")
 if FLOW_GUARD not in ("on", "off"):
     raise SystemExit(f"GATEWAY_FLOW_GUARD {FLOW_GUARD!r} must be on or off")
 for _name, _t in TOOLS.items():
@@ -252,7 +270,8 @@ class PoolStats:
     HEADER = ("processes", "unused")
     FIELDS = ("pid", "started_at", "heartbeat", "healthy", "restarts", "calls",
               "refused_capacity", "log_write_retries", "refused_log_unavailable", "refused_connections",
-              "connections_open", "connections_peak", "yukti_sent", "yukti_failed", "yukti_skipped", "unwritten")
+              "connections_open", "connections_peak", "yukti_sent", "yukti_failed", "yukti_skipped", "unwritten",
+              "refused_agent_limit")
 
     def __init__(self, path: str | None, processes: int, create: bool = False) -> None:
         self.processes = processes
@@ -304,6 +323,91 @@ POOL = PoolStats(POOL_STATS_PATH if WORKER is not None else None, PROCESSES)
 
 def count(name: str) -> None:
     POOL.add(SLOT, name)
+
+
+# ------------------------------------------------------------------ what one agent may take
+
+class TooMany(Exception):
+    """This agent has used up its share; the others have not. retry_after is in whole seconds."""
+
+    def __init__(self, why: str, retry_after: int) -> None:
+        super().__init__(why)
+        self.retry_after = retry_after
+
+
+class AgentShares:
+    """How much each agent has left, in a small file that every worker of the pool maps.
+
+    One slot for each agent of the principal map or with a limit of its own. The realm's other
+    clients are spread over OTHERS slots by their name, so the file never grows; two of them may
+    have to share one. A slot holds the calls left and when that was; they
+    fill up at the agent's rate to a tenth of a minute's worth. The file is locked while a slot
+    changes, so an agent gets no more by spreading its calls over the workers. Time is the
+    computer's monotonic clock: it is one for all processes and cannot be set back.
+    """
+
+    OTHERS = 4096
+
+    def __init__(self, path: str | None, create: bool = False) -> None:
+        known = sorted({*PRINCIPAL_MAP, *AGENT_LIMITS})
+        self.slot = {a: self.OTHERS + i for i, a in enumerate(known)}
+        self.rate = [AGENT_CALLS_PER_MIN] * self.OTHERS + [AGENT_LIMITS.get(a, AGENT_CALLS_PER_MIN) for a in known]
+        size = 16 * len(self.rate)
+        self.fd = None
+        if path is None:
+            self.mm = mmap.mmap(-1, size)
+        else:
+            self.fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+            if create:
+                os.ftruncate(self.fd, 0)
+            os.ftruncate(self.fd, size)  # what is new reads as zero
+            self.mm = mmap.mmap(self.fd, size)
+        self.lock = threading.Lock()
+        self.under_way = [0] * len(self.rate)
+        self.told = [-60.0] * len(self.rate)
+        self.mine = threading.local()
+
+    def enter(self, agent: str) -> None:
+        """Takes one call of this agent's share, or raises TooMany. leave() must follow."""
+        i, why, wait = self.slot.get(agent, -1), "", 1
+        if i < 0:
+            i = int.from_bytes(hashlib.sha256(agent.encode()).digest()[:8], "big") % self.OTHERS
+        with self.lock:
+            now = time.monotonic()
+            if self.under_way[i] >= AGENT_MAX_INFLIGHT:
+                why = f"{AGENT_MAX_INFLIGHT} calls of this agent are under way"
+            else:
+                if self.fd is not None:
+                    fcntl.flock(self.fd, fcntl.LOCK_EX)
+                try:
+                    most = max(1.0, self.rate[i] / 10)
+                    left, at = struct.unpack_from("dd", self.mm, 16 * i)
+                    left = most if at == 0 else min(most, left + max(0.0, now - at) * self.rate[i] / 60)
+                    if left >= 1:
+                        left -= 1
+                    else:
+                        why, wait = f"more than {self.rate[i]} calls a minute", math.ceil((1 - left) * 60 / self.rate[i])
+                    struct.pack_into("dd", self.mm, 16 * i, left, max(now, at))
+                finally:
+                    if self.fd is not None:
+                        fcntl.flock(self.fd, fcntl.LOCK_UN)
+            if not why:
+                self.under_way[i] += 1
+                self.mine.slot = i
+                return
+            tell, self.told[i] = now - self.told[i] >= 60, now if now - self.told[i] >= 60 else self.told[i]
+        if tell:  # once a minute; each refused call is only counted
+            log(f"calls of {agent!r} refused: {why}")
+        raise TooMany(why, wait)
+
+    def leave(self) -> None:
+        i, self.mine.slot = getattr(self.mine, "slot", None), None
+        if i is not None:
+            with self.lock:
+                self.under_way[i] -= 1
+
+
+SHARES = AgentShares(POOL_STATS_PATH + ".agents" if WORKER is not None else None)
 
 
 # ------------------------------------------------------------------ reused connections
@@ -378,28 +482,49 @@ class TokenError(Exception):
 
 
 class Jwks:
-    """The realm's signing keys, refetched when an unknown key id appears (at most every 30 s)."""
+    """The realm's signing keys, read again every KEYS_FRESH_S and when an unknown key id
+    appears (at most every KEYS_RETRY_S). Until 2027-01-01 only an unknown key id made the
+    gateway look, so a key taken out of the realm went on counting."""
 
     def __init__(self) -> None:
         self.keys: dict[str, tuple[int, int]] = {}
-        self.fetched = 0.0
+        self.fetched = self.tried = -math.inf  # on the monotonic clock
         self.lock = threading.Lock()
 
     def key(self, kid: str) -> tuple[int, int]:
-        with self.lock:
-            if kid not in self.keys and time.time() - self.fetched > 30:
-                self.fetched = time.time()
-                with urllib.request.urlopen(JWKS_URL, timeout=5) as r:
-                    doc = json.load(r)
-                self.keys = {
-                    k["kid"]: (int.from_bytes(b64url(k["n"]), "big"), int.from_bytes(b64url(k["e"]), "big"))
-                    for k in doc.get("keys", [])
-                    if k.get("kty") == "RSA" and k.get("use", "sig") == "sig"
-                }
-            if kid not in self.keys:
-                raise TokenError("unknown signing key")
-            return self.keys[kid]
+        if kid not in self.keys or time.monotonic() - self.fetched > KEYS_LAST_S:
+            with self.lock:  # nothing to go on without an answer
+                if kid not in self.keys or time.monotonic() - self.fetched > KEYS_LAST_S:
+                    self.refresh()
+        elif time.monotonic() - self.fetched > KEYS_FRESH_S and self.lock.acquire(blocking=False):
+            try:  # one call looks; the others go on with the keys known
+                self.refresh()
+            finally:
+                self.lock.release()
+        if time.monotonic() - self.fetched > KEYS_LAST_S:
+            raise TokenError("the realm's signing keys could not be read")
+        found = self.keys.get(kid)
+        if found is None:
+            raise TokenError("unknown signing key")
+        return found
 
+    def refresh(self) -> None:
+        if time.monotonic() - self.tried < KEYS_RETRY_S:
+            return
+        self.tried = time.monotonic()
+        try:
+            with urllib.request.urlopen(JWKS_URL, timeout=5) as r:
+                doc = json.load(r)
+            keys = {
+                k["kid"]: (int.from_bytes(b64url(k["n"]), "big"), int.from_bytes(b64url(k["e"]), "big"))
+                for k in doc["keys"]
+                if k.get("kty") == "RSA" and k.get("use", "sig") == "sig"
+            }
+            if not keys:
+                raise ValueError("no signing key in the answer")
+        except Exception as exc:  # the keys known go on counting, for KEYS_LAST_S
+            return log(f"the realm's signing keys could not be read: {type(exc).__name__}: {exc}")
+        self.keys, self.fetched = keys, self.tried
 
 JWKS = Jwks()
 SHA256_DIGEST_INFO = bytes.fromhex("3031300d060960864801650304020105000420")
@@ -431,9 +556,13 @@ def verify_token(raw: str) -> dict[str, Any]:
     aud = claims.get("aud")
     if AUDIENCE not in (aud if isinstance(aud, list) else [aud]):
         raise TokenError("audience")
-    if not isinstance(claims.get("exp"), (int, float)) or claims["exp"] <= now:
+    # Python reads NaN, Infinity and 1e999 in JSON, and no time is ever past those
+    for name in ("exp", "nbf"):
+        if name in claims and (type(claims[name]) not in (int, float) or not math.isfinite(claims[name])):
+            raise TokenError(f"{name} is not a time")
+    if claims.get("exp", 0) <= now:
         raise TokenError("expired")
-    if isinstance(claims.get("nbf"), (int, float)) and claims["nbf"] > now:
+    if claims.get("nbf", 0) > now:
         raise TokenError("not yet valid")
     if claims.get("typ") not in (None, "Bearer"):
         raise TokenError(f"token type {claims.get('typ')!r}")
@@ -1329,7 +1458,9 @@ def requests_in(message: str, spec: dict[str, Any]) -> list[dict[str, Any]] | No
         text = plain(line).replace("\u2019", "'").replace("\u201c", '"').replace("\u201d", '"')
         for sentence in re.split(r"(?<=[.!?;]) ", text):
             body = sentence.rstrip(" .!;?")
-            question, body, at = sentence.rstrip().endswith("?"), body + " ", 0
+            question, body, at = "?" in sentence[len(body):], body + " ", 0  # "...?!" asks too
+            if question and not body.strip():
+                return None  # a question mark by itself: in doubt about what?
             if not body.strip() or _NEUTRAL.fullmatch(body) and not question:
                 continue
             verb = ""
@@ -2401,6 +2532,13 @@ for _name, _t in TOOLS.items():  # here, because the forms are read by the code 
 
 
 def tools_call(auth: str | None, params: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+    try:
+        return one_call(auth, params)
+    finally:
+        SHARES.leave()
+
+
+def one_call(auth: str | None, params: dict[str, Any]) -> tuple[int, dict[str, Any]]:
     received = now_rfc3339()
     rid = uuid.uuid4().hex
     tool = params.get("name") if isinstance(params.get("name"), str) else None
@@ -2439,6 +2577,8 @@ def tools_call(auth: str | None, params: dict[str, Any]) -> tuple[int, dict[str,
         block("token_invalid")
         http_status = 401
         log(f"{rid} token_invalid (could not verify): {type(exc).__name__}: {exc}")
+    if claims is not None:  # over its share nothing more is done: no check, no log line, no copy
+        SHARES.enter(claims["azp"])
 
     caps: list[str] = []
     if claims is not None:
@@ -2634,7 +2774,7 @@ def pool_health() -> dict[str, Any]:
         up = now - sl["heartbeat"] < HEARTBEAT_STALE_S and sl["healthy"] == 1
         workers.append({"gateway_id": f"{POOL_ID}-{chr(ord('a') + i)}", "up": up, "pid": int(sl["pid"]),
                         **{k: int(sl[k]) for k in PoolStats.FIELDS if k not in ("pid", "started_at", "heartbeat", "healthy")}})
-    total = {k: sum(w[k] for w in workers) for k in ("calls", "refused_capacity", "refused_log_unavailable", "refused_connections", "unwritten")}
+    total = {k: sum(w[k] for w in workers) for k in ("calls", "refused_capacity", "refused_agent_limit", "refused_log_unavailable", "refused_connections", "unwritten")}
     return {
         "ok": all(w["up"] for w in workers), "pool_id": POOL_ID, "served_by": GATEWAY_ID, "region": REGION, "v": V,
         "processes": PROCESSES,
@@ -2666,12 +2806,14 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt: str, *a: Any) -> None:
         pass
 
-    def _send(self, status: int, doc: dict[str, Any] | None) -> None:
+    def _send(self, status: int, doc: dict[str, Any] | None, headers: dict[str, str] | None = None) -> None:
         body = b"" if doc is None else json.dumps(doc).encode()
         self.send_response(status)
         if doc is not None:
             self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
+        for name, value in (headers or {}).items():
+            self.send_header(name, value)
         self.end_headers()
         self.wfile.write(body)
 
@@ -2775,6 +2917,10 @@ class Handler(BaseHTTPRequestHandler):
                                         "error": {"code": -32000, "message": "gateway at capacity; retry"}})
             try:
                 status, result = tools_call(self.headers.get("Authorization"), params)
+            except TooMany as exc:
+                count("refused_agent_limit")
+                return self._send(429, {"jsonrpc": "2.0", "id": rpc_id, "error": {"code": -32000, "message": f"{exc}; retry"}},
+                                  {"Retry-After": str(exc.retry_after)})
             except OSError as exc:
                 return self._send(500, {"jsonrpc": "2.0", "id": rpc_id, "error": {"code": -32000, "message": str(exc)}})
             except Exception:  # a fault in this gateway: say so, never just hang up
@@ -2921,6 +3067,7 @@ def supervise() -> None:
     """
     os.makedirs(STATE_DIR, exist_ok=True)
     pool = PoolStats(POOL_STATS_PATH, PROCESSES, create=True)
+    AgentShares(POOL_STATS_PATH + ".agents", create=True)
     procs: dict[int, tuple[subprocess.Popen[bytes], float]] = {}
     stopping = False
 

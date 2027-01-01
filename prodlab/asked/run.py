@@ -163,6 +163,7 @@ class Servers:
                 "GATEWAY_ANUMATI_TOKEN": "lab-gw", "GATEWAY_TOOLS": str(dir_ / "tools.json"), "GATEWAY_STATE_DIR": str(dir_ / "state"),
                 "GATEWAY_YUKTI_URL": f"http://127.0.0.1:{self.port['yukti']}", "GATEWAY_YUKTI_TOKEN": "lab-ingest", "GATEWAY_YUKTI_TIMEOUT_S": "10",
                 "GATEWAY_S3_ENDPOINT": lab, "GATEWAY_S3_BUCKET": "logs", "GATEWAY_S3_ACCESS_KEY": "k", "GATEWAY_S3_SECRET_KEY": "s",
+                "GATEWAY_AGENT_CALLS_PER_MIN": "1000000000",  # one agent stands for hundreds here; the limit has its own checks
                 "GATEWAY_RUN_TOKENS": "chat=lab-app", "GATEWAY_CONFIRM_TOKENS": "desk=lab-desk", "GATEWAY_ASKED_FOR": "*" if held else "", "GATEWAY_INSTRUCTION_TOKENS": "yukti=lab-yukti"})
         for w in (0, 1):  # each is healthy only when both are
             self.wait(f"gw{w}", "/healthz")

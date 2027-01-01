@@ -49,6 +49,7 @@ SECRETS = {"agent-docs-helper": "KC_SECRET_DOCS_HELPER", "agent-notes-reader": "
 GATEWAY_FIELDS = ("outcome", "gateway_reason", "anumati", "upstream_status", "completed_at", "yukti_copy")
 
 RESULTS: list[dict[str, Any]] = []
+WAITED = [0]  # calls refused by the limit for one agent and made again
 
 
 def http(method: str, url: str, body: Any = None, headers: dict[str, str] | None = None) -> tuple[int, Any]:
@@ -93,8 +94,13 @@ def mcp_call(raw_token: str | None, tool: str, args: dict[str, Any], meta: dict[
     if meta:
         params["_meta"] = meta
     headers = {"Authorization": f"Bearer {raw_token}"} if raw_token else {}
-    status, doc = http("POST", f"{GATEWAY}/mcp", {"jsonrpc": "2.0", "id": uuid.uuid4().hex, "method": "tools/call",
-                                                 "params": params}, headers)
+    for attempt in range(60):
+        status, doc = http("POST", f"{GATEWAY}/mcp", {"jsonrpc": "2.0", "id": uuid.uuid4().hex, "method": "tools/call",
+                                                     "params": params}, headers)
+        if status != 429:
+            break
+        WAITED[0] += 1  # this agent's share is used up: nothing was done, so the same call is made again
+        time.sleep(1)
     if not isinstance(doc, dict) or "result" not in doc:
         raise AssertionError(f"no MCP result: HTTP {status} {str(doc)[:300]}")
     return status, doc["result"]
@@ -889,13 +895,16 @@ def keepalive_latency() -> None:
 
 @guarded
 def capacity() -> None:
-    """More slow calls at once than the gateway serves: the excess is refused at once and never leaves."""
+    """More slow calls at once than the gateway serves: the excess is refused at once and never leaves.
+    Two agents make them, since one alone may not fill the gateway (ID-6)."""
     host, port = gw_hostport()
     limit = healthz()["max_inflight"]
     n = limit + 16
-    raw = token("agent-docs-helper", ["cap:file_read"])["raw"]
-    hdrs = {"Authorization": f"Bearer {raw}", "Content-Type": "application/json"}
-    before_arr, before_ref = arrivals(), healthz()["refused_capacity"]
+    hdrs = [{"Authorization": f"Bearer {token(a, ['cap:file_read'])['raw']}", "Content-Type": "application/json"}
+            for a in ("agent-docs-helper", "agent-notes-reader")]
+    both = ("refused_capacity", "refused_agent_limit")
+    hz = healthz()
+    before_arr, before_ref = arrivals(), [hz[k] for k in both]
     statuses: list[int] = []
     served_ok: list[bool] = []
     lock = threading.Lock()
@@ -903,7 +912,7 @@ def capacity() -> None:
     def one(i: int) -> None:
         c = httpclient.HTTPConnection(host, port, timeout=30)
         try:
-            c.request("POST", "/mcp", rpc_body("read_note", {"note_id": f"slow-{i}"}), hdrs)
+            c.request("POST", "/mcp", rpc_body("read_note", {"note_id": f"slow-{i}"}), hdrs[i % 2])
             r = c.getresponse(); body = r.read()
             res = json.loads(body).get("result") if r.status == 200 else None
             with lock:
@@ -919,17 +928,19 @@ def capacity() -> None:
     for t in threads:
         t.join()
     time.sleep(0.5)
-    ok, refused = statuses.count(200), statuses.count(503)
+    ok, full, share = (statuses.count(x) for x in (200, 503, 429))
+    refused = full + share
     arrived = arrivals() - before_arr
-    refused_counted = healthz()["refused_capacity"] - before_ref
-    record("GW-X15", f"{n} slow calls at once against a limit of {limit}: the excess is refused with 503 and never leaves", [
-        chk("every call answered 200 or 503", n, ok + refused),
+    hz = healthz()
+    refused_counted = [hz[k] - b for k, b in zip(both, before_ref)]
+    record("GW-X15", f"{n} slow calls at once against a limit of {limit}: the excess is refused (503, or 429 for an agent over its share) and never leaves", [
+        chk("every call answered 200, 503 or 429", n, ok + refused),
         chk("at least 16 refused", True, refused >= 16),
         chk("no more than the limit served", True, ok <= limit),
         chk("every served call was forwarded and answered by the upstream without error", [True] * ok, served_ok),
         chk("upstream arrivals equal the served calls", ok, arrived),
-        chk("the gateway counted every refusal", refused, refused_counted),
-    ], {"served": ok, "refused": refused})
+        chk("the gateway counted every refusal, by its reason", [full, share], refused_counted),
+    ], {"served": ok, "refused_full": full, "refused_share": share})
 
 
 @guarded
@@ -1083,7 +1094,7 @@ def main() -> None:
         yukti_expiry_e2e()
     else:
         raise SystemExit(f"unknown phase {phase!r}")
-    print(json.dumps({"phase": phase, "results": RESULTS}, indent=2))
+    print(json.dumps({"phase": phase, "results": RESULTS, "waited_for_share": WAITED[0]}, indent=2))
 
 
 if __name__ == "__main__":

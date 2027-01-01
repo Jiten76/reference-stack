@@ -31,6 +31,7 @@ x-gateway: &gateway
   image: prodlab-gateway:local
   environment: &gateway_env
     GATEWAY_PROCESSES: "2"
+    GATEWAY_AGENT_CALLS_PER_MIN: "1000000000"  # few agents make all calls here; their own limit is checked in scripts/identity.py
     GATEWAY_REGION: r01
     GATEWAY_ISSUER: http://lab-issuer
     GATEWAY_JWKS_URL: http://issuer:8000/jwks.json

@@ -264,7 +264,7 @@ def load(seconds: float) -> None:
         v.chk("orders that share a receipt", 0, sum(n > 1 for n in ids.values())), v.chk("agents that gave up", 0, seen["gave up"]),
         v.chk("orders the user asked for and the gateway did not believe it", 0, seen["payment_not_asked"]),
         v.chk("bills entered meanwhile, each paid once", [True, [1] * len(paid)], [len(paid) > 3, [there[x] for x in paid]]),
-        v.chk("payments were made", True, seen["ok"] > 100)], {"outcomes": seen, "slowest_call_s": round(slowest[0], 2)})
+        v.chk("payments were made", True, seen["ok"] > 100)], {"outcomes": seen, "slowest_call_s": round(slowest[0], 2), "waited_for_share": v.WAITED[0]})
 
 
 def bills() -> None:

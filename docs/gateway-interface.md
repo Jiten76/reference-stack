@@ -45,7 +45,10 @@ For each MCP `tools/call`, in order. The first failing step blocks the call, and
 never leaves.
 
 1. **Token.** Validate the Keycloak bearer token against the realm JWKS (signature, `exp`,
-   `nbf`, `iss`, `aud` = `reference-gateway`). Fail: `token_invalid`.
+   `nbf`, `iss`, `aud` = `reference-gateway`). Fail: `token_invalid`. `exp` and `nbf` must be
+   finite numbers. The realm's keys are read again every `GATEWAY_KEYS_FRESH_S` (30 s), so a key
+   taken out of the realm stops counting. While the realm does not answer, the keys known go on
+   counting for `GATEWAY_KEYS_LAST_S` (600 s), and then every token is refused.
    **Tool and arguments.** The tool must be in the tool table (else `unknown_tool`) and
    its arguments must match the table's patterns, including an https URL on port 443
    with no user info for by-argument tools (else `invalid_arguments`).
@@ -88,6 +91,14 @@ closed on arrival, and a connection idle for `GATEWAY_SOCKET_TIMEOUT_S` (15 s) i
 closed. The limits are per worker process, so a pool of N workers admits N times as
 much; the kernel spreads connections over workers unevenly, so one worker can refuse
 while the pool as a whole has room.
+
+**One agent's share (gateway 0.8.0).** Right after its token is found good, an agent over its share gets
+HTTP 429 with `Retry-After`. Its share is `GATEWAY_AGENT_CALLS_PER_MIN` calls a minute over the whole
+pool (6000, a tenth of them at once), and three quarters of `GATEWAY_MAX_INFLIGHT` under way at one
+worker (`GATEWAY_AGENT_MAX_INFLIGHT`). `GATEWAY_AGENT_LIMITS` gives single agents another number:
+`{"agent-x": 120}`. Nothing else is done for such a call: no check, no payment key used, no log object,
+no copy to Yukti. `/healthz` counts it as `refused_agent_limit`, and the worker's output names the agent
+once a minute. The same call may be made again.
 
 ## 2. Building Anumati's action (note A)
 

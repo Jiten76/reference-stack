@@ -19,7 +19,8 @@ what it proves:
 | S3-1 to S3-4 | logs go to a compliance-locked bucket that neither the log writer nor root can delete from, and the agent identity cannot write to it at all |
 | OT-1 to OT-5 | a span sent through the OpenTelemetry collector reaches Yukti, which judges it against the agent's registered envelope; identity comes from the credential, not the span |
 | S3-5 | the read-only log reader can read logs, their retention and the bucket's lock setting, and cannot write or delete |
-| UNIT-1 | gateway unit tests: the instruction file shared by workers (including a real second process), instruction expiry and lift, the log key layout, log-object rules, shared counters, connection reuse, egress address rules, TLS context reuse, the queue of copies for Yukti, the data flow check |
+| UNIT-1 | gateway unit tests: the instruction file shared by workers (including a real second process), instruction expiry and lift, the log key layout, log-object rules, shared counters, connection reuse, egress address rules, TLS context reuse, the queue of copies for Yukti, the data flow check, forged, expired and never-ending tokens, a replaced signing key, bad certificates, one agent's share |
+| ID-1 to ID-6 | attacks on identity: 200 guesses at an agent's secret, guessed passwords, a signing key taken out of the realm, a stolen token, one agent flooding the gateway while another works |
 | POOL-1 | a killed gateway worker is restarted and the pool is whole again |
 | CONTRACT-1 | Anumati's gateway contract matches the pinned hash, and its action_id vectors reproduce with an independent implementation (PENDING if the Anumati checkout is absent) |
 | NET-1 | the stand-in for the outside world cannot reach the control plane; the gateway can |

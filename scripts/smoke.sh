@@ -10,6 +10,10 @@ sh scripts/gen-env.sh >/dev/null  # adds any keys a newer stack needs; never cha
 # block this run's calls. Earlier directories stay in the volume, untouched.
 GATEWAY_RUN="smoke-$(date -u +%Y%m%dT%H%M%SZ)"
 export GATEWAY_RUN
+# PAY-LOAD's 16 agents share one login and make about 200 calls a second, more than one agent may
+# by default. Its load stays what it was. ID-5 checks the limit itself.
+GATEWAY_AGENT_LIMITS='{"agent-trader": 60000}'
+export GATEWAY_AGENT_LIMITS
 # Yukti gets a fresh ledger and outbox for the same run (compose.yaml), so the
 # instructions it believes are standing are the ones this gateway state holds.
 YUKTI_RUN="$GATEWAY_RUN"
@@ -88,6 +92,9 @@ docker compose up -d --wait --no-deps yukti >/dev/null 2>&1
 docker compose up -d --wait --no-deps gateway >/dev/null 2>&1
 sh scripts/leaks.sh "$tmp"
 docker compose --profile smoke run --rm -T --no-deps vectors main 2>"$tmp/vectors-main.err" > "$tmp/vectors-main.json"
+# Attacks on logins, tokens, signing keys and one agent's share of the gateway.
+export KC_SECRET_DOCS_HELPER KC_SECRET_NOTES_READER
+python3 -I scripts/identity.py 2>"$tmp/identity.err" > "$tmp/identity.json"
 # POOL-1: kill one worker outright; the supervisor must start a new one and the pool must
 # be whole again, with that worker's counters kept and the other workers untouched. The
 # phases after this one run against the restarted pool.
@@ -171,7 +178,7 @@ d["checks"].append({"id": "CONTRACT-1", "proves": c1.get("about", "Anumati contr
 p1 = load("pool1.json")
 d["checks"].append({"id": "POOL-1", "proves": p1.get("about", "worker restart"), "result": p1.get("result", "FAIL"),
                     "detail": {k: p1[k] for k in ("checks", "observed", "error") if p1.get(k)}})
-for name in ("vectors-loop.json", "fault1.json", "yk1.json", "yk2.json", "leak-stop.json", "leak-paused.json", "leak-killed.json", "leak-lost.json", "leak-granted.json", "vectors-main.json", "pay-races.json", "pay-load.json", "pay-paused.json", "pay-silent.json", "pay-recovered.json", "pay-bills.json", "pay-stolen.json", "pay-quiet.json", "pay-asked.json", "pay-account.json", "pay-direct.json", "pay-block.json", "pay-limits.json", "pay-testlogins.json", "pay-keepers.json", "pay-keepersback.json", "pay-before.json", "pay-restarted.json", "pay-after.json", "drill.json", "prot-host.json", "pay-collect.json", "prot-outside.json", "pay-around.json", "vectors-ydown.json", "vectors-yback.json", "vectors-expired.json"):
+for name in ("vectors-loop.json", "fault1.json", "yk1.json", "yk2.json", "leak-stop.json", "leak-paused.json", "leak-killed.json", "leak-lost.json", "leak-granted.json", "vectors-main.json", "identity.json", "pay-races.json", "pay-load.json", "pay-paused.json", "pay-silent.json", "pay-recovered.json", "pay-bills.json", "pay-stolen.json", "pay-quiet.json", "pay-asked.json", "pay-account.json", "pay-direct.json", "pay-block.json", "pay-limits.json", "pay-testlogins.json", "pay-keepers.json", "pay-keepersback.json", "pay-before.json", "pay-restarted.json", "pay-after.json", "drill.json", "prot-host.json", "pay-collect.json", "prot-outside.json", "pay-around.json", "vectors-ydown.json", "vectors-yback.json", "vectors-expired.json"):
     v = load(name)
     if "results" not in v:
         d["checks"].append({"id": name, "proves": "the vector phase ran", "result": "FAIL", "detail": v.get("error")})

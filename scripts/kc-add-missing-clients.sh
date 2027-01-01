@@ -3,6 +3,8 @@
 # stack created before a client or a scope was added to that file, this creates each missing
 # one from the file, its secret taken from the keycloak container's environment
 # (the variable the file's placeholder names). Existing clients are left as they are.
+# It also switches on the lock after wrong passwords, here and in the realm of the admin, which
+# no file sets up. That lock is for people's passwords; Keycloak has none for an agent's secret.
 set -eu
 cd "$(dirname "$0")/.."
 kc() { docker compose exec -T keycloak /opt/keycloak/bin/kcadm.sh "$@"; }
@@ -24,4 +26,8 @@ for id in $(python3 -c 'import json; print(" ".join(c["clientId"] for c in json.
   python3 -c 'import json,sys; c=[c for c in json.load(open("keycloak/realm-reference.json"))["clients"] if c["clientId"]==sys.argv[1]][0]; c.pop("secret"); print(json.dumps(c))' "$id" |
     docker compose exec -T keycloak sh -c "/opt/keycloak/bin/kcadm.sh create clients -r reference -f - -s \"secret=\$$var\"" >/dev/null
   echo "created: $id"
+done
+for realm in reference master; do
+  kc update "realms/$realm" -s bruteForceProtected=true -s failureFactor=10 -s waitIncrementSeconds=60 -s maxFailureWaitSeconds=900
+  echo "locks after wrong passwords: $realm"
 done

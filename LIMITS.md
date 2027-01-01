@@ -12,6 +12,18 @@ Reference stack, production-equivalent components, laboratory scale. Not product
 - **Keycloak runs in development mode** (`start-dev`, plain HTTP inside the stack
   network, host port bound to 127.0.0.1). Tokens are real RS256 tokens with a 5-minute
   lifetime, and the smoke test verifies their signatures against the realm's keys.
+- **A stolen token works until it expires**, at most 5 minutes, from any place that reaches the gateway,
+  for its agent's own capability. Switching the agent off in Keycloak stops new tokens, not that one (ID-4). Taking
+  out the realm's signing key stops it within about 30 s, and every other token signed with that key too (ID-3).
+- **Keycloak does not lock an agent's login after wrong secrets.** Its lock is for people's passwords, and is
+  on (ID-2). A secret from `gen-env.sh` has 192 random bits; each wrong guess is in Keycloak's log, and nothing raises an
+  alarm for it (ID-1). Whoever reaches Keycloak can lock the admin out for up to 15 minutes by guessing.
+- **The limit for one agent counts calls with a good token.** Whoever holds a stolen one uses up that agent's share.
+  Calls with a bad token are held only by the limit for each worker. A call over the limit is counted,
+  not logged one by one, and Yukti does not hear of it. Agents outside the principal map are spread over 4096
+  shares by name, so two of them may have one together.
+- **Certificates are not checked for having been revoked.** Expired, not yet valid, for another host, from
+  an unknown authority or self-signed: refused (UNIT-1). One that its authority took back counts until it expires.
 - **Yukti authenticates ingest with static bearer tokens**, one per agent, forwarded by
   the collector. Yukti does not yet validate Keycloak tokens itself; in the planned
   design the gateway validates them. A span with no credential binds no agent and is
