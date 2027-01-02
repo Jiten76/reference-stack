@@ -52,6 +52,8 @@ script again to have them back.
 
 If your `.env` is older than 1 January 2027, run `sh scripts/gen-env.sh` once. It adds the new
 secrets and changes none that are there.
+Then `docker compose up -d --wait` starts the new version on the data that is there. Copy the volumes
+first if you may want to go back.
 
 CONTRACT-1 reads Anumati's contract from a checkout of Anumati next to this one
 (`../anumati`). Without it that check is PENDING, which never counts as a pass. The Anumati

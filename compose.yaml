@@ -114,6 +114,8 @@ services:
   minio-init:
     build: {context: ., dockerfile: tools.Dockerfile, args: {PYTHON_IMAGE: *python_image, MC_IMAGE: *mc_image}}
     image: refstack-tools:local
+    # Its tag never changes, so without this an updated stack would go on with the image of the older one.
+    pull_policy: build
     entrypoint: ["sh", "/work/minio/init.sh"]
     environment:
       MINIO_ROOT_USER: ${MINIO_ROOT_USER}
@@ -180,6 +182,8 @@ services:
   upstream:
     build: {context: ./gateway/upstream, args: {PYTHON_IMAGE: *python_image}}
     image: refstack-upstream:local
+    # Its tag never changes, so without this an updated stack would go on with the image of the older one.
+    pull_policy: build
     # A bank does not forget: what the venue and the bank executed is on disk, for each run.
     volumes: ["labca:/certs", "bankdata:/bank"]
     sysctls: {net.ipv4.ip_unprivileged_port_start: "0"}

@@ -2890,5 +2890,16 @@ class Shares(unittest.TestCase):
             self.assertIn("GATEWAY_", out.stderr.splitlines()[-1], (name, value))
 
 
+class AnUpdatedStack(unittest.TestCase):
+    def test_an_image_whose_tag_never_changes_is_built_again_at_every_start(self):
+        """Otherwise an update goes on with the old one: alarms had nobody to go to, 2027-01-01."""
+        with open(os.path.join(HERE, "..", "compose.yaml")) as f:
+            services = re.split(r"(?m)^  (?=[a-z][a-z0-9-]*:$)", f.read().split("\nservices:\n")[1].split("\nnetworks:\n")[0])
+        built = [x for x in services if re.search(r"(?m)^    build:", x) and re.search(r"(?m)^    image: \S+:local$", x)]
+        self.assertEqual(sorted(x.split(":")[0] for x in built), ["minio-init", "upstream"])
+        for x in built:
+            self.assertIn("\n    pull_policy: build\n", x, x.split(":")[0])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
